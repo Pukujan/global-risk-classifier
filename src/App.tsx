@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPane } from "./components/MapPane.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import { ReportCard } from "./components/ReportCard.js";
@@ -36,136 +37,239 @@ const DEFAULT_FACTS: ClarifyingFacts = {
 };
 
 export default function App() {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<ActiveTab>("desk");
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [atlas, setAtlas] = useState<JurisdictionSummary[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [progressMap, setProgressMap] = useState<
     Record<string, { message: string; progress: number }>
   >({});
-  const [dropSuggestions, setDropSuggestions] = useState<JurisdictionSummary[] | null>(
-    null
-  );
-  const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
-  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [ontologyData, setOntologyData] = useState<OntologyData | null>(null);
-  const [storageBackend, setStorageBackend] = useState<string>("connecting");
+  const [dropSuggestions, setDropSuggestions] = useState<
+    JurisdictionSummary[] | null
+  >(null);
 
-  const loadSessions = async (selectId?: string) => {
-    const res = await fetch("/api/sessions");
-    const data = (await res.json()) as { sessions: ChatSession[] };
-    setSessions(data.sessions);
-    const targetId = selectId ?? data.sessions[0]?.id;
-    if (targetId) {
-      await openSession(targetId);
-    } else {
-      await createNewSession();
-    }
-  };
+  const healthQuery = useQuery({
+    queryKey: ["health"],
+    queryFn: async () => {
+      const r = await fetch("/api/health");
+      return (await r.json()) as { storageBackend?: string };
+    },
+  });
 
-  const openSession = async (id: string) => {
-    const res = await fetch(`/api/sessions/${id}`);
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      session: ChatSession;
-      messages: ChatMessage[];
-    };
-    setActiveSession(data.session);
-    setMessages(data.messages);
-    setDropSuggestions(null);
-  };
+  const locationsQuery = useQuery({
+    queryKey: ["locations"],
+    queryFn: async () => {
+      const r = await fetch("/api/locations/search");
+      return (await r.json()) as { atlas: JurisdictionSummary[] };
+    },
+  });
 
-  const createNewSession = async () => {
-    const res = await fetch("/api/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "New Compliance Research" }),
-    });
-    const data = (await res.json()) as {
-      session: ChatSession;
-      messages: ChatMessage[];
-    };
-    setActiveSession(data.session);
-    setMessages(data.messages);
-    setSessions((prev) => [data.session, ...prev]);
-    setDropSuggestions(null);
-    setActiveTab("desk");
-  };
+  const sessionsQuery = useQuery({
+    queryKey: ["sessions"],
+    queryFn: async () => {
+      const r = await fetch("/api/sessions");
+      return (await r.json()) as { sessions: ChatSession[] };
+    },
+  });
 
-  const loadReviewAndAnalytics = async () => {
-    const [revRes, anRes, ontRes] = await Promise.all([
-      fetch("/api/review-queue"),
-      fetch("/api/analytics/summary"),
-      fetch("/api/ontology"),
-    ]);
-    if (revRes.ok) {
-      const rData = (await revRes.json()) as { items: ReviewQueueItem[] };
-      setReviewQueue(rData.items);
-    }
-    if (anRes.ok) {
-      const aData = (await anRes.json()) as AnalyticsSummary;
-      setAnalytics(aData);
-    }
-    if (ontRes.ok) {
-      const oData = (await ontRes.json()) as OntologyData;
-      setOntologyData(oData);
-    }
-  };
+  const activeSessionQuery = useQuery({
+    queryKey: ["session", activeSessionId],
+    enabled: Boolean(activeSessionId),
+    queryFn: async () => {
+      const r = await fetch(`/api/sessions/${activeSessionId}`);
+      if (!r.ok) throw new Error("Session not found");
+      return (await r.json()) as {
+        session: ChatSession;
+        messages: ChatMessage[];
+      };
+    },
+  });
 
+  const reviewQueueQuery = useQuery({
+    queryKey: ["review-queue"],
+    queryFn: async () => {
+      const r = await fetch("/api/review-queue");
+      return (await r.json()) as { items: ReviewQueueItem[] };
+    },
+  });
+
+  const analyticsQuery = useQuery({
+    queryKey: ["analytics"],
+    queryFn: async () => {
+      const r = await fetch("/api/analytics/summary");
+      return (await r.json()) as AnalyticsSummary;
+    },
+  });
+
+  const ontologyQuery = useQuery({
+    queryKey: ["ontology"],
+    queryFn: async () => {
+      const r = await fetch("/api/ontology");
+      return (await r.json()) as OntologyData;
+    },
+  });
+
+  const createSessionMutation = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New Compliance Research" }),
+      });
+      return (await res.json()) as {
+        session: ChatSession;
+        messages: ChatMessage[];
+      };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(["session", data.session.id], data);
+      queryClient.setQueryData<{ sessions: ChatSession[] }>(
+        ["sessions"],
+        (old) => ({
+          sessions: [data.session, ...(old?.sessions ?? [])],
+        })
+      );
+      setActiveSessionId(data.session.id);
+      setDropSuggestions(null);
+      setActiveTab("desk");
+    },
+  });
+
+  // Automatically select first session or create one on initial load
   useEffect(() => {
-    fetch("/api/health")
-      .then((r) => r.json())
-      .then((d: { storageBackend?: string }) => {
-        if (d.storageBackend) setStorageBackend(d.storageBackend);
-      })
-      .catch(() => {});
+    if (activeSessionId || !sessionsQuery.isSuccess || createSessionMutation.isPending) {
+      return;
+    }
+    const first = sessionsQuery.data.sessions[0];
+    if (first) {
+      setActiveSessionId(first.id);
+    } else {
+      createSessionMutation.mutate();
+    }
+  }, [activeSessionId, sessionsQuery.isSuccess, sessionsQuery.data, createSessionMutation.isPending]);
 
-    fetch("/api/locations/search")
-      .then((r) => r.json())
-      .then((d: { atlas: JurisdictionSummary[] }) => setAtlas(d.atlas))
-      .catch(() => {});
+  const patchSessionMutation = useMutation({
+    mutationFn: async ({
+      sessionId,
+      patch,
+    }: {
+      sessionId: string;
+      patch: Partial<ChatSession>;
+    }) => {
+      const res = await fetch(`/api/sessions/${sessionId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      return (await res.json()) as { session: ChatSession };
+    },
+    onMutate: async ({ sessionId, patch }) => {
+      queryClient.setQueryData<{
+        session: ChatSession;
+        messages: ChatMessage[];
+      }>(["session", sessionId], (old) =>
+        old ? { ...old, session: { ...old.session, ...patch } } : old
+      );
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<{
+        session: ChatSession;
+        messages: ChatMessage[];
+      }>(["session", data.session.id], (old) =>
+        old ? { ...old, session: data.session } : old
+      );
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    },
+  });
 
-    loadSessions();
-    loadReviewAndAnalytics();
-  }, []);
+  const sendChatMutation = useMutation({
+    mutationFn: async ({
+      sessionId,
+      text,
+    }: {
+      sessionId: string;
+      text: string;
+    }) => {
+      const res = await fetch("/api/chat/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, text }),
+      });
+      return (await res.json()) as {
+        session: ChatSession;
+        userMsg: ChatMessage;
+        assistantMsg: ChatMessage;
+      };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<{
+        session: ChatSession;
+        messages: ChatMessage[];
+      }>(["session", data.session.id], (old) => ({
+        session: data.session,
+        messages: [...(old?.messages ?? []), data.userMsg, data.assistantMsg],
+      }));
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    },
+  });
 
-  const updateSessionPatch = async (patch: Partial<ChatSession>) => {
-    if (!activeSession) return;
-    const merged: ChatSession = { ...activeSession, ...patch };
-    setActiveSession(merged);
-    await fetch(`/api/sessions/${activeSession.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+  const reviewDecisionMutation = useMutation({
+    mutationFn: async ({
+      id,
+      status,
+    }: {
+      id: string;
+      status: "approved" | "rejected";
+    }) => {
+      await fetch(`/api/review-queue/${id}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status,
+          reviewerRole: "policy_owner",
+          decisionNote: `${status} in reviewer desk`,
+        }),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["review-queue"] });
+      queryClient.invalidateQueries({ queryKey: ["analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["ontology"] });
+    },
+  });
+
+  const refreshDeskStats = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["review-queue"] }),
+      queryClient.invalidateQueries({ queryKey: ["analytics"] }),
+      queryClient.invalidateQueries({ queryKey: ["ontology"] }),
+    ]);
   };
 
-  const handleSendChat = async (e: React.FormEvent) => {
+  const activeSession = activeSessionQuery.data?.session ?? null;
+  const messages = activeSessionQuery.data?.messages ?? [];
+  const sessions = sessionsQuery.data?.sessions ?? [];
+  const atlas = locationsQuery.data?.atlas ?? [];
+  const reviewQueue = reviewQueueQuery.data?.items ?? [];
+  const analytics = analyticsQuery.data ?? null;
+  const ontologyData = ontologyQuery.data ?? null;
+  const storageBackend = healthQuery.data?.storageBackend ?? "connecting";
+
+  const updateSessionPatch = (patch: Partial<ChatSession>) => {
+    if (!activeSession) return;
+    patchSessionMutation.mutate({ sessionId: activeSession.id, patch });
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSession || !chatInput.trim()) return;
     const text = chatInput.trim();
     setChatInput("");
-    const res = await fetch("/api/chat/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: activeSession.id, text }),
-    });
-    const data = (await res.json()) as {
-      session: ChatSession;
-      userMsg: ChatMessage;
-      assistantMsg: ChatMessage;
-    };
-    setActiveSession(data.session);
-    setMessages((prev) => [...prev, data.userMsg, data.assistantMsg]);
-    setSessions((prev) =>
-      prev.map((s) => (s.id === data.session.id ? data.session : s))
-    );
+    sendChatMutation.mutate({ sessionId: activeSession.id, text });
   };
 
-  const selectProduct = async (tpl: ProductTemplate) => {
+  const selectProduct = (tpl: ProductTemplate) => {
     const product: ProductSpec = {
       id: tpl.id,
       name: tpl.name,
@@ -181,7 +285,7 @@ export default function App() {
       isStandalone: tpl.defaultStandalone,
       salesChannel: activeSession?.facts.salesChannel ?? "online",
     };
-    await updateSessionPatch({
+    updateSessionPatch({
       selectedProduct: product,
       facts: {
         ...(activeSession?.facts ?? DEFAULT_FACTS),
@@ -190,19 +294,19 @@ export default function App() {
     });
   };
 
-  const toggleLocation = async (id: string) => {
+  const toggleLocation = (id: string) => {
     if (!activeSession) return;
     const exists = activeSession.selectedLocations.includes(id);
     const next = exists
       ? activeSession.selectedLocations.filter((x) => x !== id)
       : [...activeSession.selectedLocations, id];
-    await updateSessionPatch({ selectedLocations: next });
+    updateSessionPatch({ selectedLocations: next });
   };
 
-  const addLocation = async (id: string) => {
+  const addLocation = (id: string) => {
     if (!activeSession) return;
     if (activeSession.selectedLocations.includes(id)) return;
-    await updateSessionPatch({
+    updateSessionPatch({
       selectedLocations: [...activeSession.selectedLocations, id],
     });
   };
@@ -213,9 +317,15 @@ export default function App() {
     if (targets.length === 0) return;
 
     setIsRunning(true);
-    const initialProgress: Record<string, { message: string; progress: number }> = {};
+    const initialProgress: Record<
+      string,
+      { message: string; progress: number }
+    > = {};
     for (const id of targets) {
-      initialProgress[id] = { message: "Queued for verification...", progress: 10 };
+      initialProgress[id] = {
+        message: "Queued for verification...",
+        progress: 10,
+      };
     }
     setProgressMap(initialProgress);
 
@@ -255,10 +365,15 @@ export default function App() {
         result: ResearchRunResult;
         message: ChatMessage;
       };
-      setMessages((prev) => [...prev, payload.message]);
+      queryClient.setQueryData<{
+        session: ChatSession;
+        messages: ChatMessage[];
+      }>(["session", activeSession.id], (old) =>
+        old ? { ...old, messages: [...old.messages, payload.message] } : old
+      );
       setIsRunning(false);
       es.close();
-      loadReviewAndAnalytics();
+      refreshDeskStats();
     });
     es.addEventListener("error", () => {
       setIsRunning(false);
@@ -282,25 +397,14 @@ export default function App() {
     });
     const data = (await res.json()) as { message?: ChatMessage };
     if (data.message) {
-      setMessages((prev) => [...prev, data.message!]);
+      queryClient.setQueryData<{
+        session: ChatSession;
+        messages: ChatMessage[];
+      }>(["session", activeSession.id], (old) =>
+        old ? { ...old, messages: [...old.messages, data.message!] } : old
+      );
     }
-    loadReviewAndAnalytics();
-  };
-
-  const handleReviewDecision = async (
-    id: string,
-    status: "approved" | "rejected"
-  ) => {
-    await fetch(`/api/review-queue/${id}/decision`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status,
-        reviewerRole: "policy_owner",
-        decisionNote: `${status} in reviewer desk`,
-      }),
-    });
-    await loadReviewAndAnalytics();
+    refreshDeskStats();
   };
 
   const pendingCount = reviewQueue.filter((i) => i.status === "pending").length;
@@ -310,11 +414,18 @@ export default function App() {
       {/* LEFT SIDEBAR */}
       <aside className="sidebar" aria-label="Sessions and workspace views">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">◎</span>
+          <span className="brand-mark" aria-hidden="true">
+            ◎
+          </span>
           <span>Global Risk Classifier</span>
         </div>
 
-        <button type="button" className="btn-new" onClick={createNewSession}>
+        <button
+          type="button"
+          className="btn-new"
+          disabled={createSessionMutation.isPending}
+          onClick={() => createSessionMutation.mutate()}
+        >
           + New research chat
         </button>
 
@@ -331,12 +442,14 @@ export default function App() {
             className={`nav-tab${activeTab === "ontology" ? " active" : ""}`}
             onClick={() => {
               setActiveTab("ontology");
-              loadReviewAndAnalytics();
+              refreshDeskStats();
             }}
           >
             <span>Living Ontology</span>
             {ontologyData && ontologyData.candidates.length > 0 && (
-              <span className="pill-count">{ontologyData.candidates.length}</span>
+              <span className="pill-count">
+                {ontologyData.candidates.length}
+              </span>
             )}
           </button>
           <button
@@ -344,18 +457,20 @@ export default function App() {
             className={`nav-tab${activeTab === "review" ? " active" : ""}`}
             onClick={() => {
               setActiveTab("review");
-              loadReviewAndAnalytics();
+              refreshDeskStats();
             }}
           >
             <span>Review Queue</span>
-            {pendingCount > 0 && <span className="pill-count">{pendingCount}</span>}
+            {pendingCount > 0 && (
+              <span className="pill-count">{pendingCount}</span>
+            )}
           </button>
           <button
             type="button"
             className={`nav-tab${activeTab === "analytics" ? " active" : ""}`}
             onClick={() => {
               setActiveTab("analytics");
-              loadReviewAndAnalytics();
+              refreshDeskStats();
             }}
           >
             <span>Analytics</span>
@@ -368,10 +483,13 @@ export default function App() {
             <button
               key={s.id}
               type="button"
-              className={`session-btn${s.id === activeSession?.id ? " current" : ""}`}
+              className={`session-btn${
+                s.id === activeSession?.id ? " current" : ""
+              }`}
               onClick={() => {
                 setActiveTab("desk");
-                openSession(s.id);
+                setActiveSessionId(s.id);
+                setDropSuggestions(null);
               }}
             >
               {s.title}
@@ -384,14 +502,18 @@ export default function App() {
           <div className="mode-switch">
             <button
               type="button"
-              className={`mode-btn${activeSession?.mode !== "reviewer" ? " active" : ""}`}
+              className={`mode-btn${
+                activeSession?.mode !== "reviewer" ? " active" : ""
+              }`}
               onClick={() => updateSessionPatch({ mode: "guest" })}
             >
               Guest Preview
             </button>
             <button
               type="button"
-              className={`mode-btn${activeSession?.mode === "reviewer" ? " active" : ""}`}
+              className={`mode-btn${
+                activeSession?.mode === "reviewer" ? " active" : ""
+              }`}
               onClick={() => updateSessionPatch({ mode: "reviewer" })}
             >
               Reviewer Mode
@@ -412,7 +534,9 @@ export default function App() {
               ? "Human Review & Escalation Queue"
               : "Market Access Business Intelligence"}
           </span>
-          <span className="badge-preview">Testing preview · Review required</span>
+          <span className="badge-preview">
+            Testing preview · Review required
+          </span>
         </header>
 
         {activeTab === "desk" && (
@@ -426,53 +550,68 @@ export default function App() {
                     </div>
                   ) : (
                     <div key={msg.id} className="msg-assistant">
-                      <div className="avatar" aria-hidden="true">G</div>
+                      <div className="avatar" aria-hidden="true">
+                        G
+                      </div>
                       <div className="msg-body">
                         <div>{msg.content}</div>
 
                         {msg.kind === "intake_cards" && (
                           <div className="product-cards">
-                            {((msg.payload as { products?: ProductTemplate[] })?.products ?? []).map(
-                              (tpl) => {
-                                const selected = activeSession?.selectedProduct?.type === tpl.type;
-                                return (
-                                  <button
-                                    key={tpl.id}
-                                    type="button"
-                                    draggable
-                                    onDragStart={(e) => {
-                                      e.dataTransfer.setData(
-                                        "application/x-grc-product",
-                                        JSON.stringify(tpl)
-                                      );
-                                    }}
-                                    onClick={() => selectProduct(tpl)}
-                                    className={`product-card${selected ? " selected" : ""}`}
-                                  >
-                                    <ProductSvgIcon type={tpl.type} />
-                                    <strong>{tpl.name}</strong>
-                                    <small>{tpl.shortDesc}</small>
-                                  </button>
-                                );
-                              }
-                            )}
+                            {(
+                              (
+                                msg.payload as {
+                                  products?: ProductTemplate[];
+                                }
+                              )?.products ?? []
+                            ).map((tpl) => {
+                              const selected =
+                                activeSession?.selectedProduct?.type ===
+                                tpl.type;
+                              return (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  draggable
+                                  onDragStart={(e) => {
+                                    e.dataTransfer.setData(
+                                      "application/x-grc-product",
+                                      JSON.stringify(tpl)
+                                    );
+                                  }}
+                                  onClick={() => selectProduct(tpl)}
+                                  className={`product-card${
+                                    selected ? " selected" : ""
+                                  }`}
+                                >
+                                  <ProductSvgIcon type={tpl.type} />
+                                  <strong>{tpl.name}</strong>
+                                  <small>{tpl.shortDesc}</small>
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
 
                         {msg.kind === "report" &&
-                          Boolean((msg.payload as ResearchRunResult)?.reports) && (
+                          Boolean(
+                            (msg.payload as ResearchRunResult)?.reports
+                          ) && (
                             <div style={{ display: "grid", gap: 12 }}>
-                              {(msg.payload as ResearchRunResult).reports.map((rep) => (
-                                <ReportCard
-                                  key={rep.jurisdictionId}
-                                  report={rep}
-                                  productModel={
-                                    (msg.payload as ResearchRunResult).product.modelNumber
-                                  }
-                                  onAttachCertificate={attachCertificate}
-                                  onRefresh={(jId) => runResearch([jId], true)}
-                                />
-                              ))}
+                              {(msg.payload as ResearchRunResult).reports.map(
+                                (rep) => (
+                                  <ReportCard
+                                    key={rep.jurisdictionId}
+                                    report={rep}
+                                    productModel={
+                                      (msg.payload as ResearchRunResult).product
+                                        .modelNumber
+                                    }
+                                    onAttachCertificate={attachCertificate}
+                                    onRefresh={(jId) => runResearch([jId], true)}
+                                  />
+                                )
+                              )}
                             </div>
                           )}
                       </div>
@@ -489,8 +628,8 @@ export default function App() {
                           key={loc.id}
                           type="button"
                           className="chip"
-                          onClick={async () => {
-                            await addLocation(loc.id);
+                          onClick={() => {
+                            addLocation(loc.id);
                             setDropSuggestions(null);
                           }}
                         >
@@ -503,7 +642,14 @@ export default function App() {
 
                 {activeSession?.selectedProduct && (
                   <div className="confirm-box">
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
                       <strong>
                         Confirm intake: {activeSession.selectedProduct.name}
                       </strong>
@@ -523,7 +669,8 @@ export default function App() {
                             updateSessionPatch({
                               facts: {
                                 ...activeSession.facts,
-                                salesChannel: e.target.value as ClarifyingFacts["salesChannel"],
+                                salesChannel: e.target
+                                  .value as ClarifyingFacts["salesChannel"],
                               },
                             })
                           }
@@ -553,8 +700,10 @@ export default function App() {
                       <label>
                         Model #:
                         <input
-                          style={{ width: 105 }}
-                          value={activeSession.selectedProduct.modelNumber ?? ""}
+                          style={{ width: 120 }}
+                          value={
+                            activeSession.selectedProduct.modelNumber ?? ""
+                          }
                           onChange={(e) =>
                             updateSessionPatch({
                               selectedProduct: {
@@ -572,7 +721,8 @@ export default function App() {
                         type="button"
                         className="btn-primary"
                         disabled={
-                          isRunning || activeSession.selectedLocations.length === 0
+                          isRunning ||
+                          activeSession.selectedLocations.length === 0
                         }
                         onClick={() => runResearch()}
                       >
@@ -653,30 +803,38 @@ export default function App() {
               <form className="composer-form" onSubmit={handleSendChat}>
                 <input
                   aria-label="Describe what you want to sell or ship"
-                  placeholder="Type a product (e.g., e-bike replacement battery)..."
+                  placeholder="Type a product (e.g., e-bike replacement battery or AI chip)..."
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                 />
-                <button type="submit" className="btn-primary">
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={sendChatMutation.isPending}
+                >
                   Send
                 </button>
               </form>
               <p className="disclaimer">
-                Testing preview · Verify cited official sources and obtain reviewer approval before acting on sales, shipments, refunds, or recalls.
+                Testing preview · Verify cited official sources and obtain
+                reviewer approval before acting on sales, shipments, refunds, or
+                recalls.
               </p>
             </div>
           </>
         )}
 
         {activeTab === "ontology" && (
-          <OntologyPane data={ontologyData} onRefresh={loadReviewAndAnalytics} />
+          <OntologyPane data={ontologyData} onRefresh={refreshDeskStats} />
         )}
 
         {activeTab === "review" && (
           <div className="subview-scroll">
             {reviewQueue.length === 0 && (
               <p style={{ color: "var(--muted)" }}>
-                No items in the review queue yet. Drop a product on an unreviewed city (like Tokyo) or ingest a new concept to trigger review escalations.
+                No items in the review queue yet. Drop a product on an
+                unreviewed city (like Tokyo) or ingest a new concept to trigger
+                review escalations.
               </p>
             )}
             {reviewQueue.map((item) => (
@@ -688,7 +846,11 @@ export default function App() {
                     </small>
                     <h4 style={{ margin: "2px 0 0" }}>{item.title}</h4>
                   </div>
-                  <span className={`status-badge status-${item.status === "approved" ? "ready" : "needs_review"}`}>
+                  <span
+                    className={`status-badge status-${
+                      item.status === "approved" ? "ready" : "needs_review"
+                    }`}
+                  >
                     {item.status}
                   </span>
                 </div>
@@ -697,14 +859,26 @@ export default function App() {
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={() => handleReviewDecision(item.id, "approved")}
+                      disabled={reviewDecisionMutation.isPending}
+                      onClick={() =>
+                        reviewDecisionMutation.mutate({
+                          id: item.id,
+                          status: "approved",
+                        })
+                      }
                     >
                       Approve as Policy Owner
                     </button>
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={() => handleReviewDecision(item.id, "rejected")}
+                      disabled={reviewDecisionMutation.isPending}
+                      onClick={() =>
+                        reviewDecisionMutation.mutate({
+                          id: item.id,
+                          status: "rejected",
+                        })
+                      }
                     >
                       Reject
                     </button>
@@ -723,11 +897,15 @@ export default function App() {
                 <strong>{analytics?.totalSessions ?? 0}</strong>
               </div>
               <div className="kpi-card">
-                <small style={{ color: "var(--muted)" }}>Market Assessments</small>
+                <small style={{ color: "var(--muted)" }}>
+                  Market Assessments
+                </small>
                 <strong>{analytics?.totalResearchRuns ?? 0}</strong>
               </div>
               <div className="kpi-card">
-                <small style={{ color: "var(--muted)" }}>Certificates Attached</small>
+                <small style={{ color: "var(--muted)" }}>
+                  Certificates Attached
+                </small>
                 <strong>{analytics?.certificatesAttached ?? 0}</strong>
               </div>
               <div className="kpi-card">
@@ -739,7 +917,9 @@ export default function App() {
                 <strong>{analytics?.pendingReviewCount ?? 0}</strong>
               </div>
               <div className="kpi-card">
-                <small style={{ color: "var(--muted)" }}>Ontology Candidates</small>
+                <small style={{ color: "var(--muted)" }}>
+                  Ontology Candidates
+                </small>
                 <strong>{analytics?.ontologyCandidatesCount ?? 0}</strong>
               </div>
             </div>
@@ -755,9 +935,9 @@ export default function App() {
         isRunning={isRunning}
         onToggleLocation={toggleLocation}
         onAddLocation={addLocation}
-        onDropProductOnMap={async (productJson, nearest) => {
+        onDropProductOnMap={(productJson, nearest) => {
           const tpl = JSON.parse(productJson) as ProductTemplate;
-          await selectProduct(tpl);
+          selectProduct(tpl);
           setDropSuggestions(nearest);
         }}
       />

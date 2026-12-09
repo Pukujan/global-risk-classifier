@@ -10,11 +10,13 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "seed": "tsx server/seedPipeline.ts",
     "prefetch": "tsx server/prefetchPipeline.ts",
+    "verify:quint": "quint typecheck formal/policy_lifecycle.qnt && quint run --max-samples=2000 --invariant=allInvariants formal/policy_lifecycle.qnt",
     "test": "vitest run",
     "test:metamorphic": "vitest run tests/metamorphic.test.ts",
     "test:holdout": "vitest run tests/holdout/holdout.test.ts"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -24,6 +26,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@informalsystems/quint": "^0.35.0",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/js-yaml": "^4.0.9",

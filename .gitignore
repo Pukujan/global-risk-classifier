@@ -19,3 +19,8 @@ venv/
 
 # Logs
 *.log
+
+# Rust
+target/
+rust-backend/target/
+
