@@ -1,0 +1,21 @@
+# Environment and secret files
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
+# Node / Web
+node_modules/
+dist/
+.next/
+
+# Python
+__pycache__/
+.venv/
+venv/
+*.pyc
+
+# Logs
+*.log
