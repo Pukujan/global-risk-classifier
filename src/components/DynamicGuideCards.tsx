@@ -2,13 +2,16 @@ import { useMemo, useState } from "react";
 import {
   ArrowRight,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
   Globe,
   Layers,
+  Plus,
   Search,
   Sparkles,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,55 +30,16 @@ import type {
 } from "../../server/types.js";
 import type { ProductTemplate } from "../../server/catalog.js";
 
-const ORIGIN_OPTIONS = [
-  { id: "cn", label: "China" },
-  { id: "ca", label: "California" },
-  { id: "tw", label: "Taiwan" },
-  { id: "de", label: "Germany" },
-];
-
-const DEST_QUICK_PICKS: Array<{
+const ROUTE_PRESETS: Array<{
   id: string;
   label: string;
-  ids: string[];
+  stops: string[];
 }> = [
-  { id: "nyc", label: "New York", ids: ["nyc"] },
-  { id: "de", label: "Germany", ids: ["de"] },
-  { id: "jp", label: "Japan", ids: ["jp"] },
-  { id: "ae", label: "UAE", ids: ["ae"] },
-  { id: "mix", label: "US + EU + Asia", ids: ["nyc", "de", "jp"] },
+  { id: "cn-nyc", label: "China → NYC", stops: ["cn", "nyc"] },
+  { id: "tw-jp-ae", label: "Taiwan → Japan → UAE", stops: ["tw", "jp", "ae"] },
+  { id: "cn-sg-de-nyc", label: "China → Singapore → Germany → NYC", stops: ["cn", "sg", "de", "nyc"] },
+  { id: "ca-de", label: "California → Germany", stops: ["ca", "de"] },
 ];
-
-const PLAIN_STANDARD_GUIDE: Record<
-  string,
-  { what: string; who: string; prep: string }
-> = {
-  "UL 2271": {
-    what: "Lab safety test checking lithium-ion battery packs against fire and impact.",
-    who: "Anyone selling or shipping standalone e-bike batteries in New York or California.",
-    prep: "Request an accredited UL 2271 test report matching your battery model number.",
-  },
-  "UL 2849": {
-    what: "Whole-system electrical safety test covering the bike, battery, and charger together.",
-    who: "Sellers offering complete e-bikes into NYC or New Jersey.",
-    prep: "Confirm the UL 2849 mark is on both the product listing and frame label.",
-  },
-  "UN 38.3": {
-    what: "International transport safety test required before lithium batteries board planes or ships.",
-    who: "Every cross-border lithium battery or e-bike shipment worldwide.",
-    prep: "Keep the UN 38.3 test summary on file for your freight carrier or forwarder.",
-  },
-  "CE-EU-2023-1542": {
-    what: "European Union battery safety, labeling, and responsible-party conformity mark.",
-    who: "Any seller placing batteries or e-bikes onto the EU market.",
-    prep: "Prepare a technical file, affix CE marking, and name an EU contact.",
-  },
-  "BIS-ECCN-LICENSE": {
-    what: "Export control review based on compute speed and destination country.",
-    who: "High-performance AI and accelerator chip shipments crossing regulated borders.",
-    prep: "Verify hardware specs against current ECCN thresholds before shipping.",
-  },
-};
 
 export function FoldedTurnPill({
   icon,
@@ -116,32 +80,86 @@ export function FoldedTurnPill({
 
 export function ProductPickerWidget({
   products,
-  selectedType,
-  onPick,
+  selectedProducts,
+  onToggleTemplate,
+  onAddCustomProduct,
+  onRemoveProduct,
+  onContinue,
+  hasAdvanced,
 }: {
   products: ProductTemplate[];
-  selectedType?: string;
-  onPick: (tpl: ProductTemplate) => void;
+  selectedProducts: ProductSpec[];
+  onToggleTemplate: (tpl: ProductTemplate) => void;
+  onAddCustomProduct: (name: string) => void;
+  onRemoveProduct: (id: string) => void;
+  onContinue: () => void;
+  hasAdvanced: boolean;
 }) {
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customName, setCustomName] = useState("");
+
+  const customItems = selectedProducts.filter((p) => p.type === "custom");
+
+  const submitCustom = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = customName.trim();
+    if (!trimmed) return;
+    onAddCustomProduct(trimmed);
+    setCustomName("");
+    setCustomOpen(false);
+  };
+
   return (
     <div className="grid gap-3 fade-slide-in">
-      <p className="text-sm font-medium text-zinc-100">
-        What product are you checking?
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-zinc-100 m-0">
+          What product(s) are you moving or checking?
+        </p>
+        <button
+          type="button"
+          onClick={() => setCustomOpen((v) => !v)}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:border-emerald-400/60 hover:text-white cursor-pointer"
+        >
+          <Plus size={12} />
+          <span>Add custom item</span>
+        </button>
+      </div>
+
+      {customOpen && (
+        <form onSubmit={submitCustom} className="flex items-center gap-2">
+          <input
+            value={customName}
+            onChange={(e) => setCustomName(e.target.value)}
+            placeholder="e.g., Optical Transceiver, Solar Inverter, Drone Battery..."
+            aria-label="Custom product name"
+            className="flex-1 h-9 rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-xs sm:text-sm text-zinc-100 outline-none focus:border-emerald-400/60"
+            autoFocus
+          />
+          <Button type="submit" variant="emerald" size="sm" disabled={!customName.trim()}>
+            Add
+          </Button>
+        </form>
+      )}
+
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {products.map((tpl) => {
-          const active = selectedType === tpl.type;
+          const active = selectedProducts.some((p) => p.type === tpl.type);
           return (
             <button
               key={tpl.id}
               type="button"
-              onClick={() => onPick(tpl)}
-              className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer grid gap-1.5 ${
+              onClick={() => onToggleTemplate(tpl)}
+              className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer grid gap-1.5 relative ${
                 active
                   ? "border-emerald-400 bg-emerald-500/10"
                   : "border-zinc-800 bg-zinc-900/80 hover:border-zinc-700 hover:bg-zinc-900"
               }`}
             >
+              {active && (
+                <span className="absolute right-2.5 top-2.5 h-4 w-4 rounded-full bg-emerald-400 text-emerald-950 flex items-center justify-center">
+                  <Check size={11} strokeWidth={3} />
+                </span>
+              )}
               <div className="text-emerald-400">
                 <ProductSvgIcon type={tpl.type} />
               </div>
@@ -155,30 +173,65 @@ export function ProductPickerWidget({
           );
         })}
       </div>
+
+      {customItems.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-zinc-400">Custom:</span>
+          {customItems.map((item) => (
+            <span
+              key={item.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-400/60 bg-emerald-500/10 text-xs text-emerald-200"
+            >
+              <span>{item.name}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${item.name}`}
+                onClick={() => onRemoveProduct(item.id)}
+                className="text-emerald-300 hover:text-white cursor-pointer"
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {selectedProducts.length > 0 && !hasAdvanced && (
+        <div className="flex justify-end">
+          <Button type="button" variant="emerald" size="sm" onClick={onContinue}>
+            <span>Next: Set Route ({selectedProducts.length})</span>
+            <ArrowRight size={14} />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
 export function InlineRouteGlobeCard({
   atlas,
-  originId,
-  destinationIds,
+  routeStops,
+  selectedProducts,
   quickProducts,
-  onChangeOrigin,
-  onToggleDestination,
-  onSetDestinations,
+  onSetRouteStops,
+  onToggleStop,
+  onRemoveStopAt,
+  onAddCustomProduct,
+  onRemoveProduct,
   onSelectProductQuick,
   onDropProductAtJurisdiction,
   onContinue,
   onActiveStateChange,
 }: {
   atlas: JurisdictionSummary[];
-  originId: string;
-  destinationIds: string[];
+  routeStops: string[];
+  selectedProducts: ProductSpec[];
   quickProducts: ProductTemplate[];
-  onChangeOrigin: (id: string) => void;
-  onToggleDestination: (id: string) => void;
-  onSetDestinations: (ids: string[]) => void;
+  onSetRouteStops: (stops: string[]) => void;
+  onToggleStop: (id: string) => void;
+  onRemoveStopAt: (index: number) => void;
+  onAddCustomProduct: (name: string) => void;
+  onRemoveProduct: (id: string) => void;
   onSelectProductQuick: (tpl: ProductTemplate) => void;
   onDropProductAtJurisdiction: (
     tpl: ProductTemplate,
@@ -189,20 +242,22 @@ export function InlineRouteGlobeCard({
 }) {
   const [search, setSearch] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  const [addingItem, setAddingItem] = useState(false);
+  const [customItemText, setCustomItemText] = useState("");
 
   const byId = useMemo(() => new Map(atlas.map((j) => [j.id, j])), [atlas]);
-  const originName = byId.get(originId)?.name.split(",")[0] ?? "China";
-  const destLabel =
-    destinationIds.length === 0
-      ? "Pick a destination"
-      : destinationIds
+
+  const routeChainSummary =
+    routeStops.length === 0
+      ? "Pick stops below"
+      : routeStops
           .map((id) => byId.get(id)?.name.split(",")[0] ?? id)
-          .join(", ");
+          .join(" → ");
 
   const suggestions = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = atlas.filter((j) => !["nys", "us", "eu"].includes(j.id));
-    if (!q) return list.slice(0, 6);
+    if (!q) return list.slice(0, 7);
     return list
       .filter(
         (j) =>
@@ -210,59 +265,120 @@ export function InlineRouteGlobeCard({
           j.code.toLowerCase().includes(q) ||
           j.id.toLowerCase().includes(q)
       )
-      .slice(0, 6);
+      .slice(0, 7);
   }, [atlas, search]);
 
   return (
     <div className="grid gap-2.5 fade-slide-in">
       <p className="text-sm font-medium text-zinc-100">
-        Where does it start, and where is it going?
+        Build your route (1 stop or multi-hop) on the globe:
       </p>
 
       <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/80 p-3.5 sm:p-4 grid gap-3">
-        {/* Origin & Quick Destination Selectors */}
+        {/* Items on this route + inline + Add item */}
+        <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-zinc-800/80">
+          <span className="text-xs text-zinc-400 mr-1">Items:</span>
+          {selectedProducts.map((p) => (
+            <span
+              key={p.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-zinc-700 bg-zinc-950 text-xs text-zinc-100"
+            >
+              <span>{p.name}</span>
+              {selectedProducts.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${p.name}`}
+                  onClick={() => onRemoveProduct(p.id)}
+                  className="text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </span>
+          ))}
+          {!addingItem ? (
+            <button
+              type="button"
+              onClick={() => setAddingItem(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-dashed border-zinc-700 text-xs text-emerald-400 hover:border-emerald-400 cursor-pointer"
+            >
+              <Plus size={11} />
+              <span>Add item</span>
+            </button>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!customItemText.trim()) return;
+                onAddCustomProduct(customItemText.trim());
+                setCustomItemText("");
+                setAddingItem(false);
+              }}
+              className="inline-flex items-center gap-1.5"
+            >
+              <input
+                value={customItemText}
+                onChange={(e) => setCustomItemText(e.target.value)}
+                placeholder="Type any item..."
+                aria-label="Add another item"
+                className="h-7 w-40 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 outline-none focus:border-emerald-400"
+                autoFocus
+              />
+              <Button type="submit" variant="emerald" size="xs">
+                Add
+              </Button>
+              <button
+                type="button"
+                onClick={() => setAddingItem(false)}
+                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                aria-label="Cancel add item"
+              >
+                <X size={13} />
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Ordered Multi-Hop Route Stops Chain + + Add Stop Search */}
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-zinc-400 mr-1">Origin:</span>
-            {ORIGIN_OPTIONS.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                onClick={() => onChangeOrigin(o.id)}
-                className={`px-2.5 py-1 rounded-full text-xs border cursor-pointer transition-colors ${
-                  originId === o.id
-                    ? "border-sky-400/70 bg-sky-500/15 text-sky-300 font-medium"
-                    : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-zinc-400 mr-1">Destination:</span>
-            {DEST_QUICK_PICKS.map((pick) => {
-              const active =
-                pick.ids.length === destinationIds.length &&
-                pick.ids.every((id) => destinationIds.includes(id));
+            <span className="text-xs text-zinc-400 mr-1">Route stops:</span>
+            {routeStops.map((stopId, idx) => {
+              const name = byId.get(stopId)?.name.split(",")[0] ?? stopId;
+              const isFirst = idx === 0;
+              const isLast = idx === routeStops.length - 1;
               return (
-                <button
-                  key={pick.id}
-                  type="button"
-                  onClick={() => onSetDestinations(pick.ids)}
-                  className={`px-2.5 py-1 rounded-full text-xs border cursor-pointer transition-colors ${
-                    active
-                      ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-300 font-medium"
-                      : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {pick.label}
-                </button>
+                <div key={`${stopId}-${idx}`} className="inline-flex items-center gap-1">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
+                      isFirst
+                        ? "border-sky-400/60 bg-sky-500/15 text-sky-200"
+                        : isLast
+                        ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                        : "border-purple-400/60 bg-purple-500/15 text-purple-200"
+                    }`}
+                  >
+                    <span className="font-bold">{idx + 1}.</span>
+                    <span>{name}</span>
+                    {routeStops.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove stop ${name}`}
+                        onClick={() => onRemoveStopAt(idx)}
+                        className="opacity-70 hover:opacity-100 cursor-pointer"
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </span>
+                  {idx < routeStops.length - 1 && (
+                    <ArrowRight size={12} className="text-zinc-500" />
+                  )}
+                </div>
               );
             })}
 
-            <div className="relative ml-auto min-w-[160px] flex-1 sm:flex-initial">
+            <div className="relative min-w-[155px] flex-1 sm:flex-initial">
               <Search
                 size={12}
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500"
@@ -275,48 +391,54 @@ export function InlineRouteGlobeCard({
                   setSearch(e.target.value);
                   setSearchFocused(true);
                 }}
-                placeholder="Add city or country..."
-                aria-label="Search city or country"
+                placeholder="+ Add hop / stop..."
+                aria-label="Add stop to route"
                 className="h-7 w-full rounded-full border border-zinc-800 bg-zinc-950 pl-7 pr-3 text-xs text-zinc-100 outline-none focus:border-emerald-400/60"
               />
               {searchFocused && (
                 <div className="absolute left-0 right-0 top-8 z-30 rounded-xl border border-zinc-800 bg-zinc-950 p-1 shadow-2xl grid gap-0.5">
-                  {suggestions.map((loc) => {
-                    const selected = destinationIds.includes(loc.id);
-                    return (
-                      <button
-                        key={loc.id}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          if (!selected) {
-                            onSetDestinations([...destinationIds, loc.id]);
-                          }
-                          setSearch("");
-                          setSearchFocused(false);
-                        }}
-                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-zinc-900 cursor-pointer text-left"
-                      >
-                        <span className="truncate">{loc.name}</span>
-                        <span className="text-emerald-400 ml-2">
-                          {selected ? "Selected" : "+ Add"}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {suggestions.map((loc) => (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        onSetRouteStops([...routeStops, loc.id]);
+                        setSearch("");
+                        setSearchFocused(false);
+                      }}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-zinc-900 cursor-pointer text-left"
+                    >
+                      <span className="truncate">{loc.name}</span>
+                      <span className="text-emerald-400 ml-2">+ Hop</span>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-zinc-500 mr-0.5">Presets:</span>
+            {ROUTE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onSetRouteStops(preset.stops)}
+                className="px-2.5 py-0.5 rounded-full text-xs border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 cursor-pointer"
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* Real Inline Pre-Existing 3D Globe (globe.gl) */}
         <InlineWebGLGlobe
           atlas={atlas}
-          originId={originId}
-          destinationIds={destinationIds}
+          routeStops={routeStops}
           quickProducts={quickProducts}
-          onToggleDestination={onToggleDestination}
+          onToggleStop={onToggleStop}
           onSelectProductQuick={onSelectProductQuick}
           onDropProductAtJurisdiction={onDropProductAtJurisdiction}
           onActiveStateChange={onActiveStateChange}
@@ -325,13 +447,14 @@ export function InlineRouteGlobeCard({
         {/* Route Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className="text-xs text-zinc-400 truncate">
-            {originName} → <span className="text-zinc-200 font-medium">{destLabel}</span>
+            {routeStops.length}-stop route:{" "}
+            <span className="text-zinc-200 font-medium">{routeChainSummary}</span>
           </span>
           <Button
             type="button"
             variant="emerald"
             size="sm"
-            disabled={destinationIds.length === 0}
+            disabled={routeStops.length === 0}
             onClick={onContinue}
           >
             <span>Continue</span>
@@ -344,25 +467,37 @@ export function InlineRouteGlobeCard({
 }
 
 export function ReadyPromptBar({
-  productName,
+  productsLabel,
   routeLabel,
-  topStandard,
   busyQuery,
   onAskChip,
 }: {
-  productName: string;
+  productsLabel: string;
   routeLabel: string;
-  topStandard?: string | null;
   busyQuery?: boolean;
-  onAskChip: (kind: "rules" | "compare" | "explain" | "channel" | "upcoming", label: string) => void;
+  onAskChip: (
+    kind: "rules" | "compare" | "llm" | "channel" | "upcoming",
+    label: string
+  ) => void;
 }) {
-  const stdLabel = topStandard ?? "required tests";
   return (
     <div className="grid gap-3 fade-slide-in">
       <p className="text-sm font-medium text-zinc-100">
-        {productName} · {routeLabel}. What would you like to know?
+        {productsLabel} · {routeLabel}. Ask anything below or pick a quick question:
       </p>
       <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busyQuery}
+          onClick={() =>
+            onAskChip("llm", "Explain every step and requirement for my route in detail")
+          }
+        >
+          <Sparkles size={13} className="text-emerald-400" />
+          <span>Explain this route in detail</span>
+        </Button>
         <Button
           type="button"
           variant="secondary"
@@ -377,18 +512,9 @@ export function ReadyPromptBar({
           variant="secondary"
           size="sm"
           disabled={busyQuery}
-          onClick={() => onAskChip("compare", "Compare Germany vs Japan")}
+          onClick={() => onAskChip("compare", "Compare my stops side by side")}
         >
-          Compare Germany vs Japan
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={busyQuery}
-          onClick={() => onAskChip("explain", `Explain ${stdLabel} simply`)}
-        >
-          Explain {stdLabel} simply
+          Compare stops side by side
         </Button>
         <Button
           type="button"
@@ -420,7 +546,10 @@ export function ActiveRulesCard({
 }: {
   reports: MarketAssessmentReport[];
   productName: string;
-  onFollowUp: (kind: "compare" | "explain" | "channel" | "upcoming", label: string) => void;
+  onFollowUp: (
+    kind: "compare" | "llm" | "channel" | "upcoming",
+    label: string
+  ) => void;
 }) {
   const [activeId, setActiveId] = useState(
     reports[0]?.jurisdictionId ?? ""
@@ -433,19 +562,19 @@ export function ActiveRulesCard({
 
   const firstStd =
     activeReport.activeChecks.find((c) => c.requiredStandardCode)
-      ?.requiredStandardCode ?? "UL 2271";
+      ?.requiredStandardCode ?? "these rules";
 
   return (
     <div className="grid gap-3 fade-slide-in">
       <p className="text-sm font-medium text-zinc-100">
-        Rules for {productName} in {activeReport.jurisdictionName}:
+        Active rules for {productName} in {activeReport.jurisdictionName}:
       </p>
 
       {reports.length > 1 && (
         <div className="flex flex-wrap gap-1.5">
-          {reports.map((r) => (
+          {reports.map((r, idx) => (
             <button
-              key={r.jurisdictionId}
+              key={`${r.jurisdictionId}-${idx}`}
               type="button"
               onClick={() => setActiveId(r.jurisdictionId)}
               className={`px-3 py-1 rounded-full text-xs border cursor-pointer transition-colors ${
@@ -454,7 +583,7 @@ export function ActiveRulesCard({
                   : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              {r.jurisdictionName.split(",")[0]}
+              {idx + 1}. {r.jurisdictionName.split(",")[0]}
             </button>
           ))}
         </div>
@@ -530,17 +659,23 @@ export function ActiveRulesCard({
           type="button"
           variant="secondary"
           size="xs"
-          onClick={() => onFollowUp("explain", `Explain ${firstStd} simply`)}
+          onClick={() =>
+            onFollowUp(
+              "llm",
+              `Explain ${firstStd} in ${activeReport.jurisdictionName} in detail`
+            )
+          }
         >
-          Explain {firstStd} simply
+          <Sparkles size={12} className="text-emerald-400" />
+          <span>Explain {firstStd} in detail</span>
         </Button>
         <Button
           type="button"
           variant="secondary"
           size="xs"
-          onClick={() => onFollowUp("compare", "Compare Germany vs Japan")}
+          onClick={() => onFollowUp("compare", "Compare my stops side by side")}
         >
-          Compare Germany vs Japan
+          Compare stops
         </Button>
         <Button
           type="button"
@@ -549,14 +684,6 @@ export function ActiveRulesCard({
           onClick={() => onFollowUp("channel", "Online vs wholesale?")}
         >
           Online vs wholesale?
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={() => onFollowUp("upcoming", "Any upcoming laws?")}
-        >
-          Any upcoming laws?
         </Button>
       </div>
     </div>
@@ -570,7 +697,10 @@ export function DynamicComparisonCard({
 }: {
   reports: MarketAssessmentReport[];
   onOpenOnGlobe?: () => void;
-  onFollowUp: (kind: "explain" | "channel" | "upcoming", label: string) => void;
+  onFollowUp: (
+    kind: "llm" | "channel" | "upcoming",
+    label: string
+  ) => void;
 }) {
   const [openIds, setOpenIds] = useState<Record<string, boolean>>(() =>
     reports[0] ? { [reports[0].jurisdictionId]: true } : {}
@@ -591,7 +721,7 @@ export function DynamicComparisonCard({
       </div>
 
       <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 divide-y divide-zinc-800/80 overflow-hidden">
-        {reports.map((rep) => {
+        {reports.map((rep, idx) => {
           const isOpen = Boolean(openIds[rep.jurisdictionId]);
           const codes = Array.from(
             new Set(
@@ -601,7 +731,7 @@ export function DynamicComparisonCard({
             )
           );
           return (
-            <div key={rep.jurisdictionId}>
+            <div key={`${rep.jurisdictionId}-${idx}`}>
               <button
                 type="button"
                 onClick={() =>
@@ -614,7 +744,7 @@ export function DynamicComparisonCard({
               >
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="text-xs sm:text-sm font-semibold text-zinc-100">
-                    {rep.jurisdictionName}
+                    {idx + 1}. {rep.jurisdictionName}
                   </span>
                   {codes.length > 0 ? (
                     codes.map((c) => (
@@ -623,7 +753,7 @@ export function DynamicComparisonCard({
                       </Badge>
                     ))
                   ) : (
-                    <Badge variant="secondary">Standard intake</Badge>
+                    <Badge variant="secondary">Preview / Custom</Badge>
                   )}
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs text-zinc-400 shrink-0">
@@ -667,6 +797,20 @@ export function DynamicComparisonCard({
           type="button"
           variant="secondary"
           size="xs"
+          onClick={() =>
+            onFollowUp(
+              "llm",
+              "Compare the transit and compliance differences across these stops in detail"
+            )
+          }
+        >
+          <Sparkles size={12} className="text-emerald-400" />
+          <span>Explain key differences</span>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
           onClick={() => onFollowUp("channel", "Online vs wholesale?")}
         >
           Online vs wholesale?
@@ -678,66 +822,6 @@ export function DynamicComparisonCard({
           onClick={() => onFollowUp("upcoming", "Any upcoming laws?")}
         >
           Any upcoming laws?
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-export function PlainExplainerCard({
-  standardCode,
-  onFollowUp,
-}: {
-  standardCode: string;
-  onFollowUp: (kind: "rules" | "compare" | "channel", label: string) => void;
-}) {
-  const entry = PLAIN_STANDARD_GUIDE[standardCode] ?? {
-    what: `${standardCode} is a safety or customs compliance check for this product category.`,
-    who: "Sellers importing, shipping, or retailing regulated products in that market.",
-    prep: "Keep test documentation or conformity declarations from your supplier ready.",
-  };
-
-  return (
-    <div className="grid gap-3 fade-slide-in">
-      <p className="text-sm font-medium text-zinc-100">
-        {standardCode} in plain English:
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 p-3.5 grid gap-1.5">
-          <span className="text-xs font-semibold text-emerald-400">
-            What it is
-          </span>
-          <span className="text-xs text-zinc-300">{entry.what}</span>
-        </div>
-        <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 p-3.5 grid gap-1.5">
-          <span className="text-xs font-semibold text-sky-400">
-            Who needs it
-          </span>
-          <span className="text-xs text-zinc-300">{entry.who}</span>
-        </div>
-        <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 p-3.5 grid gap-1.5">
-          <span className="text-xs font-semibold text-amber-400">
-            What to prepare
-          </span>
-          <span className="text-xs text-zinc-300">{entry.prep}</span>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={() => onFollowUp("rules", "What rules apply today?")}
-        >
-          Back to active rules
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={() => onFollowUp("channel", "Online vs wholesale?")}
-        >
-          Online vs wholesale?
         </Button>
       </div>
     </div>
@@ -829,7 +913,7 @@ export function UpcomingLawsCard({
   return (
     <div className="grid gap-3 fade-slide-in">
       <p className="text-sm font-medium text-zinc-100">
-        Upcoming proposals & bills for your selected markets:
+        Upcoming proposals & bills for your selected stops:
       </p>
       {proposals.length === 0 ? (
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 px-4 py-3 text-xs text-zinc-400">

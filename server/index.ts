@@ -2,7 +2,7 @@ import "dotenv/config";
 import path from "node:path";
 import express from "express";
 import cors from "cors";
-import { octoClient } from "./octoClient.js";
+import { octoClient, getOctoConfig } from "./octoClient.js";
 import { storage } from "./storage.js";
 import {
   JURISDICTION_ATLAS,
@@ -423,6 +423,257 @@ app.post("/api/research/run", async (req, res) => {
   await storage.addMessage(reportMsg);
 
   res.json({ result, message: reportMsg });
+});
+
+app.post("/api/chat/ask", async (req, res) => {
+  const sessionId = String(req.body?.sessionId ?? "").trim();
+  const question = String(req.body?.question ?? "").trim();
+  const products = (req.body?.products as ProductSpec[] | undefined) ?? [];
+  const routeStops = (req.body?.routeStops as string[] | undefined) ?? [];
+  const facts = (req.body?.facts as ClarifyingFacts | undefined) ?? {
+    isStandalone: true,
+    isRefurbished: false,
+    salesChannel: "online",
+    asOfDate: "2026-12-09",
+    knownDestination: true,
+  };
+  const history =
+    (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
+  let reports =
+    (req.body?.cachedReports as import("./types.js").MarketAssessmentReport[] | undefined) ?? [];
+
+  if (!question) {
+    res.status(400).json({ error: "question is required" });
+    return;
+  }
+
+  const effectiveStops = routeStops.length > 0 ? routeStops : ["nyc"];
+  const effectiveProducts: ProductSpec[] =
+    products.length > 0
+      ? products
+      : [
+          {
+            id: "prod-battery",
+            name: "Replacement Battery",
+            type: "replacement_battery",
+            modelNumber: "BAT-X100",
+            isStandalone: true,
+            salesChannel: facts.salesChannel,
+          },
+        ];
+
+  const coveredIds = new Set(reports.map((r) => r.jurisdictionId));
+  const missingStops = effectiveStops.filter((id) => !coveredIds.has(id));
+  if (missingStops.length > 0 || reports.length === 0) {
+    const assessTarget = reports.length === 0 ? effectiveStops : missingStops;
+    const assessed = await runMarketAssessment({
+      sessionId: sessionId || `tmp_${Date.now()}`,
+      product: effectiveProducts[0],
+      facts,
+      jurisdictionIds: assessTarget,
+    });
+    const merged = new Map(reports.map((r) => [r.jurisdictionId, r]));
+    for (const r of assessed.reports) merged.set(r.jurisdictionId, r);
+    reports = effectiveStops
+      .map((id) => merged.get(id))
+      .filter((r): r is import("./types.js").MarketAssessmentReport => Boolean(r));
+  }
+
+  const routeChainText = effectiveStops
+    .map((id, idx) => {
+      const role =
+        idx === 0
+          ? "Origin"
+          : idx === effectiveStops.length - 1
+          ? "Final Market"
+          : `Stop ${idx + 1} (Transit / Intermediate)`;
+      const name =
+        JURISDICTION_ATLAS.find((j) => j.id === id)?.name ??
+        reports.find((r) => r.jurisdictionId === id)?.jurisdictionName ??
+        id;
+      return `${idx + 1}. ${name} [${role}]`;
+    })
+    .join(" -> ");
+
+  const rulesContext = reports
+    .map((rep, idx) => {
+      const checksText =
+        rep.activeChecks.length > 0
+          ? rep.activeChecks
+              .map(
+                (c) =>
+                  `  - ${c.title} (Standard: ${c.requiredStandardCode ?? "N/A"}, Status: ${c.outcome}): ${c.reason} [Source: ${c.sourceTitle} | ${c.sourceUrl}]`
+              )
+              .join("\n")
+          : "  - No mandatory active checklist rules triggered; open-ended preview sources below.";
+      const sourcesText = rep.sources
+        .slice(0, 3)
+        .map((s) => `  * ${s.title}: ${s.url}`)
+        .join("\n");
+      const upcomingText =
+        rep.upcomingProposals.length > 0
+          ? rep.upcomingProposals
+              .map((p) => `  ~ Pending/Upcoming: ${p.title} (${p.summary}) [${p.sourceUrl}]`)
+              .join("\n")
+          : "";
+      return `Stop ${idx + 1}: ${rep.jurisdictionName}\nSummary: ${rep.summary}\nActive Rules:\n${checksText}${upcomingText ? `\nUpcoming:\n${upcomingText}` : ""}\nSources:\n${sourcesText}`;
+    })
+    .join("\n\n");
+
+  const systemPrompt = [
+    "You are an expert, helpful human-friendly global trade & product compliance guide.",
+    "The user has configured:",
+    `- Products: ${effectiveProducts.map((p) => `${p.name} (${p.type}${p.modelNumber ? `, model ${p.modelNumber}` : ""})`).join("; ")}`,
+    `- Selling channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}, As of: ${facts.asOfDate}`,
+    `- Ordered multi-hop route: ${routeChainText}`,
+    "",
+    "Verified official compliance facts for every stop on this route:",
+    rulesContext,
+    "",
+    "Response instructions:",
+    "1. Directly and thoroughly answer ONLY what the user actually asked. Do NOT give unsolicited warnings or lecture them about next steps unless they ask what to do next.",
+    "2. If the user asks 'explain', 'explain pls', or 'explain in more details', give a crystal-clear, well-structured explanation in plain human English using markdown headings and bullet points—covering what the rule/permit/standard actually regulates, why it applies to their product(s) and stops, practical real-world requirements (e.g., export controls, lab testing, customs/transit screening across multi-hop stops), and citing the exact official document names.",
+    "3. Use the conversation history faithfully so follow-ups like 'explain in more details' go genuinely deeper instead of repeating earlier sentences.",
+    "4. Never invent fake laws or fake URLs. Only cite verified facts or clearly distinguish general regulatory background from the verified database items above.",
+  ].join("\n");
+
+  const recentHistory = history.slice(-8).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+  const llmMessages = [
+    { role: "system", content: systemPrompt },
+    ...recentHistory,
+    { role: "user", content: question },
+  ];
+
+  const cfg = getOctoConfig();
+  let answer = "";
+  let modelUsed = "grounded-fallback";
+  let provider = "deterministic-fallback";
+
+  // 1. Primary: User-requested InferHub Flash chain (DeepSeek V4.1 Flash SG, GLM 5.3 Flash, MiniMax M3.1 Flash + backups) via Vault
+  const inferhubModels = Array.from(
+    new Set([
+      cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
+      "cb/glm-5.3-flash",
+      "cb/minimax-m3.1-flash",
+      "cb/deepseek-v4.1-flash",
+      "alicn/deepseek-v4.1-flash",
+      "az/DeepSeek-V4.1-Flash",
+    ])
+  );
+
+  for (const candidateModel of inferhubModels) {
+    try {
+      const r = await octoClient.callViaVaultProxy<{
+        choices?: Array<{ message?: { content?: string } }>;
+      }>({
+        itemId: cfg.vaultItemInferHub,
+        targetUrl: "https://api.inferhub.dev/v1/chat/completions",
+        body: {
+          model: candidateModel,
+          messages: llmMessages,
+          temperature: 0.25,
+          max_tokens: 950,
+        },
+        timeoutMs: 12000,
+      });
+      const content = r.data?.choices?.[0]?.message?.content?.trim();
+      if (r.ok && content) {
+        answer = content;
+        modelUsed = candidateModel;
+        provider = "inferhub-vault";
+        break;
+      }
+    } catch {
+      // Try next pool
+    }
+  }
+
+  // 2. Live LLM Failover: Mistral via Vault if InferHub pools are saturated
+  if (!answer && cfg.vaultItemMistral) {
+    try {
+      const r = await octoClient.callViaVaultProxy<{
+        choices?: Array<{ message?: { content?: string } }>;
+      }>({
+        itemId: cfg.vaultItemMistral,
+        targetUrl: "https://api.mistral.ai/v1/chat/completions",
+        body: {
+          model: "mistral-small-latest",
+          messages: llmMessages,
+          temperature: 0.25,
+          max_tokens: 950,
+        },
+        timeoutMs: 14000,
+      });
+      const content = r.data?.choices?.[0]?.message?.content?.trim();
+      if (r.ok && content) {
+        answer = content;
+        modelUsed = "mistral-small-latest";
+        provider = "mistral-vault";
+      }
+    } catch {
+      // Fall through to grounded synthesizer
+    }
+  }
+
+  // 3. Grounded synthesizer fallback if all live AI endpoints time out
+  if (!answer) {
+    answer = reports
+      .map((rep, idx) => {
+        const lines = rep.activeChecks.map(
+          (c) => `- **${c.title}**${c.requiredStandardCode ? ` (${c.requiredStandardCode})` : ""}: ${c.reason}`
+        );
+        return `### Stop ${idx + 1}: ${rep.jurisdictionName}\n${rep.summary}\n${lines.join("\n")}`;
+      })
+      .join("\n\n");
+  }
+
+  const seenUrls = new Set<string>();
+  const sources: Array<{ title: string; url: string }> = [];
+  for (const rep of reports) {
+    for (const c of rep.activeChecks) {
+      if (c.sourceUrl && !seenUrls.has(c.sourceUrl)) {
+        seenUrls.add(c.sourceUrl);
+        sources.push({ title: c.sourceTitle, url: c.sourceUrl });
+      }
+    }
+    for (const s of rep.sources) {
+      if (s.url && !seenUrls.has(s.url)) {
+        seenUrls.add(s.url);
+        sources.push({ title: s.title, url: s.url });
+      }
+    }
+  }
+
+  if (sessionId) {
+    const now = new Date().toISOString();
+    await storage.addMessage({
+      id: `msg_${Date.now()}_u`,
+      sessionId,
+      role: "user",
+      kind: "text",
+      content: question,
+      createdAt: now,
+    });
+    await storage.addMessage({
+      id: `msg_${Date.now() + 1}_a`,
+      sessionId,
+      role: "assistant",
+      kind: "text",
+      content: answer,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  res.json({
+    answer,
+    modelUsed,
+    provider,
+    sources: sources.slice(0, 6),
+    reports,
+  });
 });
 
 app.get("/api/research/stream/:runId", (req, res) => {

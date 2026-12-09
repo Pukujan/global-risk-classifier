@@ -8,6 +8,7 @@ import {
   Plus,
   Share,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -16,11 +17,11 @@ import {
   DynamicComparisonCard,
   FoldedTurnPill,
   InlineRouteGlobeCard,
-  PlainExplainerCard,
   ProductPickerWidget,
   ReadyPromptBar,
   UpcomingLawsCard,
 } from "./components/DynamicGuideCards.js";
+import { RichAnswerText } from "./components/RichAnswerText.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
   AnalyticsDashboard,
@@ -46,21 +47,16 @@ import type {
 } from "../server/types.js";
 import type { ProductTemplate } from "../server/catalog.js";
 
-type FollowUpKind =
-  | "rules"
-  | "compare"
-  | "explain"
-  | "channel"
-  | "upcoming"
-  | "text";
+type FollowUpKind = "rules" | "compare" | "llm" | "channel" | "upcoming";
 
 interface FollowUpTurn {
   id: string;
   userText: string;
   kind: FollowUpKind;
   reports?: MarketAssessmentReport[];
-  standardCode?: string;
-  textReply?: string;
+  answer?: string;
+  modelUsed?: string;
+  sources?: Array<{ title: string; url: string }>;
   folded?: boolean;
 }
 
@@ -124,29 +120,23 @@ function buildProductSpec(
   };
 }
 
-function defaultRouteForProduct(type: ProductSpec["type"]): {
-  originId: string;
-  destIds: string[];
-} {
-  if (type === "semiconductor") return { originId: "tw", destIds: ["ae"] };
-  if (type === "ebike") return { originId: "ca", destIds: ["de"] };
-  return { originId: "cn", destIds: ["nyc"] };
+function defaultStopsForProduct(type: ProductSpec["type"]): string[] {
+  if (type === "semiconductor") return ["tw", "jp", "ae"];
+  if (type === "ebike") return ["ca", "de"];
+  return ["cn", "nyc"];
 }
 
 export default function App() {
   const queryClient = useQueryClient();
 
-  // Navigation & overlay state (always start calm & spacious)
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
 
-  // Onboarding + query-driven dynamic visual chat state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [selectedProduct, setSelectedProduct] = useState<ProductSpec | null>(null);
-  const [originId, setOriginId] = useState("cn");
-  const [destinationIds, setDestinationIds] = useState<string[]>(["nyc"]);
+  const [selectedProducts, setSelectedProducts] = useState<ProductSpec[]>([]);
+  const [routeStops, setRouteStops] = useState<string[]>(["cn", "nyc"]);
   const [facts, setFacts] = useState<ClarifyingFacts>(DEFAULT_FACTS);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -226,7 +216,6 @@ export default function App() {
     },
   });
 
-  // Close floating top-right popover on outside click
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -248,14 +237,17 @@ export default function App() {
   const sessions = sessionsQuery.data?.sessions ?? [];
   const byId = useMemo(() => new Map(atlas.map((j) => [j.id, j])), [atlas]);
 
+  const productsLabel = useMemo(() => {
+    if (selectedProducts.length === 0) return "Product";
+    return selectedProducts.map((p) => p.name).join(" + ");
+  }, [selectedProducts]);
+
   const routeLabel = useMemo(() => {
-    const orig = byId.get(originId)?.name.split(",")[0] ?? "Origin";
-    if (destinationIds.length === 0) return orig;
-    const destNames = destinationIds
+    if (routeStops.length === 0) return "Select route";
+    return routeStops
       .map((id) => byId.get(id)?.name.split(",")[0] ?? id)
-      .join(", ");
-    return `${orig} → ${destNames}`;
-  }, [byId, originId, destinationIds]);
+      .join(" → ");
+  }, [byId, routeStops]);
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -268,7 +260,7 @@ export default function App() {
   const ensureSessionId = async (): Promise<string> => {
     if (activeSessionId) return activeSessionId;
     const created = await createSessionMutation.mutateAsync(
-      selectedProduct?.name ?? "New guide"
+      selectedProducts[0]?.name ?? "New guide"
     );
     return created.session.id;
   };
@@ -286,22 +278,23 @@ export default function App() {
   };
 
   const fetchAssessments = async (
-    marketIds: string[],
-    overrideProduct?: ProductSpec
+    stops: string[],
+    overrideProducts?: ProductSpec[]
   ): Promise<MarketAssessmentReport[]> => {
     const sid = await ensureSessionId();
-    const prod =
-      overrideProduct ??
-      selectedProduct ??
-      buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel);
+    const list =
+      overrideProducts ??
+      (selectedProducts.length > 0
+        ? selectedProducts
+        : [buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel)]);
     const res = await fetch("/api/research/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         sessionId: sid,
-        product: prod,
+        product: list[0],
         facts,
-        jurisdictionIds: marketIds.length > 0 ? marketIds : ["nyc"],
+        jurisdictionIds: stops.length > 0 ? stops : ["nyc"],
         asyncStream: false,
       }),
     });
@@ -309,12 +302,10 @@ export default function App() {
     return json.result?.reports ?? [];
   };
 
-  // Start clean fresh onboarding
   const handleStartNewGuide = () => {
     setActiveSessionId(null);
-    setSelectedProduct(null);
-    setOriginId("cn");
-    setDestinationIds(["nyc"]);
+    setSelectedProducts([]);
+    setRouteStops(["cn", "nyc"]);
     setFacts(DEFAULT_FACTS);
     setStep(1);
     setGlobeFolded(false);
@@ -323,14 +314,13 @@ export default function App() {
     setPopoverOpen(false);
   };
 
-  // Load saved session cleanly from sidebar
   const handleOpenSavedSession = async (s: ChatSession) => {
     setSidebarOpen(false);
     setActiveSessionId(s.id);
-    setSelectedProduct(s.selectedProduct);
+    setSelectedProducts(s.selectedProduct ? [s.selectedProduct] : []);
     setFacts(s.facts ?? DEFAULT_FACTS);
-    setDestinationIds(
-      s.selectedLocations.length > 0 ? s.selectedLocations : ["nyc"]
+    setRouteStops(
+      s.selectedLocations.length > 0 ? s.selectedLocations : ["cn", "nyc"]
     );
     const r = await fetch(`/api/sessions/${s.id}`);
     const data = (await r.json()) as { messages?: ChatMessage[] };
@@ -360,67 +350,96 @@ export default function App() {
     }
   };
 
-  // Onboarding Step 1 -> Step 2
-  const handlePickProduct = async (tpl: ProductTemplate) => {
-    const spec = buildProductSpec(tpl, facts.salesChannel);
-    const defaults = defaultRouteForProduct(spec.type);
-    setSelectedProduct(spec);
-    setOriginId(defaults.originId);
-    setDestinationIds(defaults.destIds);
+  // Multi-product Step 1 toggles + custom item addition
+  const handleToggleProductTemplate = (tpl: ProductTemplate) => {
+    const exists = selectedProducts.some((p) => p.type === tpl.type);
+    const next = exists
+      ? selectedProducts.filter((p) => p.type !== tpl.type)
+      : [...selectedProducts, buildProductSpec(tpl, facts.salesChannel)];
+    setSelectedProducts(next);
+
+    if (next.length === 1 && step === 1) {
+      setRouteStops(defaultStopsForProduct(next[0].type));
+    }
+  };
+
+  const handleAddCustomProduct = (name: string) => {
+    const customSpec: ProductSpec = {
+      id: `prod-custom-${Date.now()}`,
+      name,
+      type: "custom",
+      isStandalone: true,
+      salesChannel: facts.salesChannel,
+    };
+    setSelectedProducts((prev) => [...prev, customSpec]);
+  };
+
+  const handleRemoveProduct = (id: string) => {
+    setSelectedProducts((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleProceedToGlobe = async () => {
+    if (selectedProducts.length === 0) return;
     setStep(2);
     setGlobeFolded(false);
-    setFollowUps([]);
     scrollToBottom();
-
     const sid = await ensureSessionId();
     await syncSessionPatch(sid, {
-      selectedProduct: spec,
-      selectedLocations: defaults.destIds,
-      title: `${spec.name} · ${defaults.destIds.join(", ").toUpperCase()}`,
+      selectedProduct: selectedProducts[0],
+      selectedLocations: routeStops,
+      title: `${selectedProducts[0].name} · ${routeStops.join("→").toUpperCase()}`,
     });
   };
 
-  const handleToggleDest = (id: string) => {
-    setDestinationIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+  const handleToggleStop = (id: string) => {
+    setRouteStops((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((x) => x !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const handleRemoveStopAt = (index: number) => {
+    setRouteStops((prev) =>
+      prev.length > 1 ? prev.filter((_, i) => i !== index) : prev
     );
   };
 
-  // Pointer drop onto WebGL 3D Globe
   const handleDropProductAtJurisdiction = async (
     tpl: ProductTemplate,
     loc: JurisdictionSummary
   ) => {
     const spec = buildProductSpec(tpl, facts.salesChannel);
-    setSelectedProduct(spec);
-    setDestinationIds((prev) =>
-      prev.includes(loc.id) ? prev : [...prev, loc.id]
+    setSelectedProducts((prev) =>
+      prev.some((p) => p.type === spec.type) ? prev : [...prev, spec]
     );
+    const nextStops = routeStops.includes(loc.id)
+      ? routeStops
+      : [...routeStops, loc.id];
+    setRouteStops(nextStops);
     if (step < 2) setStep(2);
 
     const sid = await ensureSessionId();
-    const nextDests = destinationIds.includes(loc.id)
-      ? destinationIds
-      : [...destinationIds, loc.id];
     await syncSessionPatch(sid, {
       selectedProduct: spec,
-      selectedLocations: nextDests,
-      title: `${spec.name} · ${nextDests.join(", ").toUpperCase()}`,
+      selectedLocations: nextStops,
+      title: `${spec.name} · ${nextStops.join("→").toUpperCase()}`,
     });
   };
 
-  // Onboarding Step 2 -> Step 3 (folds globe automatically to save phone memory!)
   const handleContinueFromGlobe = () => {
     setGlobeFolded(true);
     setStep(3);
     scrollToBottom();
   };
 
-  // Strictly Query-Driven Follow-Up Handler
-  const handleAskFollowUp = async (
+  // Query-driven visual & live LLM question handler
+  const handleAsk = async (
     kind: FollowUpKind,
     userText: string,
-    overrideMarkets?: string[]
+    overrideStops?: string[],
+    overrideProducts?: ProductSpec[]
   ) => {
     if (busyQuery) return;
     setBusyQuery(true);
@@ -428,39 +447,86 @@ export default function App() {
     setStep(3);
 
     try {
-      const targetMarkets =
-        overrideMarkets ??
-        (kind === "compare" && destinationIds.length < 2
-          ? ["de", "jp"]
-          : destinationIds);
-
-      let reports: MarketAssessmentReport[] | undefined;
-      let standardCode: string | undefined;
+      const targetStops =
+        overrideStops ??
+        (kind === "compare" && routeStops.length < 2 ? ["de", "jp"] : routeStops);
 
       if (kind === "rules" || kind === "compare" || kind === "upcoming") {
-        reports = await fetchAssessments(targetMarkets);
-      } else if (kind === "explain") {
-        const existingReport = followUps.find((f) => f.reports)?.reports?.[0];
-        const fetched =
-          existingReport ?? (await fetchAssessments(destinationIds))[0];
-        standardCode =
-          fetched?.activeChecks.find((c) => c.requiredStandardCode)
-            ?.requiredStandardCode ??
-          (selectedProduct?.type === "semiconductor"
-            ? "BIS-ECCN-LICENSE"
-            : selectedProduct?.type === "ebike"
-            ? "UL 2849"
-            : "UL 2271");
+        const reports = await fetchAssessments(targetStops, overrideProducts);
+        setFollowUps((prev) => [
+          ...prev.map((turn) => ({ ...turn, folded: true })),
+          {
+            id: `turn_${Date.now()}`,
+            userText,
+            kind,
+            reports,
+            folded: false,
+          },
+        ]);
+        scrollToBottom();
+        return;
       }
+
+      if (kind === "channel") {
+        setFollowUps((prev) => [
+          ...prev.map((turn) => ({ ...turn, folded: true })),
+          { id: `turn_${Date.now()}`, userText, kind: "channel", folded: false },
+        ]);
+        scrollToBottom();
+        return;
+      }
+
+      // Real live LLM call via POST /api/chat/ask with full conversation memory!
+      const sid = await ensureSessionId();
+      const cachedReports =
+        [...followUps].reverse().find((t) => t.reports?.length)?.reports ?? [];
+      const historyPayload = followUps.flatMap((t) => {
+        const out: Array<{ role: "user" | "assistant"; content: string }> = [
+          { role: "user", content: t.userText },
+        ];
+        if (t.answer) {
+          out.push({ role: "assistant", content: t.answer });
+        } else if (t.reports?.length) {
+          out.push({
+            role: "assistant",
+            content: t.reports.map((r) => `${r.jurisdictionName}: ${r.summary}`).join(" | "),
+          });
+        }
+        return out;
+      });
+
+      const res = await fetch("/api/chat/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: sid,
+          question: userText,
+          products: overrideProducts ?? selectedProducts,
+          routeStops: targetStops,
+          facts,
+          history: historyPayload,
+          cachedReports,
+        }),
+      });
+      const json = (await res.json()) as {
+        answer?: string;
+        modelUsed?: string;
+        sources?: Array<{ title: string; url: string }>;
+        reports?: MarketAssessmentReport[];
+      };
 
       setFollowUps((prev) => [
         ...prev.map((turn) => ({ ...turn, folded: true })),
         {
           id: `turn_${Date.now()}`,
           userText,
-          kind,
-          reports,
-          standardCode,
+          kind: "llm",
+          answer:
+            json.answer ??
+            "Could not reach the live assistant right now. Try again in a moment.",
+          modelUsed: json.modelUsed,
+          sources: json.sources,
+          reports: json.reports,
           folded: false,
         },
       ]);
@@ -478,9 +544,10 @@ export default function App() {
     setChatInput("");
 
     const lower = q.toLowerCase();
-    // Auto-detect product if typed before picking Step 1
-    let activeProd = selectedProduct;
-    if (!activeProd) {
+
+    // Ensure at least one product context exists
+    let activeProds = selectedProducts;
+    if (activeProds.length === 0) {
       const match =
         lower.includes("chip") || lower.includes("semi")
           ? STARTER_PRODUCTS[3]
@@ -489,105 +556,46 @@ export default function App() {
           : lower.includes("bike")
           ? STARTER_PRODUCTS[0]
           : STARTER_PRODUCTS[1];
-      activeProd = buildProductSpec(match, facts.salesChannel);
-      setSelectedProduct(activeProd);
+      activeProds = [buildProductSpec(match, facts.salesChannel)];
+      setSelectedProducts(activeProds);
     }
 
-    if (lower.includes("compare") || lower.includes("vs")) {
+    // Only use specialized UI widgets when explicitly asked for comparison table or channel toggle;
+    // ALL explanation & general questions go straight to the real live LLM!
+    if (
+      (lower.includes("compare") || /\bvs\b/.test(lower)) &&
+      !lower.includes("explain")
+    ) {
       const parsed: string[] = [];
+      if (lower.includes("taiwan")) parsed.push("tw");
+      if (lower.includes("china")) parsed.push("cn");
+      if (lower.includes("singapore")) parsed.push("sg");
       if (lower.includes("germany") || lower.includes("eu")) parsed.push("de");
       if (lower.includes("japan")) parsed.push("jp");
       if (lower.includes("nyc") || lower.includes("new york"))
         parsed.push("nyc");
-      if (lower.includes("china")) parsed.push("cn");
       if (lower.includes("uae")) parsed.push("ae");
       if (lower.includes("california") || lower.includes("ca"))
         parsed.push("ca");
-      await handleAskFollowUp(
+      await handleAsk(
         "compare",
         q,
-        parsed.length >= 2 ? parsed : undefined
+        parsed.length >= 2 ? parsed : undefined,
+        activeProds
       );
       return;
     }
 
-    if (lower.includes("explain") || lower.includes("what is")) {
-      await handleAskFollowUp("explain", q);
-      return;
-    }
-
     if (
-      lower.includes("wholesale") ||
-      lower.includes("online") ||
-      lower.includes("retail") ||
-      lower.includes("channel")
+      (lower.includes("wholesale") && lower.includes("online")) ||
+      lower === "online vs wholesale?"
     ) {
-      await handleAskFollowUp("channel", q);
+      await handleAsk("channel", q, undefined, activeProds);
       return;
     }
 
-    if (
-      lower.includes("upcoming") ||
-      lower.includes("pending") ||
-      lower.includes("bill") ||
-      lower.includes("recall")
-    ) {
-      await handleAskFollowUp("upcoming", q);
-      return;
-    }
-
-    if (
-      lower.includes("rule") ||
-      lower.includes("need") ||
-      lower.includes("require") ||
-      lower.includes("sell") ||
-      lower.includes("ship")
-    ) {
-      await handleAskFollowUp("rules", q);
-      return;
-    }
-
-    // Fallback to intake backend for general freeform questions
-    setBusyQuery(true);
-    setGlobeFolded(true);
-    setStep(3);
-    try {
-      const sid = await ensureSessionId();
-      const res = await fetch("/api/chat/intake", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: sid, text: q }),
-      });
-      const json = (await res.json()) as { assistantMsg?: ChatMessage };
-      setFollowUps((prev) => [
-        ...prev.map((turn) => ({ ...turn, folded: true })),
-        {
-          id: `turn_${Date.now()}`,
-          userText: q,
-          kind: "text",
-          textReply:
-            json.assistantMsg?.content ??
-            "Got it. Pick an option below or ask about active rules for this route.",
-          folded: false,
-        },
-      ]);
-      scrollToBottom();
-    } finally {
-      setBusyQuery(false);
-    }
+    await handleAsk("llm", q, undefined, activeProds);
   };
-
-  const latestStandardCode = useMemo(() => {
-    for (const turn of followUps) {
-      const code = turn.reports?.[0]?.activeChecks.find(
-        (c) => c.requiredStandardCode
-      )?.requiredStandardCode;
-      if (code) return code;
-    }
-    if (selectedProduct?.type === "semiconductor") return "BIS-ECCN-LICENSE";
-    if (selectedProduct?.type === "ebike") return "UL 2849";
-    return "UL 2271";
-  }, [followUps, selectedProduct]);
 
   return (
     <div className="min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-[#0E0E10] text-[#F4F4F6] overflow-hidden relative">
@@ -606,7 +614,7 @@ export default function App() {
             Global Risk Guide
           </span>
           {step >= 2 && (
-            <span className="hidden sm:inline-flex text-xs px-2.5 py-0.5 rounded-full border border-white/[0.08] bg-[#18181B] text-zinc-400 truncate max-w-[260px]">
+            <span className="hidden sm:inline-flex text-xs px-2.5 py-0.5 rounded-full border border-white/[0.08] bg-[#18181B] text-zinc-400 truncate max-w-[300px]">
               {routeLabel}
             </span>
           )}
@@ -649,7 +657,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* Minimalist Floating Outputs / Sources Popover (matching user's reference screenshot) */}
+        {/* Minimalist Floating Outputs / Sources Popover */}
         {popoverOpen && (
           <div
             ref={popoverRef}
@@ -663,7 +671,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPopoverOpen(false);
-                  handleAskFollowUp("compare", "Compare destinations");
+                  handleAsk("compare", "Compare my stops side by side");
                 }}
                 className="h-6 w-6 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
                 aria-label="Create comparison output"
@@ -675,7 +683,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setPopoverOpen(false);
-                handleAskFollowUp("rules", "What rules apply today?");
+                handleAsk("rules", "What rules apply today?");
               }}
               className="text-left text-xs text-zinc-400 hover:text-zinc-200 pb-2.5 border-b border-white/[0.08] cursor-pointer"
             >
@@ -744,7 +752,7 @@ export default function App() {
         )}
       </header>
 
-      {/* Openable Slide-Over Left Sidebar (closed by default) */}
+      {/* Openable Slide-Over Left Sidebar */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30"
@@ -784,59 +792,40 @@ export default function App() {
         </Button>
 
         <div className="text-xs font-medium text-zinc-500 px-1 pt-1">
-          Quick Examples
+          Multi-Hop Examples
         </div>
         <div className="grid gap-1">
           <button
             type="button"
             onClick={() => {
               setSidebarOpen(false);
-              setSelectedProduct(
-                buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel)
-              );
-              setOriginId("cn");
-              setDestinationIds(["nyc"]);
+              setSelectedProducts([
+                buildProductSpec(STARTER_PRODUCTS[3], facts.salesChannel),
+              ]);
+              setRouteStops(["tw", "jp", "ae"]);
               setStep(2);
               setGlobeFolded(false);
               setFollowUps([]);
             }}
             className="text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/[0.06] cursor-pointer truncate"
           >
-            Battery Pack · China → NYC
+            AI Chip · Taiwan → Japan → UAE
           </button>
           <button
             type="button"
             onClick={() => {
               setSidebarOpen(false);
-              setSelectedProduct(
-                buildProductSpec(STARTER_PRODUCTS[0], facts.salesChannel)
-              );
-              setOriginId("ca");
-              setDestinationIds(["de"]);
+              setSelectedProducts([
+                buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel),
+              ]);
+              setRouteStops(["cn", "sg", "de", "nyc"]);
               setStep(2);
               setGlobeFolded(false);
               setFollowUps([]);
             }}
             className="text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/[0.06] cursor-pointer truncate"
           >
-            Complete E-bike · CA → Germany
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarOpen(false);
-              setSelectedProduct(
-                buildProductSpec(STARTER_PRODUCTS[3], facts.salesChannel)
-              );
-              setOriginId("tw");
-              setDestinationIds(["ae"]);
-              setStep(2);
-              setGlobeFolded(false);
-              setFollowUps([]);
-            }}
-            className="text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/[0.06] cursor-pointer truncate"
-          >
-            AI Chip · Taiwan → UAE
+            Battery · China → SG → DE → NYC
           </button>
         </div>
 
@@ -881,24 +870,28 @@ export default function App() {
         className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-6"
       >
         <div className="max-w-3xl mx-auto grid gap-5">
-          {/* Onboarding Step 1 */}
+          {/* Onboarding Step 1: Multi-product + Custom Items */}
           <ProductPickerWidget
             products={STARTER_PRODUCTS}
-            selectedType={selectedProduct?.type}
-            onPick={handlePickProduct}
+            selectedProducts={selectedProducts}
+            onToggleTemplate={handleToggleProductTemplate}
+            onAddCustomProduct={handleAddCustomProduct}
+            onRemoveProduct={handleRemoveProduct}
+            onContinue={handleProceedToGlobe}
+            hasAdvanced={step >= 2}
           />
 
-          {/* Onboarding Step 2: Inline Real 3D Globe (auto-folds on Step 3!) */}
-          {step >= 2 && selectedProduct && (
+          {/* Onboarding Step 2: Inline Multi-Hop 3D Globe (auto-folds on Step 3!) */}
+          {step >= 2 && selectedProducts.length > 0 && (
             <>
               <div className="justify-self-end rounded-2xl rounded-br-sm border border-white/[0.08] bg-[#242426] px-4 py-2 text-xs sm:text-sm font-medium text-zinc-100 fade-slide-in">
-                {selectedProduct.name}
+                {productsLabel}
               </div>
 
               {globeFolded ? (
                 <FoldedTurnPill
                   icon="globe"
-                  title={`Route: ${routeLabel}`}
+                  title={`Route (${routeStops.length} stops): ${routeLabel}`}
                   meta="3D paused"
                   actionLabel="Reopen 3D ↗"
                   onExpand={() => setGlobeFolded(false)}
@@ -906,16 +899,21 @@ export default function App() {
               ) : (
                 <InlineRouteGlobeCard
                   atlas={atlas}
-                  originId={originId}
-                  destinationIds={destinationIds}
+                  routeStops={routeStops}
+                  selectedProducts={selectedProducts}
                   quickProducts={STARTER_PRODUCTS}
-                  onChangeOrigin={setOriginId}
-                  onToggleDestination={handleToggleDest}
-                  onSetDestinations={setDestinationIds}
-                  onSelectProductQuick={(tpl) => {
-                    const spec = buildProductSpec(tpl, facts.salesChannel);
-                    setSelectedProduct(spec);
-                  }}
+                  onSetRouteStops={setRouteStops}
+                  onToggleStop={handleToggleStop}
+                  onRemoveStopAt={handleRemoveStopAt}
+                  onAddCustomProduct={handleAddCustomProduct}
+                  onRemoveProduct={handleRemoveProduct}
+                  onSelectProductQuick={(tpl) =>
+                    setSelectedProducts((prev) =>
+                      prev.some((p) => p.type === tpl.type)
+                        ? prev
+                        : [...prev, buildProductSpec(tpl, facts.salesChannel)]
+                    )
+                  }
                   onDropProductAtJurisdiction={handleDropProductAtJurisdiction}
                   onContinue={handleContinueFromGlobe}
                   onActiveStateChange={setIsLive3D}
@@ -924,18 +922,17 @@ export default function App() {
             </>
           )}
 
-          {/* Onboarding Step 3: Calm Ready Prompt (Zero unsolicited advice!) */}
-          {step >= 3 && selectedProduct && (
+          {/* Onboarding Step 3: Calm Ready Prompt */}
+          {step >= 3 && selectedProducts.length > 0 && (
             <ReadyPromptBar
-              productName={selectedProduct.name}
+              productsLabel={productsLabel}
               routeLabel={routeLabel}
-              topStandard={latestStandardCode}
               busyQuery={busyQuery}
-              onAskChip={(kind, label) => handleAskFollowUp(kind, label)}
+              onAskChip={(kind, label) => handleAsk(kind, label)}
             />
           )}
 
-          {/* Strictly Query-Driven Dynamic Visual Turns */}
+          {/* Live AI & Query-Driven Turns */}
           {followUps.map((turn) => (
             <div key={turn.id} className="grid gap-3">
               <div className="justify-self-end rounded-2xl rounded-br-sm border border-white/[0.08] bg-[#242426] px-4 py-2 text-xs sm:text-sm font-medium text-zinc-100 fade-slide-in">
@@ -955,33 +952,32 @@ export default function App() {
                     )
                   }
                 />
+              ) : turn.kind === "llm" && turn.answer ? (
+                <RichAnswerText
+                  answer={turn.answer}
+                  modelUsed={turn.modelUsed}
+                  sources={turn.sources}
+                />
               ) : turn.kind === "rules" && turn.reports ? (
                 <ActiveRulesCard
                   reports={turn.reports}
-                  productName={selectedProduct?.name ?? "Product"}
-                  onFollowUp={(kind, label) => handleAskFollowUp(kind, label)}
+                  productName={productsLabel}
+                  onFollowUp={(kind, label) => handleAsk(kind, label)}
                 />
               ) : turn.kind === "compare" && turn.reports ? (
                 <DynamicComparisonCard
                   reports={turn.reports}
                   onOpenOnGlobe={() => {
                     if (turn.reports) {
-                      setDestinationIds(
-                        turn.reports.map((r) => r.jurisdictionId)
-                      );
+                      setRouteStops(turn.reports.map((r) => r.jurisdictionId));
                     }
                     setGlobeFolded(false);
                   }}
-                  onFollowUp={(kind, label) => handleAskFollowUp(kind, label)}
-                />
-              ) : turn.kind === "explain" ? (
-                <PlainExplainerCard
-                  standardCode={turn.standardCode ?? latestStandardCode}
-                  onFollowUp={(kind, label) => handleAskFollowUp(kind, label)}
+                  onFollowUp={(kind, label) => handleAsk(kind, label)}
                 />
               ) : turn.kind === "channel" ? (
                 <ChannelToggleCard
-                  product={selectedProduct}
+                  product={selectedProducts[0] ?? null}
                   channel={facts.salesChannel}
                   onSelectChannel={(ch) => {
                     setFacts((f) => ({ ...f, salesChannel: ch }));
@@ -994,18 +990,14 @@ export default function App() {
                 />
               ) : turn.kind === "upcoming" && turn.reports ? (
                 <UpcomingLawsCard reports={turn.reports} />
-              ) : (
-                <div className="rounded-2xl border border-white/[0.08] bg-[#18181B] px-4 py-3 text-xs sm:text-sm text-zinc-200 fade-slide-in">
-                  {turn.textReply}
-                </div>
-              )}
+              ) : null}
             </div>
           ))}
 
           {busyQuery && (
             <div className="inline-flex items-center gap-2 text-xs text-emerald-400 py-1">
-              <Globe size={14} className="animate-spin" />
-              <span>Checking selected markets...</span>
+              <Sparkles size={14} className="animate-pulse" />
+              <span>Thinking with live rules and route context...</span>
             </div>
           )}
         </div>
@@ -1018,8 +1010,8 @@ export default function App() {
           className="max-w-3xl mx-auto flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#18181B] pl-4 pr-1.5 py-1.5 shadow-xl"
         >
           <input
-            aria-label="Ask a question or type a product"
-            placeholder="Ask a question (e.g., What rules apply? Compare Germany vs Japan)..."
+            aria-label="Ask anything about your products or route"
+            placeholder="Ask anything (e.g., explain Japan FEFTA pls, what happens at stop 2?)..."
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500"
@@ -1035,7 +1027,7 @@ export default function App() {
         </form>
       </footer>
 
-      {/* Optional Tucked-Away Sources & Charts Dialog (only when clicked from Popover/Sidebar) */}
+      {/* Optional Tucked-Away Sources & Charts Dialog */}
       <Dialog open={sourcesModalOpen} onOpenChange={setSourcesModalOpen}>
         <DialogContent className="max-w-4xl">
           <DialogHeader>

@@ -24,11 +24,10 @@ import type { ProductTemplate } from "../../server/catalog.js";
 
 interface InlineWebGLGlobeProps {
   atlas: JurisdictionSummary[];
-  originId: string;
-  destinationIds: string[];
+  routeStops: string[];
   quickProducts: ProductTemplate[];
   statusByJurisdiction?: Record<string, string>;
-  onToggleDestination: (id: string) => void;
+  onToggleStop: (id: string) => void;
   onSelectProductQuick: (tpl: ProductTemplate) => void;
   onDropProductAtJurisdiction: (
     tpl: ProductTemplate,
@@ -72,11 +71,10 @@ function clamp(v: number, min: number, max: number) {
 
 export function InlineWebGLGlobe({
   atlas,
-  originId,
-  destinationIds,
+  routeStops,
   quickProducts,
   statusByJurisdiction,
-  onToggleDestination,
+  onToggleStop,
   onSelectProductQuick,
   onDropProductAtJurisdiction,
   onActiveStateChange,
@@ -112,10 +110,17 @@ export function InlineWebGLGlobe({
     [atlas]
   );
   const byId = useMemo(() => new Map(atlas.map((j) => [j.id, j])), [atlas]);
-  const originLoc = byId.get(originId) ?? selectableAtlas[0];
+  const stopObjs = useMemo(
+    () =>
+      routeStops
+        .map((id) => byId.get(id))
+        .filter((x): x is JurisdictionSummary => Boolean(x)),
+    [routeStops, byId]
+  );
+  const originLoc = stopObjs[0] ?? selectableAtlas[0];
 
-  const onToggleDestRef = useRef(onToggleDestination);
-  onToggleDestRef.current = onToggleDestination;
+  const onToggleStopRef = useRef(onToggleStop);
+  onToggleStopRef.current = onToggleStop;
   const onDropRef = useRef(onDropProductAtJurisdiction);
   onDropRef.current = onDropProductAtJurisdiction;
   const onActiveChangeRef = useRef(onActiveStateChange);
@@ -187,7 +192,7 @@ export function InlineWebGLGlobe({
         })
         .onPointClick((pt) => {
           const loc = (pt as { loc?: JurisdictionSummary }).loc;
-          if (loc) onToggleDestRef.current(loc.id);
+          if (loc) onToggleStopRef.current(loc.id);
         })
         .arcStartLat((d) => (d as { startLat: number }).startLat)
         .arcStartLng((d) => (d as { startLng: number }).startLng)
@@ -295,85 +300,89 @@ export function InlineWebGLGlobe({
     }
   }, [viewMode]);
 
-  // Sync dynamic points, elevated arcs, pulsing rings & city labels into globe.gl whenever selection changes
+  // Sync sequential multi-hop arcs, pulsing rings & numbered stop labels into globe.gl
   useEffect(() => {
     const g = globeRef.current;
     if (!g || viewMode !== "3d") return;
 
-    const destSet = new Set(destinationIds);
-    const pointItems = selectableAtlas.map((loc) => ({
-      loc,
-      lat: loc.lat,
-      lng: loc.lon,
-      isOrigin: loc.id === originId,
-      isSelected: destSet.has(loc.id) || loc.id === originId,
-      color:
-        statusByJurisdiction?.[loc.id] === "safety_alert"
-          ? "#f87171"
-          : statusByJurisdiction?.[loc.id] === "needs_evidence"
-          ? "#fbbf24"
-          : "#34d399",
-    }));
+    const stopIndexMap = new Map(routeStops.map((id, idx) => [id, idx]));
+    const lastIdx = routeStops.length - 1;
 
-    const selectedObjs = destinationIds
-      .map((id) => byId.get(id))
-      .filter((x): x is JurisdictionSummary => Boolean(x));
-
-    const arcItems = originLoc
-      ? selectedObjs
-          .filter(
-            (d) =>
-              Math.abs(d.lon - originLoc.lon) > 0.2 ||
-              Math.abs(d.lat - originLoc.lat) > 0.2
-          )
-          .map((d) => ({
-            startLat: originLoc.lat,
-            startLng: originLoc.lon,
-            endLat: d.lat,
-            endLng: d.lon,
-            color: ["#38bdf8", "#34d399"] as [string, string],
-          }))
-      : [];
-
-    const ringItems = [
-      ...(originLoc ? [{ lat: originLoc.lat, lng: originLoc.lon }] : []),
-      ...selectedObjs.map((d) => ({ lat: d.lat, lng: d.lon })),
-    ];
-
-    const labelItems = selectableAtlas
-      .filter((loc) => destSet.has(loc.id) || loc.id === originId)
-      .map((loc) => ({
+    const pointItems = selectableAtlas.map((loc) => {
+      const idx = stopIndexMap.get(loc.id);
+      const isStop = idx !== undefined;
+      let color = "#7a90a8";
+      if (isStop) {
+        if (idx === 0) color = "#38bdf8";
+        else if (idx === lastIdx) color = "#34d399";
+        else color = "#a78bfa";
+      }
+      if (statusByJurisdiction?.[loc.id] === "safety_alert") color = "#f87171";
+      return {
+        loc,
         lat: loc.lat,
         lng: loc.lon,
-        code: loc.code,
-      }));
+        isOrigin: idx === 0,
+        isSelected: isStop,
+        color,
+      };
+    });
+
+    const legPalettes: Array<[string, string]> = [
+      ["#38bdf8", "#34d399"],
+      ["#34d399", "#a78bfa"],
+      ["#a78bfa", "#fbbf24"],
+    ];
+
+    const arcItems: Array<{
+      startLat: number;
+      startLng: number;
+      endLat: number;
+      endLng: number;
+      color: [string, string];
+    }> = [];
+    for (let i = 0; i < stopObjs.length - 1; i++) {
+      const from = stopObjs[i];
+      const to = stopObjs[i + 1];
+      if (Math.abs(from.lon - to.lon) > 0.2 || Math.abs(from.lat - to.lat) > 0.2) {
+        arcItems.push({
+          startLat: from.lat,
+          startLng: from.lon,
+          endLat: to.lat,
+          endLng: to.lon,
+          color: legPalettes[i % legPalettes.length],
+        });
+      }
+    }
+
+    const ringItems = stopObjs.map((s) => ({ lat: s.lat, lng: s.lon }));
+    const labelItems = stopObjs.map((s, idx) => ({
+      lat: s.lat,
+      lng: s.lon,
+      code: `${idx + 1}·${s.code}`,
+    }));
 
     g.pointsData(pointItems)
       .arcsData(arcItems)
       .ringsData(ringItems)
       .labelsData(labelItems);
 
-    if (selectedObjs.length === 1) {
+    if (stopObjs.length === 1) {
       g.pointOfView(
-        {
-          lat: clamp(selectedObjs[0].lat, -55, 55),
-          lng: selectedObjs[0].lon,
-          altitude: 1.85,
-        },
+        { lat: clamp(stopObjs[0].lat, -48, 48), lng: stopObjs[0].lon, altitude: 1.95 },
         750
       );
-    } else if (originLoc && selectedObjs.length === 0) {
-      g.pointOfView({ lat: originLoc.lat, lng: originLoc.lon, altitude: 2.0 }, 750);
+    } else if (stopObjs.length >= 2) {
+      const mid = geoInterpolate(
+        [stopObjs[0].lon, stopObjs[0].lat],
+        [stopObjs[stopObjs.length - 1].lon, stopObjs[stopObjs.length - 1].lat]
+      )(0.5);
+      g.pointOfView(
+        { lat: clamp(mid[1], -42, 42), lng: mid[0], altitude: 2.15 },
+        750
+      );
     }
-  }, [
-    viewMode,
-    selectableAtlas,
-    destinationIds,
-    originId,
-    originLoc,
-    byId,
-    statusByJurisdiction,
-  ]);
+  }, [viewMode, selectableAtlas, routeStops, stopObjs, statusByJurisdiction]);
 
   // Non-passive wheel handler prevents outer chat scroll while zooming in both 3D & 2D modes
   useEffect(() => {
@@ -612,28 +621,28 @@ export function InlineWebGLGlobe({
     }
   };
 
-  // Precompute 2D arcs + pins
+  // Precompute 2D sequential multi-hop arcs
   const flatArcs = useMemo(() => {
-    if (viewMode !== "2d" || !originLoc) return [];
-    return destinationIds
-      .map((id) => byId.get(id))
-      .filter((loc): loc is JurisdictionSummary => Boolean(loc))
-      .map((dest) => {
-        const interp = geoInterpolate(
-          [originLoc.lon, originLoc.lat],
-          [dest.lon, dest.lat]
-        );
-        const coords = Array.from({ length: 24 }, (_, idx) => interp(idx / 23));
-        return {
-          key: dest.id,
-          d:
-            flatPathGen({
-              type: "LineString",
-              coordinates: coords,
-            } as unknown as GeoPermissibleObjects) ?? "",
-        };
+    if (viewMode !== "2d" || stopObjs.length < 2) return [];
+    const arcs: Array<{ key: string; d: string; color: string }> = [];
+    const legColors = ["#34d399", "#a78bfa", "#fbbf24"];
+    for (let i = 0; i < stopObjs.length - 1; i++) {
+      const from = stopObjs[i];
+      const to = stopObjs[i + 1];
+      const interp = geoInterpolate([from.lon, from.lat], [to.lon, to.lat]);
+      const coords = Array.from({ length: 24 }, (_, idx) => interp(idx / 23));
+      arcs.push({
+        key: `${from.id}-${to.id}-${i}`,
+        d:
+          flatPathGen({
+            type: "LineString",
+            coordinates: coords,
+          } as unknown as GeoPermissibleObjects) ?? "",
+        color: legColors[i % legColors.length],
       });
-  }, [viewMode, originLoc, destinationIds, byId]);
+    }
+    return arcs;
+  }, [viewMode, stopObjs]);
 
   return (
     <div className="grid gap-2.5">
@@ -792,7 +801,7 @@ export function InlineWebGLGlobe({
                 key={arc.key}
                 d={arc.d}
                 fill="none"
-                stroke="#34d399"
+                stroke={arc.color}
                 strokeWidth={2}
                 strokeDasharray="5 5"
                 className="globe-arc-flow"
@@ -801,9 +810,17 @@ export function InlineWebGLGlobe({
             {selectableAtlas.map((loc) => {
               const pt = flatProjection([loc.lon, loc.lat]);
               if (!pt) return null;
-              const isOrig = loc.id === originId;
-              const isDest = destinationIds.includes(loc.id);
-              const r = (isOrig || isDest ? 6.5 : 4.5) * clamp(viewBox.w / MAP_WIDTH, 0.45, 1);
+              const hopIdx = routeStops.indexOf(loc.id);
+              const isStop = hopIdx !== -1;
+              const isLast = hopIdx === routeStops.length - 1;
+              const r = (isStop ? 6.5 : 4.5) * clamp(viewBox.w / MAP_WIDTH, 0.45, 1);
+              const fill = !isStop
+                ? "#1e293b"
+                : hopIdx === 0
+                ? "#38bdf8"
+                : isLast
+                ? "#34d399"
+                : "#a78bfa";
               return (
                 <g
                   key={loc.id}
@@ -811,16 +828,16 @@ export function InlineWebGLGlobe({
                   className="cursor-pointer"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
-                    if (!panMoved2dRef.current) onToggleDestination(loc.id);
+                    if (!panMoved2dRef.current) onToggleStop(loc.id);
                   }}
                 >
                   <circle
                     r={r}
-                    fill={isOrig ? "#38bdf8" : isDest ? "#34d399" : "#1e293b"}
+                    fill={fill}
                     stroke="#090d16"
                     strokeWidth={1.4}
                   />
-                  {(isOrig || isDest) && (
+                  {isStop && (
                     <text
                       y={-r - 4}
                       textAnchor="middle"
@@ -828,7 +845,7 @@ export function InlineWebGLGlobe({
                       fontWeight={700}
                       fill="#f4f4f6"
                     >
-                      {loc.code}
+                      {hopIdx + 1}·{loc.code}
                     </text>
                   )}
                 </g>

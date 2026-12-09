@@ -8,9 +8,14 @@ export interface OctoConfig {
   vaultItemJev: string;
   vaultItemOpenRouter: string;
   vaultItemTinyFish: string;
+  vaultItemInferHub: string;
+  vaultItemMistral: string;
+  chatModel: string;
   leaseJev: string;
   leaseOpenRouter: string;
   leaseTinyFish: string;
+  leaseInferHub: string;
+  leaseMistral: string;
 }
 
 export function getOctoConfig(): OctoConfig {
@@ -22,9 +27,14 @@ export function getOctoConfig(): OctoConfig {
     vaultItemJev: process.env.VAULT_ITEM_JEV ?? "29f66e5b-4b07-43aa-afdd-cfbdabb0ed0a",
     vaultItemOpenRouter: process.env.VAULT_ITEM_OPENROUTER ?? "858690ff-b847-46c1-b0dc-8ecd6f321d94",
     vaultItemTinyFish: process.env.VAULT_ITEM_TINYFISH ?? "ced60eec-0e16-4185-876b-e43f0af2aeb1",
+    vaultItemInferHub: process.env.VAULT_ITEM_INFERHUB ?? "b6dacbc5-0f71-4b26-9a34-2819a11c2a8b",
+    vaultItemMistral: process.env.VAULT_ITEM_MISTRAL ?? "937c4dc9-0736-4397-847f-9db71f1bbea0",
+    chatModel: process.env.CHAT_MODEL ?? "cb/deepseek-v4.1-flash-sg",
     leaseJev: process.env.OCTO_LEASE_JEV ?? "",
     leaseOpenRouter: process.env.OCTO_LEASE_OPENROUTER ?? "",
     leaseTinyFish: process.env.OCTO_LEASE_TINYFISH ?? "",
+    leaseInferHub: process.env.OCTO_LEASE_INFERHUB ?? "",
+    leaseMistral: process.env.OCTO_LEASE_MISTRAL ?? "",
   };
 }
 
@@ -56,7 +66,12 @@ export class OctoClient {
 
   get hasVaultGrant(): boolean {
     return Boolean(
-      this.cfg.vaultGrant || this.cfg.leaseJev || this.cfg.leaseTinyFish || this.cfg.leaseOpenRouter
+      this.cfg.vaultGrant ||
+        this.cfg.leaseInferHub ||
+        this.cfg.leaseMistral ||
+        this.cfg.leaseJev ||
+        this.cfg.leaseTinyFish ||
+        this.cfg.leaseOpenRouter
     );
   }
 
@@ -417,7 +432,11 @@ export class OctoClient {
 
   private getPreMintedLease(itemId: string): LeaseCacheEntry | null {
     let raw = "";
-    if (itemId === this.cfg.vaultItemJev && this.cfg.leaseJev) {
+    if (itemId === this.cfg.vaultItemInferHub && this.cfg.leaseInferHub) {
+      raw = this.cfg.leaseInferHub;
+    } else if (itemId === this.cfg.vaultItemMistral && this.cfg.leaseMistral) {
+      raw = this.cfg.leaseMistral;
+    } else if (itemId === this.cfg.vaultItemJev && this.cfg.leaseJev) {
       raw = this.cfg.leaseJev;
     } else if (itemId === this.cfg.vaultItemOpenRouter && this.cfg.leaseOpenRouter) {
       raw = this.cfg.leaseOpenRouter;
