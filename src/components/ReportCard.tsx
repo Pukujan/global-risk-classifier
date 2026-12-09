@@ -1,38 +1,59 @@
-import { useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
   FileCheck2,
   Globe2,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
-  XCircle,
 } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import type { MarketAssessmentReport } from "../../server/types.js";
+import type { DetailTab } from "./MarketDetailSheet.js";
 
 interface ReportCardProps {
   report: MarketAssessmentReport;
-  productModel?: string;
-  onAttachCertificate: (params: {
-    standard: string;
-    modelNumber: string;
-    filename: string;
-  }) => Promise<void>;
+  onOpenDetail: (report: MarketAssessmentReport, tab?: DetailTab) => void;
   onRefresh: (jurisdictionId: string) => void;
 }
 
 const STATUS_META: Record<
   MarketAssessmentReport["status"],
-  { label: string; tone: string }
+  {
+    label: string;
+    variant: "success" | "warning" | "info" | "danger";
+    barClass: string;
+  }
 > = {
-  ready: { label: "Ready to sell", tone: "ready" },
-  needs_evidence: { label: "Missing proof", tone: "warn" },
-  needs_review: { label: "Needs details", tone: "warn" },
-  research_preview: { label: "Early preview", tone: "preview" },
-  safety_alert: { label: "Safety alert", tone: "danger" },
+  ready: {
+    label: "Ready to sell",
+    variant: "success",
+    barClass: "bg-emerald-400",
+  },
+  needs_evidence: {
+    label: "Missing proof",
+    variant: "warning",
+    barClass: "bg-amber-400",
+  },
+  needs_review: {
+    label: "Needs details",
+    variant: "warning",
+    barClass: "bg-amber-400",
+  },
+  research_preview: {
+    label: "Early preview",
+    variant: "info",
+    barClass: "bg-sky-400",
+  },
+  safety_alert: {
+    label: "Safety alert",
+    variant: "danger",
+    barClass: "bg-red-400",
+  },
 };
 
 function ScoreRing({
@@ -42,54 +63,64 @@ function ScoreRing({
   score: { passed: number; total: number } | null;
   status: MarketAssessmentReport["status"];
 }) {
-  const radius = 20;
+  const radius = 19;
   const circumference = 2 * Math.PI * radius;
 
   if (status === "safety_alert") {
     return (
-      <div className="ring-badge danger" title="Active safety escalation">
-        <ShieldAlert size={20} />
+      <div
+        className="h-12 w-12 rounded-full bg-red-500/15 text-red-400 flex items-center justify-center shrink-0"
+        title="Active safety escalation"
+      >
+        <ShieldAlert className="h-5 w-5" />
       </div>
     );
   }
+
   if (!score) {
     return (
-      <div className="ring-badge preview" title="Early preview — no checklist score yet">
-        <Globe2 size={20} />
+      <div
+        className="h-12 w-12 rounded-full bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0"
+        title="Early preview"
+      >
+        <Globe2 className="h-5 w-5" />
       </div>
     );
   }
 
   const ratio = score.total > 0 ? score.passed / score.total : 1;
   const dashOffset = circumference * (1 - ratio);
-  const tone = status === "ready" ? "var(--emerald)" : "var(--amber)";
+  const stroke = status === "ready" ? "#34d399" : "#fbbf24";
 
   return (
-    <div className="ring-wrap" title={`${score.passed} of ${score.total} checks verified`}>
-      <svg width="50" height="50" viewBox="0 0 50 50">
+    <div
+      className="relative h-12 w-12 shrink-0"
+      title={`${score.passed} of ${score.total} checks passed`}
+    >
+      <svg width="48" height="48" viewBox="0 0 48 48">
         <circle
-          cx="25"
-          cy="25"
+          cx="24"
+          cy="24"
           r={radius}
           fill="none"
           stroke="rgba(255,255,255,0.08)"
           strokeWidth="4"
         />
         <circle
-          cx="25"
-          cy="25"
+          cx="24"
+          cy="24"
           r={radius}
           fill="none"
-          stroke={tone}
+          stroke={stroke}
           strokeWidth="4"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
-          transform="rotate(-90 25 25)"
-          style={{ transition: "stroke-dashoffset 0.5s ease" }}
+          transform="rotate(-90 24 24)"
+          style={{ transition: "stroke-dashoffset 0.45s ease" }}
         />
       </svg>
-      <span className="ring-label">
+      <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-zinc-100">
         {score.passed}/{score.total}
       </span>
     </div>
@@ -98,238 +129,96 @@ function ScoreRing({
 
 export function ReportCard({
   report,
-  productModel,
-  onAttachCertificate,
+  onOpenDetail,
   onRefresh,
 }: ReportCardProps) {
-  const [openLayer, setOpenLayer] = useState<
-    "checks" | "timeline" | "attach" | null
-  >(null);
-  const [std, setStd] = useState(
-    report.activeChecks.find((c) => c.requiredStandardCode)?.requiredStandardCode ??
-      "UL 2271"
-  );
-  const [modelNum, setModelNum] = useState(productModel ?? "BAT-X100");
-  const [busy, setBusy] = useState(false);
-
   const meta = STATUS_META[report.status];
-
-  const toggleLayer = (layer: "checks" | "timeline" | "attach") => {
-    setOpenLayer((cur) => (cur === layer ? null : layer));
-  };
-
-  const handleAttach = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!std.trim() || !modelNum.trim()) return;
-    setBusy(true);
-    try {
-      await onAttachCertificate({
-        standard: std.trim(),
-        modelNumber: modelNum.trim(),
-        filename: `${std.replace(/\s+/g, "-").toLowerCase()}-${modelNum}.pdf`,
-      });
-      setOpenLayer(null);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const pct =
+    report.status === "safety_alert"
+      ? 15
+      : !report.readinessScore || report.readinessScore.total === 0
+      ? 45
+      : Math.round(
+          (report.readinessScore.passed / report.readinessScore.total) * 100
+        );
 
   return (
-    <article className="v-card">
-      <div className="v-card-top">
-        <div className="v-card-left">
-          <ScoreRing score={report.readinessScore} status={report.status} />
-          <div>
-            <div className="v-card-eyebrow">
-              {report.jurisdictionChain.join(" › ").toUpperCase()} · {report.asOfDate}
-            </div>
-            <h4>{report.jurisdictionName}</h4>
-          </div>
-        </div>
-
-        <div className="v-card-actions">
-          <span className={`v-pill ${meta.tone}`}>{meta.label}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title="Refresh check"
-            onClick={() => onRefresh(report.jurisdictionId)}
-          >
-            <RefreshCw size={13} />
-          </button>
-        </div>
-      </div>
-
-      <p className="v-summary">{report.summary}</p>
-
-      {report.cooldownNotice && (
-        <div className="v-callout info">{report.cooldownNotice}</div>
-      )}
-
-      {report.safetyAlerts.length > 0 && (
-        <div className="v-callout danger">
-          <AlertTriangle size={14} />
-          <span>{report.safetyAlerts[0].title}</span>
-        </div>
-      )}
-
-      {report.blockingItem && report.status !== "ready" && (
-        <div className="v-next-box">
-          <strong>Next step:</strong> {report.nextAction}
-        </div>
-      )}
-
-      {/* Multi-layered progressive disclosure triggers */}
-      <div className="v-layers-bar">
-        <button
-          type="button"
-          className={`layer-tab${openLayer === "checks" ? " open" : ""}`}
-          onClick={() => toggleLayer("checks")}
-        >
-          <CheckCircle2 size={13} />
-          <span>Rules & Jev Check ({report.activeChecks.length})</span>
-          <ChevronDown size={13} className="chev" />
-        </button>
-
-        <button
-          type="button"
-          className={`layer-tab${openLayer === "timeline" ? " open" : ""}`}
-          onClick={() => toggleLayer("timeline")}
-        >
-          <CalendarClock size={13} />
-          <span>
-            Timeline & Pending ({report.upcomingProposals.length})
-          </span>
-          <ChevronDown size={13} className="chev" />
-        </button>
-
-        {report.status === "needs_evidence" && (
-          <button
-            type="button"
-            className={`layer-tab accent${openLayer === "attach" ? " open" : ""}`}
-            onClick={() => toggleLayer("attach")}
-          >
-            <FileCheck2 size={13} />
-            <span>Attach Proof</span>
-            <ChevronDown size={13} className="chev" />
-          </button>
-        )}
-      </div>
-
-      {openLayer === "checks" && (
-        <div className="layer-panel">
-          {report.activeChecks.length === 0 ? (
-            <div className="muted-hint">
-              No active checklist requirements for this date—see cited preview sources below.
-            </div>
-          ) : (
-            report.activeChecks.map((chk) => (
-              <div key={chk.id} className="rule-item">
-                <div className="rule-head">
-                  <span className="rule-icon">
-                    {chk.outcome === "pass" ? (
-                      <CheckCircle2 size={15} color="var(--emerald)" />
-                    ) : (
-                      <XCircle size={15} color="var(--amber)" />
-                    )}
-                  </span>
-                  <div style={{ flex: 1 }}>
-                    <div className="rule-title">{chk.title}</div>
-                    <div className="rule-reason">{chk.reason}</div>
-                    <div className="rule-meta">
-                      <a href={chk.sourceUrl} target="_blank" rel="noreferrer">
-                        {chk.sourceTitle}
-                      </a>
-                      {chk.jevVerdict && (
-                        <span
-                          className={`jev-chip ${
-                            chk.jevVerdict.provider === "jev-vault" ? "live" : ""
-                          }`}
-                        >
-                          <Sparkles size={10} />
-                          Jev OpenRouter:{" "}
-                          {chk.jevVerdict.label.replace("_", " ")} (
-                          {Math.round(chk.jevVerdict.confidence * 100)}%)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
+    <Card className="hover:border-zinc-700/90 transition-colors">
+      <CardContent className="p-4 grid gap-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <ScoreRing score={report.readinessScore} status={report.status} />
+            <div className="min-w-0">
+              <div className="text-[11px] text-zinc-400 truncate">
+                {report.jurisdictionChain.join(" › ")} · {report.asOfDate}
               </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {openLayer === "timeline" && (
-        <div className="layer-panel">
-          {report.timeline.length === 0 ? (
-            <div className="muted-hint">No dated instruments recorded yet.</div>
-          ) : (
-            <div className="timeline-list">
-              {report.timeline.map((item) => {
-                const isPending = item.kind === "pending_bill";
-                return (
-                  <div key={item.id} className="timeline-item">
-                    <span className={`tl-dot${isPending ? " pending" : ""}`} />
-                    <div>
-                      <div className="tl-head">
-                        <strong>{item.title}</strong>
-                        <span className={`tl-tag${isPending ? " pending" : ""}`}>
-                          {isPending ? "Pending bill · Not yet law" : item.effectiveDate ?? "In force"}
-                        </span>
-                      </div>
-                      <p>{item.summary}</p>
-                      <a href={item.sourceUrl} target="_blank" rel="noreferrer">
-                        {item.sourceTitle}
-                      </a>
-                    </div>
-                  </div>
-                );
-              })}
+              <h4 className="text-sm sm:text-base font-semibold text-zinc-100 truncate">
+                {report.jurisdictionName}
+              </h4>
             </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Badge variant={meta.variant}>{meta.label}</Badge>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Refresh ${report.jurisdictionName}`}
+              onClick={() => onRefresh(report.jurisdictionId)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        <Progress value={pct} className="h-1.5" indicatorClassName={meta.barClass} />
+
+        <p className="text-xs text-zinc-300 line-clamp-2">{report.summary}</p>
+
+        {report.safetyAlerts.length > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+            <span className="truncate">{report.safetyAlerts[0].title}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <Button
+            variant="emerald"
+            size="xs"
+            onClick={() => onOpenDetail(report, "overview")}
+          >
+            <span>Open Details</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => onOpenDetail(report, "rules")}
+          >
+            <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+            <span>Rules ({report.activeChecks.length})</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => onOpenDetail(report, "timeline")}
+          >
+            <CalendarClock className="h-3 w-3 text-sky-400" />
+            <span>Timeline ({report.timeline.length})</span>
+          </Button>
+          {report.status === "needs_evidence" && (
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => onOpenDetail(report, "attach")}
+            >
+              <FileCheck2 className="h-3 w-3 text-amber-400" />
+              <span>Attach Proof</span>
+            </Button>
           )}
         </div>
-      )}
-
-      {openLayer === "attach" && (
-        <form className="layer-panel attach-form" onSubmit={handleAttach}>
-          <div className="attach-row">
-            <select value={std} onChange={(e) => setStd(e.target.value)} aria-label="Standard or license">
-              <option value="UL 2271">UL 2271</option>
-              <option value="UL 2849">UL 2849</option>
-              <option value="UN 38.3">UN 38.3</option>
-              <option value="CCC">CCC</option>
-              <option value="KC 62133-2">KC 62133-2</option>
-              <option value="PSE">PSE</option>
-              <option value="CE-EU-2023-1542">CE-EU-2023-1542</option>
-              <option value="FR-EPR-TRIMAN">FR-EPR-TRIMAN</option>
-              <option value="ECAS">ECAS</option>
-              <option value="SASO-SABER">SASO-SABER</option>
-              <option value="NJ-CLASS-COMPLIANT">NJ-CLASS-COMPLIANT</option>
-              <option value="BIS-ECCN-LICENSE">BIS-ECCN-LICENSE</option>
-              <option value="EU-DUALUSE-2021-821">EU-DUALUSE-2021-821</option>
-              <option value="NL-CDI-LICENSE">NL-CDI-LICENSE</option>
-              <option value="TW-SHTC-PERMIT">TW-SHTC-PERMIT</option>
-              <option value="KR-STRATEGIC-CLEARANCE">KR-STRATEGIC-CLEARANCE</option>
-              <option value="JP-FEFTA-PERMIT">JP-FEFTA-PERMIT</option>
-              <option value="SG-STGC-PERMIT">SG-STGC-PERMIT</option>
-              <option value="CN-DUALUSE-CLEARANCE">CN-DUALUSE-CLEARANCE</option>
-              <option value="UAE-EOCN-BIS-LICENSE">UAE-EOCN-BIS-LICENSE</option>
-              <option value="SA-CST-BIS-LICENSE">SA-CST-BIS-LICENSE</option>
-            </select>
-            <input
-              value={modelNum}
-              onChange={(e) => setModelNum(e.target.value)}
-              placeholder="Model number (e.g. BAT-X100)"
-              aria-label="Model number"
-            />
-            <button type="submit" className="btn-accent" disabled={busy}>
-              {busy ? "Checking..." : "Verify & Recheck"}
-            </button>
-          </div>
-        </form>
-      )}
-    </article>
+      </CardContent>
+    </Card>
   );
 }

@@ -1,24 +1,49 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   ArrowUp,
+  CheckCircle2,
   ChevronDown,
-  Map as MapIcon,
+  Globe,
+  Network,
   PanelLeft,
   Plus,
   Settings2,
+  ShieldCheck,
   Sparkles,
-  X,
+  XCircle,
 } from "lucide-react";
 import { WorldMapDrawer } from "./components/WorldMapDrawer.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import { ReportCard } from "./components/ReportCard.js";
+import { ReportComparisonCharts } from "./components/ReportComparisonCharts.js";
+import {
+  MarketDetailSheet,
+  type DetailTab,
+} from "./components/MarketDetailSheet.js";
+import {
+  AnalyticsDashboard,
+  type AnalyticsSummaryData,
+} from "./components/AnalyticsDashboard.js";
 import { ProductSvgIcon } from "./components/ProductIcons.js";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type {
   ChatMessage,
   ChatSession,
   ClarifyingFacts,
   JurisdictionSummary,
+  MarketAssessmentReport,
   ProductSpec,
   ResearchRunResult,
   ReviewQueueItem,
@@ -26,15 +51,7 @@ import type {
 import type { ProductTemplate } from "../server/catalog.js";
 
 type ModalTab = "ontology" | "review" | "analytics";
-
-interface AnalyticsSummary {
-  totalSessions: number;
-  totalResearchRuns: number;
-  certificatesAttached: number;
-  holdsCleared: number;
-  pendingReviewCount: number;
-  ontologyCandidatesCount: number;
-}
+type QueueFilter = "all" | "pending" | "approved" | "rejected";
 
 const DEFAULT_FACTS: ClarifyingFacts = {
   isStandalone: true,
@@ -75,11 +92,22 @@ const STARTER_PRODUCTS: ProductTemplate[] = [
   },
 ];
 
+function isCompactLayout() {
+  return typeof window !== "undefined" && window.innerWidth < 1320;
+}
+
+function isPhoneLayout() {
+  return typeof window !== "undefined" && window.innerWidth < 920;
+}
+
 export default function App() {
   const queryClient = useQueryClient();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1180 : true
+  );
   const [mapOpen, setMapOpen] = useState(false);
   const [workspaceModal, setWorkspaceModal] = useState<ModalTab | null>(null);
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [showDetails, setShowDetails] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
@@ -90,6 +118,36 @@ export default function App() {
   const [dropSuggestions, setDropSuggestions] = useState<
     JurisdictionSummary[] | null
   >(null);
+  const [detailSheet, setDetailSheet] = useState<{
+    report: MarketAssessmentReport;
+    productModel?: string;
+    initialTab: DetailTab;
+  } | null>(null);
+
+  const openMapDrawer = useCallback(() => {
+    if (isCompactLayout()) {
+      setSidebarOpen(false);
+    }
+    setMapOpen(true);
+  }, []);
+
+  const openSidebarDrawer = useCallback(() => {
+    if (isCompactLayout()) {
+      setMapOpen(false);
+    }
+    setSidebarOpen(true);
+  }, []);
+
+  // Prevent sidebar + map from ever crushing the center chat pane on smaller viewports
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 1320 && sidebarOpen && mapOpen) {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [sidebarOpen, mapOpen]);
 
   const healthQuery = useQuery({
     queryKey: ["health"],
@@ -143,7 +201,7 @@ export default function App() {
     queryKey: ["analytics"],
     queryFn: async () => {
       const r = await fetch("/api/analytics/summary");
-      return (await r.json()) as AnalyticsSummary;
+      return (await r.json()) as AnalyticsSummaryData;
     },
   });
 
@@ -178,6 +236,7 @@ export default function App() {
       setActiveSessionId(data.session.id);
       setDropSuggestions(null);
       setMapOpen(false);
+      if (isPhoneLayout()) setSidebarOpen(false);
     },
   });
 
@@ -264,7 +323,9 @@ export default function App() {
         messages: [...(old?.messages ?? []), data.userMsg, data.assistantMsg],
       }));
       queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      setMapOpen(true);
+      if (!isPhoneLayout()) {
+        openMapDrawer();
+      }
     },
   });
 
@@ -304,6 +365,11 @@ export default function App() {
   const reviewQueue = reviewQueueQuery.data?.items ?? [];
   const analytics = analyticsQuery.data ?? null;
   const ontologyData = ontologyQuery.data ?? null;
+
+  const filteredQueue = useMemo(() => {
+    if (queueFilter === "all") return reviewQueue;
+    return reviewQueue.filter((i) => i.status === queueFilter);
+  }, [reviewQueue, queueFilter]);
 
   const pendingCount = reviewQueue.filter((i) => i.status === "pending").length;
   const isFreshWelcome =
@@ -345,7 +411,9 @@ export default function App() {
         isStandalone: tpl.defaultStandalone,
       },
     });
-    if (openDrawer) setMapOpen(true);
+    if (openDrawer && !isPhoneLayout()) {
+      openMapDrawer();
+    }
   };
 
   const toggleLocation = (id: string) => {
@@ -369,12 +437,14 @@ export default function App() {
     if (!activeSession?.selectedProduct) return;
     const targets = overrideLocations ?? activeSession.selectedLocations;
     if (targets.length === 0) {
-      setMapOpen(true);
+      openMapDrawer();
       return;
     }
 
     setIsRunning(true);
-    setMapOpen(true);
+    if (!isPhoneLayout()) {
+      openMapDrawer();
+    }
     const initialProgress: Record<
       string,
       { message: string; progress: number }
@@ -429,6 +499,9 @@ export default function App() {
       setIsRunning(false);
       es.close();
       refreshDeskStats();
+      if (isPhoneLayout()) {
+        setMapOpen(false);
+      }
     });
     es.addEventListener("error", () => {
       setIsRunning(false);
@@ -462,9 +535,36 @@ export default function App() {
     refreshDeskStats();
   };
 
+  const handleProductDragStart = (
+    e: React.DragEvent,
+    tpl: ProductTemplate
+  ) => {
+    const serialized = JSON.stringify(tpl);
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("application/x-grc-product", serialized);
+    e.dataTransfer.setData("text/plain", serialized);
+    if (!mapOpen) {
+      openMapDrawer();
+    }
+  };
+
+  const showScrim =
+    (sidebarOpen && isCompactLayout()) || (mapOpen && isCompactLayout());
+
   return (
     <div className="shell">
-      {/* MINIMAL CHATGPT SIDEBAR */}
+      {showScrim && (
+        <div
+          className="mobile-scrim"
+          aria-hidden="true"
+          onClick={() => {
+            setSidebarOpen(false);
+            setMapOpen(false);
+          }}
+        />
+      )}
+
+      {/* CHAT SIDEBAR */}
       <aside
         className={`cg-sidebar${sidebarOpen ? "" : " collapsed"}`}
         aria-label="Chat history"
@@ -476,25 +576,27 @@ export default function App() {
             </span>
             <span>Risk Classifier</span>
           </div>
-          <button
+          <Button
             type="button"
-            className="icon-btn-sm"
+            variant="ghost"
+            size="icon"
             aria-label="Hide sidebar"
             onClick={() => setSidebarOpen(false)}
           >
-            <PanelLeft size={14} />
-          </button>
+            <PanelLeft size={15} />
+          </Button>
         </div>
 
-        <button
+        <Button
           type="button"
-          className="cg-new-btn"
+          variant="secondary"
+          className="w-full justify-start"
           disabled={createSessionMutation.isPending}
           onClick={() => createSessionMutation.mutate()}
         >
           <Plus size={15} />
           <span>New chat</span>
-        </button>
+        </Button>
 
         <div className="cg-session-label">Recent</div>
         <div className="cg-sessions">
@@ -508,6 +610,7 @@ export default function App() {
               onClick={() => {
                 setActiveSessionId(s.id);
                 setDropSuggestions(null);
+                if (isPhoneLayout()) setSidebarOpen(false);
               }}
             >
               {s.title}
@@ -516,36 +619,43 @@ export default function App() {
         </div>
 
         <div className="cg-side-footer">
-          <button
+          <Button
             type="button"
-            className="cg-settings-btn"
+            variant="ghost"
+            className="w-full justify-between px-2.5"
             onClick={() => {
               setWorkspaceModal("ontology");
               refreshDeskStats();
+              if (isPhoneLayout()) setSidebarOpen(false);
             }}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+            <span className="inline-flex items-center gap-2 text-xs">
               <Settings2 size={14} />
-              <span>Ontology & Queue</span>
+              <span>Graph, Queue & Charts</span>
             </span>
-            {pendingCount > 0 && <span className="dot-badge">{pendingCount}</span>}
-          </button>
+            {pendingCount > 0 && (
+              <Badge variant="warning" className="px-2 py-0 text-[10px]">
+                {pendingCount}
+              </Badge>
+            )}
+          </Button>
         </div>
       </aside>
 
-      {/* CENTER CHATGPT CONVERSATION STAGE */}
+      {/* CENTER CHAT STAGE — NEVER HIDDEN */}
       <main className="cg-main">
         <header className="cg-header">
           <div className="cg-header-left">
             {!sidebarOpen && (
-              <button
+              <Button
                 type="button"
-                className="icon-btn"
+                variant="outline"
+                size="icon"
                 aria-label="Open sidebar"
-                onClick={() => setSidebarOpen(true)}
+                onClick={openSidebarDrawer}
               >
                 <PanelLeft size={16} />
-              </button>
+              </Button>
             )}
             <span className="cg-title">
               {activeSession?.title ?? "New chat"}
@@ -553,19 +663,33 @@ export default function App() {
           </div>
 
           <div className="cg-header-right">
-            <button
+            <Button
               type="button"
-              className={`map-toggle-btn${mapOpen ? " active" : ""}`}
-              onClick={() => setMapOpen((v) => !v)}
+              variant="outline"
+              size="sm"
+              className="hidden sm:inline-flex"
+              onClick={() => {
+                setWorkspaceModal("analytics");
+                refreshDeskStats();
+              }}
             >
-              <MapIcon size={15} />
-              <span>Map</span>
+              <Activity size={14} className="text-sky-400" />
+              <span>Charts</span>
+            </Button>
+            <Button
+              type="button"
+              variant={mapOpen ? "emerald" : "secondary"}
+              size="sm"
+              onClick={() => (mapOpen ? setMapOpen(false) : openMapDrawer())}
+            >
+              <Globe size={15} />
+              <span>3D Globe</span>
               {activeSession && activeSession.selectedLocations.length > 0 && (
                 <span className="count-pill">
                   {activeSession.selectedLocations.length}
                 </span>
               )}
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -575,8 +699,8 @@ export default function App() {
               <div className="welcome-hero">
                 <h1>What product do you want to check?</h1>
                 <p>
-                  Pick or drag an item onto the map, or describe it below. We’ll
-                  check today’s rules, pending proposals, and safety notices.
+                  Pick a product below, drag it onto the 3D Globe, or describe
+                  it in chat.
                 </p>
                 <div className="product-grid">
                   {STARTER_PRODUCTS.map((tpl) => (
@@ -584,19 +708,14 @@ export default function App() {
                       key={tpl.id}
                       type="button"
                       draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(
-                          "application/x-grc-product",
-                          JSON.stringify(tpl)
-                        );
-                        setMapOpen(true);
-                      }}
+                      onDragStart={(e) => handleProductDragStart(e, tpl)}
                       onClick={() => selectProduct(tpl)}
                       className="p-card"
                     >
                       <ProductSvgIcon type={tpl.type} />
                       <strong>{tpl.name}</strong>
                       <small>{tpl.shortDesc}</small>
+                      <span className="p-card-hint">Drag to globe or tap</span>
                     </button>
                   ))}
                 </div>
@@ -631,19 +750,18 @@ export default function App() {
                                 key={tpl.id}
                                 type="button"
                                 draggable
-                                onDragStart={(e) => {
-                                  e.dataTransfer.setData(
-                                    "application/x-grc-product",
-                                    JSON.stringify(tpl)
-                                  );
-                                  setMapOpen(true);
-                                }}
+                                onDragStart={(e) =>
+                                  handleProductDragStart(e, tpl)
+                                }
                                 onClick={() => selectProduct(tpl)}
                                 className={`p-card${selected ? " selected" : ""}`}
                               >
                                 <ProductSvgIcon type={tpl.type} />
                                 <strong>{tpl.name}</strong>
                                 <small>{tpl.shortDesc}</small>
+                                <span className="p-card-hint">
+                                  Drag to globe or tap
+                                </span>
                               </button>
                             );
                           })}
@@ -652,21 +770,50 @@ export default function App() {
 
                       {msg.kind === "report" &&
                         Boolean((msg.payload as ResearchRunResult)?.reports) && (
-                          <div style={{ display: "grid", gap: 12 }}>
-                            {(msg.payload as ResearchRunResult).reports.map(
-                              (rep) => (
-                                <ReportCard
-                                  key={rep.jurisdictionId}
-                                  report={rep}
-                                  productModel={
-                                    (msg.payload as ResearchRunResult).product
-                                      .modelNumber
-                                  }
-                                  onAttachCertificate={attachCertificate}
-                                  onRefresh={(jId) => runResearch([jId], true)}
-                                />
-                              )
+                          <div className="grid gap-3">
+                            {(msg.payload as ResearchRunResult).reports.length >
+                              1 && (
+                              <ReportComparisonCharts
+                                reports={
+                                  (msg.payload as ResearchRunResult).reports
+                                }
+                                onSelectMarket={(rep, tab) =>
+                                  setDetailSheet({
+                                    report: rep,
+                                    productModel: (
+                                      msg.payload as ResearchRunResult
+                                    ).product.modelNumber,
+                                    initialTab: tab ?? "overview",
+                                  })
+                                }
+                              />
                             )}
+                            <div
+                              className={`grid grid-cols-1 gap-3 ${
+                                mapOpen && sidebarOpen ? "" : "xl:grid-cols-2"
+                              }`}
+                            >
+                              {(msg.payload as ResearchRunResult).reports.map(
+                                (rep) => (
+                                  <ReportCard
+                                    key={rep.jurisdictionId}
+                                    report={rep}
+                                    onOpenDetail={(r, tab) =>
+                                      setDetailSheet({
+                                        report: r,
+                                        productModel: (
+                                          msg.payload as ResearchRunResult
+                                        ).product.modelNumber,
+                                        initialTab: tab ?? "overview",
+                                      })
+                                    }
+                                    onRefresh={(jId) =>
+                                      runResearch([jId], true)
+                                    }
+                                  />
+                                )
+                              )}
+                            </div>
                           </div>
                         )}
                     </div>
@@ -676,169 +823,183 @@ export default function App() {
             )}
 
             {dropSuggestions && (
-              <div className="confirm-card">
-                <strong>Choose the exact location for that drop:</strong>
-                <div className="quick-chips">
-                  {dropSuggestions.map((loc) => (
-                    <button
-                      key={loc.id}
-                      type="button"
-                      className="q-chip"
-                      onClick={() => {
-                        addLocation(loc.id);
-                        setDropSuggestions(null);
-                      }}
-                    >
-                      + {loc.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <Card className="border-emerald-500/35 bg-emerald-500/10">
+                <CardContent className="p-3.5 grid gap-2">
+                  <strong className="text-xs text-emerald-300">
+                    Choose the exact location for that drop:
+                  </strong>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dropSuggestions.map((loc) => (
+                      <Button
+                        key={loc.id}
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => {
+                          addLocation(loc.id);
+                          setDropSuggestions(null);
+                        }}
+                      >
+                        + {loc.name}
+                      </Button>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
             )}
 
             {activeSession?.selectedProduct && (
-              <div className="confirm-card">
-                <div className="confirm-top">
-                  <div>
-                    <strong>{activeSession.selectedProduct.name}</strong>
-                    <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      {activeSession.selectedLocations.length === 0
-                        ? "Pick 1 location or compare several on the Map"
-                        : `${activeSession.selectedLocations.length} market(s) selected`}
+              <Card>
+                <CardContent className="p-4 grid gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <strong className="text-sm text-zinc-100">
+                        {activeSession.selectedProduct.name}
+                      </strong>
+                      <div className="text-xs text-zinc-400">
+                        {activeSession.selectedLocations.length === 0
+                          ? "Pick markets below or drop onto the 3D Globe"
+                          : `${activeSession.selectedLocations.length} market(s) ready`}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowDetails((d) => !d)}
+                      >
+                        <span>Options</span>
+                        <ChevronDown size={13} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="emerald"
+                        size="sm"
+                        disabled={isRunning}
+                        onClick={() => runResearch()}
+                      >
+                        {isRunning
+                          ? "Checking..."
+                          : activeSession.selectedLocations.length === 0
+                          ? "Open Globe"
+                          : `Run Check (${activeSession.selectedLocations.length})`}
+                      </Button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => setShowDetails((d) => !d)}
-                    >
-                      <span>Details</span>
-                      <ChevronDown size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-accent"
-                      disabled={isRunning}
-                      onClick={() => runResearch()}
-                    >
-                      {isRunning
-                        ? "Checking..."
-                        : activeSession.selectedLocations.length === 0
-                        ? "Choose on Map"
-                        : `Run Check (${activeSession.selectedLocations.length})`}
-                    </button>
-                  </div>
-                </div>
 
-                <div className="quick-chips">
-                  <button
-                    type="button"
-                    className="q-chip"
-                    onClick={() => {
-                      updateSessionPatch({ selectedLocations: ["nyc"] });
-                      setMapOpen(true);
-                    }}
-                  >
-                    1 market (NYC)
-                  </button>
-                  <button
-                    type="button"
-                    className="q-chip"
-                    onClick={() => {
-                      updateSessionPatch({
-                        selectedLocations: ["nyc", "ca", "tx", "nj"],
-                      });
-                      setMapOpen(true);
-                    }}
-                  >
-                    Compare US states
-                  </button>
-                  <button
-                    type="button"
-                    className="q-chip"
-                    onClick={() => {
-                      updateSessionPatch({
-                        selectedLocations: [
-                          "nyc",
-                          "ca",
-                          "cn",
-                          "kr",
-                          "jp",
-                          "de",
-                          "fr",
-                          "ae",
-                          "sa",
-                        ],
-                      });
-                      setMapOpen(true);
-                    }}
-                  >
-                    US vs Asia vs EU vs Middle East
-                  </button>
-                </div>
-
-                {showDetails && (
-                  <div className="details-row">
-                    <label>
-                      Channel
-                      <select
-                        value={activeSession.facts.salesChannel}
-                        onChange={(e) =>
-                          updateSessionPatch({
-                            facts: {
-                              ...activeSession.facts,
-                              salesChannel: e.target
-                                .value as ClarifyingFacts["salesChannel"],
-                            },
-                          })
-                        }
-                      >
-                        <option value="online">Online</option>
-                        <option value="retail">Retail</option>
-                        <option value="b2b">B2B</option>
-                      </select>
-                    </label>
-                    <label>
-                      Date
-                      <input
-                        type="date"
-                        value={activeSession.facts.asOfDate}
-                        onChange={(e) =>
-                          updateSessionPatch({
-                            facts: {
-                              ...activeSession.facts,
-                              asOfDate: e.target.value,
-                            },
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      Model #
-                      <input
-                        style={{ width: 120 }}
-                        value={activeSession.selectedProduct.modelNumber ?? ""}
-                        onChange={(e) =>
-                          updateSessionPatch({
-                            selectedProduct: {
-                              ...activeSession.selectedProduct!,
-                              modelNumber: e.target.value,
-                            },
-                          })
-                        }
-                      />
-                    </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        updateSessionPatch({ selectedLocations: ["nyc"] });
+                        openMapDrawer();
+                      }}
+                    >
+                      1 market (NYC)
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        updateSessionPatch({
+                          selectedLocations: ["nyc", "ca", "tx", "nj"],
+                        });
+                        openMapDrawer();
+                      }}
+                    >
+                      Compare US states
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        updateSessionPatch({
+                          selectedLocations: [
+                            "nyc",
+                            "ca",
+                            "cn",
+                            "kr",
+                            "jp",
+                            "de",
+                            "fr",
+                            "ae",
+                            "sa",
+                          ],
+                        });
+                        openMapDrawer();
+                      }}
+                    >
+                      US vs Asia vs EU vs Middle East
+                    </Button>
                   </div>
-                )}
-              </div>
+
+                  {showDetails && (
+                    <div className="details-row">
+                      <label>
+                        Channel
+                        <select
+                          value={activeSession.facts.salesChannel}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              facts: {
+                                ...activeSession.facts,
+                                salesChannel: e.target
+                                  .value as ClarifyingFacts["salesChannel"],
+                              },
+                            })
+                          }
+                        >
+                          <option value="online">Online</option>
+                          <option value="retail">Retail</option>
+                          <option value="b2b">B2B</option>
+                        </select>
+                      </label>
+                      <label>
+                        Date
+                        <input
+                          type="date"
+                          value={activeSession.facts.asOfDate}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              facts: {
+                                ...activeSession.facts,
+                                asOfDate: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Model #
+                        <input
+                          style={{ width: 120 }}
+                          value={activeSession.selectedProduct.modelNumber ?? ""}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              selectedProduct: {
+                                ...activeSession.selectedProduct!,
+                                modelNumber: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
             )}
 
             {isRunning && (
               <div className="running-banner">
                 <Sparkles size={15} />
                 <span>
-                  Verifying rules, dates, and Jev (OpenRouter) evidence across your selected markets...
+                  Verifying rules, dates, and live AI evidence across your selected markets...
                 </span>
               </div>
             )}
@@ -868,16 +1029,19 @@ export default function App() {
         </div>
       </main>
 
-      {/* OPENABLE REAL VECTOR WORLD MAP DRAWER */}
+      {/* OPENABLE 3D GLOBE & VECTOR WORLD MAP DRAWER */}
       <WorldMapDrawer
         open={mapOpen}
         atlas={atlas}
         selectedLocations={activeSession?.selectedLocations ?? []}
         progressByJurisdiction={progressMap}
         isRunning={isRunning}
+        activeProductName={activeSession?.selectedProduct?.name}
+        quickProducts={STARTER_PRODUCTS}
         onClose={() => setMapOpen(false)}
         onToggleLocation={toggleLocation}
         onAddLocation={addLocation}
+        onSelectProductQuick={(tpl) => selectProduct(tpl, false)}
         onDropProductOnMap={(productJson, nearest) => {
           const tpl = JSON.parse(productJson) as ProductTemplate;
           selectProduct(tpl, true);
@@ -886,168 +1050,192 @@ export default function App() {
         onRunResearch={() => runResearch()}
       />
 
-      {/* ONTOLOGY, REVIEW QUEUE & ANALYTICS MODAL */}
-      {workspaceModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setWorkspaceModal(null)}
-        >
-          <div
-            className="modal-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <header className="modal-head">
-              <div className="modal-tabs">
-                <button
-                  type="button"
-                  className={`region-pill${
-                    workspaceModal === "ontology" ? " active" : ""
-                  }`}
-                  onClick={() => setWorkspaceModal("ontology")}
-                >
-                  Living Ontology
-                </button>
-                <button
-                  type="button"
-                  className={`region-pill${
-                    workspaceModal === "review" ? " active" : ""
-                  }`}
-                  onClick={() => setWorkspaceModal("review")}
-                >
-                  Review Queue ({pendingCount})
-                </button>
-                <button
-                  type="button"
-                  className={`region-pill${
-                    workspaceModal === "analytics" ? " active" : ""
-                  }`}
-                  onClick={() => setWorkspaceModal("analytics")}
-                >
-                  Analytics & Status
-                </button>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setWorkspaceModal(null)}
-                aria-label="Close workspace panel"
-              >
-                <X size={16} />
-              </button>
-            </header>
+      {/* LAYERED MARKET DETAIL PAGE */}
+      <MarketDetailSheet
+        open={Boolean(detailSheet)}
+        report={detailSheet?.report ?? null}
+        productModel={detailSheet?.productModel}
+        initialTab={detailSheet?.initialTab}
+        onClose={() => setDetailSheet(null)}
+        onRefresh={(jId) => runResearch([jId], true)}
+        onAttachCertificate={attachCertificate}
+      />
 
-            <div className="modal-body">
-              {workspaceModal === "ontology" && (
+      {/* WORKSPACE DIALOG: KNOWLEDGE GRAPH, REVIEW QUEUE & ANALYTICS CHARTS */}
+      <Dialog
+        open={Boolean(workspaceModal)}
+        onOpenChange={(next) => !next && setWorkspaceModal(null)}
+      >
+        <DialogContent className="max-w-5xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Network className="h-4 w-4 text-emerald-400" />
+              <span>Workspace Desk</span>
+            </DialogTitle>
+            <DialogDescription>
+              Visual knowledge map, policy approval queue, and live charts.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+            <Tabs
+              value={workspaceModal ?? "ontology"}
+              onValueChange={(v) => setWorkspaceModal(v as ModalTab)}
+            >
+              <TabsList className="mb-4">
+                <TabsTrigger value="ontology">
+                  <Network className="h-3.5 w-3.5" />
+                  <span>Knowledge Graph</span>
+                </TabsTrigger>
+                <TabsTrigger value="review">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Review Queue ({pendingCount})</span>
+                </TabsTrigger>
+                <TabsTrigger value="analytics">
+                  <Activity className="h-3.5 w-3.5" />
+                  <span>Analytics Charts</span>
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="ontology">
                 <OntologyPane data={ontologyData} onRefresh={refreshDeskStats} />
-              )}
+              </TabsContent>
 
-              {workspaceModal === "review" && (
-                <div className="subview-scroll">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span className="muted-hint">
-                      Mode: {activeSession?.mode === "reviewer" ? "Reviewer" : "Guest"}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() =>
-                        updateSessionPatch({
-                          mode:
-                            activeSession?.mode === "reviewer"
-                              ? "guest"
-                              : "reviewer",
-                        })
-                      }
-                    >
-                      Switch to{" "}
-                      {activeSession?.mode === "reviewer"
-                        ? "Guest Mode"
-                        : "Reviewer Mode"}
-                    </button>
-                  </div>
-                  {reviewQueue.map((item) => (
-                    <div key={item.id} className="report-card">
-                      <div className="report-head">
-                        <div>
-                          <small className="muted-hint">
-                            {item.itemType.replace("_", " ")} ·{" "}
-                            {item.jurisdictionId}
-                          </small>
-                          <h4 style={{ margin: "2px 0 0" }}>{item.title}</h4>
-                        </div>
-                        <span
-                          className={`status-badge ${
-                            item.status === "approved" ? "status-ready" : ""
-                          }`}
+              <TabsContent value="review" className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(["all", "pending", "approved", "rejected"] as QueueFilter[]).map(
+                      (f) => (
+                        <Button
+                          key={f}
+                          type="button"
+                          size="xs"
+                          variant={queueFilter === f ? "emerald" : "secondary"}
+                          onClick={() => setQueueFilter(f)}
                         >
-                          {item.status}
-                        </span>
-                      </div>
-                      {item.status === "pending" && (
-                        <div className="chip-row">
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            onClick={() =>
-                              reviewDecisionMutation.mutate({
-                                id: item.id,
-                                status: "approved",
-                              })
-                            }
-                          >
-                            Approve as Policy Owner
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() =>
-                              reviewDecisionMutation.mutate({
-                                id: item.id,
-                                status: "rejected",
-                              })
-                            }
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+                          {f.charAt(0).toUpperCase() + f.slice(1)}
+                        </Button>
+                      )
+                    )}
+                  </div>
 
-              {workspaceModal === "analytics" && (
-                <div className="kpi-grid">
-                  <div className="kpi-card">
-                    <small className="muted-hint">Saved Chats</small>
-                    <strong>{analytics?.totalSessions ?? 0}</strong>
-                  </div>
-                  <div className="kpi-card">
-                    <small className="muted-hint">Checks Run</small>
-                    <strong>{analytics?.totalResearchRuns ?? 0}</strong>
-                  </div>
-                  <div className="kpi-card">
-                    <small className="muted-hint">Holds Cleared</small>
-                    <strong>{analytics?.holdsCleared ?? 0}</strong>
-                  </div>
-                  <div className="kpi-card">
-                    <small className="muted-hint">OctoDB Storage</small>
-                    <strong style={{ fontSize: 15 }}>
-                      {healthQuery.data?.storageBackend ?? "connected"}
-                    </strong>
-                  </div>
-                  <div className="kpi-card">
-                    <small className="muted-hint">Jev OpenRouter</small>
-                    <strong style={{ fontSize: 15 }}>
-                      {healthQuery.data?.vaultConfigured ? "Vault Live" : "Fallback"}
-                    </strong>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                      updateSessionPatch({
+                        mode:
+                          activeSession?.mode === "reviewer"
+                            ? "guest"
+                            : "reviewer",
+                      })
+                    }
+                  >
+                    <span>
+                      Mode:{" "}
+                      {activeSession?.mode === "reviewer"
+                        ? "Reviewer"
+                        : "Guest"}{" "}
+                      (Switch)
+                    </span>
+                  </Button>
                 </div>
-              )}
-            </div>
+
+                {filteredQueue.length === 0 ? (
+                  <Card>
+                    <CardContent className="p-5 text-sm text-zinc-400">
+                      No items match this filter.
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {filteredQueue.map((item) => (
+                      <Card key={item.id}>
+                        <CardContent className="p-4 grid gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-zinc-400 uppercase tracking-wide">
+                                {item.itemType.replace("_", " ")} ·{" "}
+                                {item.jurisdictionId}
+                              </div>
+                              <h4 className="text-sm font-semibold text-zinc-100 mt-0.5">
+                                {item.title}
+                              </h4>
+                            </div>
+                            <Badge
+                              variant={
+                                item.status === "approved"
+                                  ? "success"
+                                  : item.status === "rejected"
+                                  ? "danger"
+                                  : "warning"
+                              }
+                            >
+                              {item.status}
+                            </Badge>
+                          </div>
+
+                          {item.status === "pending" && (
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                type="button"
+                                variant="emerald"
+                                size="xs"
+                                onClick={() =>
+                                  reviewDecisionMutation.mutate({
+                                    id: item.id,
+                                    status: "approved",
+                                  })
+                                }
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Approve</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                onClick={() =>
+                                  reviewDecisionMutation.mutate({
+                                    id: item.id,
+                                    status: "rejected",
+                                  })
+                                }
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>Reject</span>
+                              </Button>
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="analytics">
+                <AnalyticsDashboard
+                  analytics={analytics}
+                  atlas={atlas}
+                  storageBackend={healthQuery.data?.storageBackend}
+                  vaultConfigured={healthQuery.data?.vaultConfigured}
+                  onOpenGlobe={() => {
+                    setWorkspaceModal(null);
+                    openMapDrawer();
+                  }}
+                  onGoToGraph={() => setWorkspaceModal("ontology")}
+                  onStartNewChat={() => {
+                    setWorkspaceModal(null);
+                    createSessionMutation.mutate();
+                  }}
+                />
+              </TabsContent>
+            </Tabs>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
