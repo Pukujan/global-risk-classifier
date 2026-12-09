@@ -38,6 +38,9 @@ export interface JurisdictionSummary {
   reviewedChecklist: boolean;
   x: number;
   y: number;
+  lon: number;
+  lat: number;
+  region: "americas" | "europe" | "middle_east" | "asia";
   code: string;
 }
 
@@ -70,6 +73,7 @@ export interface CheckFinding {
     label: "supported" | "contradicted" | "insufficient_evidence";
     confidence: number;
     riskScore?: number;
+    model?: string;
     provider: "jev-vault" | "deterministic-fallback";
   };
 }

@@ -43,6 +43,7 @@ export async function callJevDecision(params: {
   label: "supported" | "contradicted" | "insufficient_evidence";
   confidence: number;
   riskScore?: number;
+  model: string;
   provider: "jev-vault" | "deterministic-fallback";
 }> {
   const cfg = getOctoConfig();
@@ -107,7 +108,13 @@ export async function callJevDecision(params: {
           typeof res.data?.answers?.risk_level?.score === "number"
             ? res.data.answers.risk_level.score
             : undefined;
-        return { label, confidence, riskScore, provider: "jev-vault" };
+        return {
+          label,
+          confidence,
+          riskScore,
+          model: res.data?.model ?? "typesafe/jev-1.14",
+          provider: "jev-vault",
+        };
       }
     } catch {
       // Fall back cleanly below
@@ -117,6 +124,7 @@ export async function callJevDecision(params: {
   return {
     label: params.evidence.trim().length > 20 ? "supported" : "insufficient_evidence",
     confidence: params.evidence.trim().length > 20 ? 0.92 : 0.45,
+    model: "typesafe/jev-1.14",
     provider: "deterministic-fallback",
   };
 }
@@ -382,6 +390,9 @@ export function findJurisdiction(idOrQuery: string): JurisdictionSummary {
     reviewedChecklist: false,
     x: 55,
     y: 45,
+    lon: 10,
+    lat: 30,
+    region: "europe",
     code: "LOC",
   };
 }
@@ -572,11 +583,12 @@ export async function evaluateSingleJurisdiction(params: {
       ? {
           label: "supported" as const,
           confidence: 0.94,
+          model: "typesafe/jev-1.14",
           provider: "deterministic-fallback" as const,
         }
       : await callJevDecision({
           claim: inst.summary,
-          evidence: inst.quote,
+          evidence: `${inst.title}\n${inst.summary}\nOfficial source (${inst.publisher}): ${inst.quote}`,
         });
 
     if (!params.skipExternalCalls && (jevVerdict.label === "insufficient_evidence" || jevVerdict.confidence < 0.3)) {

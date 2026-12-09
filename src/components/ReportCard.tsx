@@ -1,4 +1,16 @@
 import { useState } from "react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  ChevronDown,
+  FileCheck2,
+  Globe2,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
 import type { MarketAssessmentReport } from "../../server/types.js";
 
 interface ReportCardProps {
@@ -12,13 +24,77 @@ interface ReportCardProps {
   onRefresh: (jurisdictionId: string) => void;
 }
 
-const STATUS_LABELS: Record<MarketAssessmentReport["status"], string> = {
-  ready: "Ready",
-  needs_evidence: "Needs evidence",
-  needs_review: "Needs review",
-  research_preview: "Research preview",
-  safety_alert: "Safety alert",
+const STATUS_META: Record<
+  MarketAssessmentReport["status"],
+  { label: string; tone: string }
+> = {
+  ready: { label: "Ready to sell", tone: "ready" },
+  needs_evidence: { label: "Missing proof", tone: "warn" },
+  needs_review: { label: "Needs details", tone: "warn" },
+  research_preview: { label: "Early preview", tone: "preview" },
+  safety_alert: { label: "Safety alert", tone: "danger" },
 };
+
+function ScoreRing({
+  score,
+  status,
+}: {
+  score: { passed: number; total: number } | null;
+  status: MarketAssessmentReport["status"];
+}) {
+  const radius = 20;
+  const circumference = 2 * Math.PI * radius;
+
+  if (status === "safety_alert") {
+    return (
+      <div className="ring-badge danger" title="Active safety escalation">
+        <ShieldAlert size={20} />
+      </div>
+    );
+  }
+  if (!score) {
+    return (
+      <div className="ring-badge preview" title="Early preview — no checklist score yet">
+        <Globe2 size={20} />
+      </div>
+    );
+  }
+
+  const ratio = score.total > 0 ? score.passed / score.total : 1;
+  const dashOffset = circumference * (1 - ratio);
+  const tone = status === "ready" ? "var(--emerald)" : "var(--amber)";
+
+  return (
+    <div className="ring-wrap" title={`${score.passed} of ${score.total} checks verified`}>
+      <svg width="50" height="50" viewBox="0 0 50 50">
+        <circle
+          cx="25"
+          cy="25"
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.08)"
+          strokeWidth="4"
+        />
+        <circle
+          cx="25"
+          cy="25"
+          r={radius}
+          fill="none"
+          stroke={tone}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 25 25)"
+          style={{ transition: "stroke-dashoffset 0.5s ease" }}
+        />
+      </svg>
+      <span className="ring-label">
+        {score.passed}/{score.total}
+      </span>
+    </div>
+  );
+}
 
 export function ReportCard({
   report,
@@ -26,11 +102,21 @@ export function ReportCard({
   onAttachCertificate,
   onRefresh,
 }: ReportCardProps) {
+  const [openLayer, setOpenLayer] = useState<
+    "checks" | "timeline" | "attach" | null
+  >(null);
   const [std, setStd] = useState(
-    report.activeChecks.find((c) => c.requiredStandardCode)?.requiredStandardCode ?? "UL 2271"
+    report.activeChecks.find((c) => c.requiredStandardCode)?.requiredStandardCode ??
+      "UL 2271"
   );
   const [modelNum, setModelNum] = useState(productModel ?? "BAT-X100");
   const [busy, setBusy] = useState(false);
+
+  const meta = STATUS_META[report.status];
+
+  const toggleLayer = (layer: "checks" | "timeline" | "attach") => {
+    setOpenLayer((cur) => (cur === layer ? null : layer));
+  };
 
   const handleAttach = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,190 +128,207 @@ export function ReportCard({
         modelNumber: modelNum.trim(),
         filename: `${std.replace(/\s+/g, "-").toLowerCase()}-${modelNum}.pdf`,
       });
+      setOpenLayer(null);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <article className="report-card">
-      <div className="report-head">
-        <div>
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            Scope: {report.jurisdictionChain.join(" → ")} · As of {report.asOfDate}
+    <article className="v-card">
+      <div className="v-card-top">
+        <div className="v-card-left">
+          <ScoreRing score={report.readinessScore} status={report.status} />
+          <div>
+            <div className="v-card-eyebrow">
+              {report.jurisdictionChain.join(" › ").toUpperCase()} · {report.asOfDate}
+            </div>
+            <h4>{report.jurisdictionName}</h4>
           </div>
-          <h3 style={{ margin: "2px 0 0", fontSize: 16 }}>{report.jurisdictionName}</h3>
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <span className={`status-badge status-${report.status}`}>
-            {STATUS_LABELS[report.status]}
-          </span>
+
+        <div className="v-card-actions">
+          <span className={`v-pill ${meta.tone}`}>{meta.label}</span>
           <button
             type="button"
-            className="btn-secondary"
+            className="icon-btn-sm"
+            title="Refresh check"
             onClick={() => onRefresh(report.jurisdictionId)}
           >
-            Refresh
+            <RefreshCw size={13} />
           </button>
         </div>
       </div>
 
-      <div className="score-bar">
-        <div>
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>Readiness score</div>
-          <div style={{ fontSize: 13 }}>{report.nextAction}</div>
-        </div>
-        <div className="score-num">
-          {report.readinessScore ? (
-            <>
-              {report.readinessScore.passed}/{report.readinessScore.total}
-              <small style={{ fontSize: 11, fontWeight: 500, color: "var(--muted)", marginLeft: 4 }}>
-                checks
-              </small>
-            </>
-          ) : (
-            <span style={{ fontSize: 12, color: "var(--muted)", fontWeight: 500 }}>
-              Score pending review
-            </span>
-          )}
-        </div>
-      </div>
-
-      <p style={{ margin: 0, fontSize: 13 }}>{report.summary}</p>
+      <p className="v-summary">{report.summary}</p>
 
       {report.cooldownNotice && (
-        <div className="check-row" style={{ borderColor: "rgba(156, 182, 255, 0.45)" }}>
-          <strong style={{ color: "var(--blue)", fontSize: 12 }}>Refresh cooldown</strong>
-          <span>{report.cooldownNotice}</span>
-        </div>
-      )}
-
-      {report.blockingItem && (
-        <div className="check-row" style={{ borderColor: "rgba(247, 199, 125, 0.4)" }}>
-          <strong style={{ color: "var(--amber)", fontSize: 12 }}>Blocking item</strong>
-          <span>{report.blockingItem}</span>
-        </div>
+        <div className="v-callout info">{report.cooldownNotice}</div>
       )}
 
       {report.safetyAlerts.length > 0 && (
-        <div className="section-box">
-          <h4 style={{ color: "var(--red)" }}>Safety & Recall Escalations</h4>
-          {report.safetyAlerts.map((alert) => (
-            <div key={alert.id} className="check-row" style={{ borderColor: "rgba(255, 140, 140, 0.5)" }}>
-              <strong>{alert.title}</strong>
-              <span>{alert.summary}</span>
-              <a href={alert.sourceUrl} target="_blank" rel="noreferrer">
-                {alert.sourceTitle}
-              </a>
-            </div>
-          ))}
+        <div className="v-callout danger">
+          <AlertTriangle size={14} />
+          <span>{report.safetyAlerts[0].title}</span>
         </div>
       )}
 
-      {report.activeChecks.length > 0 && (
-        <div className="section-box">
-          <h4>Active Requirements Today ({report.activeChecks.length})</h4>
-          {report.activeChecks.map((chk) => (
-            <div key={chk.id} className="check-row">
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                <strong>{chk.title}</strong>
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: chk.outcome === "pass" ? "var(--mint)" : "var(--amber)",
-                  }}
-                >
-                  {chk.outcome.toUpperCase()}
-                </span>
-              </div>
-              <span style={{ color: "var(--muted)" }}>{chk.reason}</span>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <a href={chk.sourceUrl} target="_blank" rel="noreferrer">
-                  {chk.sourceTitle}
-                </a>
-                {chk.jevVerdict && (
-                  <small style={{ color: "var(--muted)" }}>
-                    Evidence check: {chk.jevVerdict.label} ({Math.round(chk.jevVerdict.confidence * 100)}%)
-                  </small>
-                )}
-              </div>
-            </div>
-          ))}
+      {report.blockingItem && report.status !== "ready" && (
+        <div className="v-next-box">
+          <strong>Next step:</strong> {report.nextAction}
         </div>
       )}
 
-      {report.upcomingProposals.length > 0 && (
-        <div className="section-box">
-          <h4>Pending Proposals (Not Yet Law)</h4>
-          {report.upcomingProposals.map((prop) => (
-            <div key={prop.id} className="check-row">
-              <strong>{prop.title}</strong>
-              <span style={{ color: "var(--muted)" }}>
-                {prop.statusText} · {prop.summary}
-              </span>
-              <a href={prop.sourceUrl} target="_blank" rel="noreferrer">
-                {prop.sourceTitle}
-              </a>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Multi-layered progressive disclosure triggers */}
+      <div className="v-layers-bar">
+        <button
+          type="button"
+          className={`layer-tab${openLayer === "checks" ? " open" : ""}`}
+          onClick={() => toggleLayer("checks")}
+        >
+          <CheckCircle2 size={13} />
+          <span>Rules & Jev Check ({report.activeChecks.length})</span>
+          <ChevronDown size={13} className="chev" />
+        </button>
 
-      {report.status === "needs_evidence" && (
-        <form className="cert-inline" onSubmit={handleAttach}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>Attach certificate to test clearing hold:</span>
-          <select value={std} onChange={(e) => setStd(e.target.value)} aria-label="Standard">
-            <option value="UL 2271">UL 2271</option>
-            <option value="UL 2849">UL 2849</option>
-            <option value="UN 38.3">UN 38.3</option>
-            <option value="CCC">CCC</option>
-            <option value="KC 62133-2">KC 62133-2</option>
-            <option value="PSE">PSE</option>
-            <option value="CE-EU-2023-1542">CE-EU-2023-1542</option>
-            <option value="FR-EPR-TRIMAN">FR-EPR-TRIMAN</option>
-            <option value="ECAS">ECAS</option>
-            <option value="SASO-SABER">SASO-SABER</option>
-            <option value="NJ-CLASS-COMPLIANT">NJ-CLASS-COMPLIANT</option>
-            <option value="BIS-ECCN-LICENSE">BIS-ECCN-LICENSE</option>
-            <option value="EU-DUALUSE-2021-821">EU-DUALUSE-2021-821</option>
-            <option value="NL-CDI-LICENSE">NL-CDI-LICENSE</option>
-            <option value="TW-SHTC-PERMIT">TW-SHTC-PERMIT</option>
-            <option value="KR-STRATEGIC-CLEARANCE">KR-STRATEGIC-CLEARANCE</option>
-            <option value="JP-FEFTA-PERMIT">JP-FEFTA-PERMIT</option>
-            <option value="SG-STGC-PERMIT">SG-STGC-PERMIT</option>
-            <option value="CN-DUALUSE-CLEARANCE">CN-DUALUSE-CLEARANCE</option>
-            <option value="UAE-EOCN-BIS-LICENSE">UAE-EOCN-BIS-LICENSE</option>
-            <option value="SA-CST-BIS-LICENSE">SA-CST-BIS-LICENSE</option>
-          </select>
-          <input
-            value={modelNum}
-            onChange={(e) => setModelNum(e.target.value)}
-            placeholder="Model number (e.g. BAT-X100)"
-            aria-label="Certificate model number"
-          />
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? "Verifying..." : "Attach & Recheck"}
+        <button
+          type="button"
+          className={`layer-tab${openLayer === "timeline" ? " open" : ""}`}
+          onClick={() => toggleLayer("timeline")}
+        >
+          <CalendarClock size={13} />
+          <span>
+            Timeline & Pending ({report.upcomingProposals.length})
+          </span>
+          <ChevronDown size={13} className="chev" />
+        </button>
+
+        {report.status === "needs_evidence" && (
+          <button
+            type="button"
+            className={`layer-tab accent${openLayer === "attach" ? " open" : ""}`}
+            onClick={() => toggleLayer("attach")}
+          >
+            <FileCheck2 size={13} />
+            <span>Attach Proof</span>
+            <ChevronDown size={13} className="chev" />
           </button>
-        </form>
+        )}
+      </div>
+
+      {openLayer === "checks" && (
+        <div className="layer-panel">
+          {report.activeChecks.length === 0 ? (
+            <div className="muted-hint">
+              No active checklist requirements for this date—see cited preview sources below.
+            </div>
+          ) : (
+            report.activeChecks.map((chk) => (
+              <div key={chk.id} className="rule-item">
+                <div className="rule-head">
+                  <span className="rule-icon">
+                    {chk.outcome === "pass" ? (
+                      <CheckCircle2 size={15} color="var(--emerald)" />
+                    ) : (
+                      <XCircle size={15} color="var(--amber)" />
+                    )}
+                  </span>
+                  <div style={{ flex: 1 }}>
+                    <div className="rule-title">{chk.title}</div>
+                    <div className="rule-reason">{chk.reason}</div>
+                    <div className="rule-meta">
+                      <a href={chk.sourceUrl} target="_blank" rel="noreferrer">
+                        {chk.sourceTitle}
+                      </a>
+                      {chk.jevVerdict && (
+                        <span
+                          className={`jev-chip ${
+                            chk.jevVerdict.provider === "jev-vault" ? "live" : ""
+                          }`}
+                        >
+                          <Sparkles size={10} />
+                          Jev OpenRouter:{" "}
+                          {chk.jevVerdict.label.replace("_", " ")} (
+                          {Math.round(chk.jevVerdict.confidence * 100)}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       )}
 
-      {report.sources.length > 0 && (
-        <div className="section-box">
-          <h4>Verified & Preview Sources</h4>
-          <div className="chip-row">
-            {report.sources.map((src) => (
-              <a
-                key={src.url}
-                className="source-link"
-                href={src.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {src.title}
-              </a>
-            ))}
-          </div>
+      {openLayer === "timeline" && (
+        <div className="layer-panel">
+          {report.timeline.length === 0 ? (
+            <div className="muted-hint">No dated instruments recorded yet.</div>
+          ) : (
+            <div className="timeline-list">
+              {report.timeline.map((item) => {
+                const isPending = item.kind === "pending_bill";
+                return (
+                  <div key={item.id} className="timeline-item">
+                    <span className={`tl-dot${isPending ? " pending" : ""}`} />
+                    <div>
+                      <div className="tl-head">
+                        <strong>{item.title}</strong>
+                        <span className={`tl-tag${isPending ? " pending" : ""}`}>
+                          {isPending ? "Pending bill · Not yet law" : item.effectiveDate ?? "In force"}
+                        </span>
+                      </div>
+                      <p>{item.summary}</p>
+                      <a href={item.sourceUrl} target="_blank" rel="noreferrer">
+                        {item.sourceTitle}
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
+      )}
+
+      {openLayer === "attach" && (
+        <form className="layer-panel attach-form" onSubmit={handleAttach}>
+          <div className="attach-row">
+            <select value={std} onChange={(e) => setStd(e.target.value)} aria-label="Standard or license">
+              <option value="UL 2271">UL 2271</option>
+              <option value="UL 2849">UL 2849</option>
+              <option value="UN 38.3">UN 38.3</option>
+              <option value="CCC">CCC</option>
+              <option value="KC 62133-2">KC 62133-2</option>
+              <option value="PSE">PSE</option>
+              <option value="CE-EU-2023-1542">CE-EU-2023-1542</option>
+              <option value="FR-EPR-TRIMAN">FR-EPR-TRIMAN</option>
+              <option value="ECAS">ECAS</option>
+              <option value="SASO-SABER">SASO-SABER</option>
+              <option value="NJ-CLASS-COMPLIANT">NJ-CLASS-COMPLIANT</option>
+              <option value="BIS-ECCN-LICENSE">BIS-ECCN-LICENSE</option>
+              <option value="EU-DUALUSE-2021-821">EU-DUALUSE-2021-821</option>
+              <option value="NL-CDI-LICENSE">NL-CDI-LICENSE</option>
+              <option value="TW-SHTC-PERMIT">TW-SHTC-PERMIT</option>
+              <option value="KR-STRATEGIC-CLEARANCE">KR-STRATEGIC-CLEARANCE</option>
+              <option value="JP-FEFTA-PERMIT">JP-FEFTA-PERMIT</option>
+              <option value="SG-STGC-PERMIT">SG-STGC-PERMIT</option>
+              <option value="CN-DUALUSE-CLEARANCE">CN-DUALUSE-CLEARANCE</option>
+              <option value="UAE-EOCN-BIS-LICENSE">UAE-EOCN-BIS-LICENSE</option>
+              <option value="SA-CST-BIS-LICENSE">SA-CST-BIS-LICENSE</option>
+            </select>
+            <input
+              value={modelNum}
+              onChange={(e) => setModelNum(e.target.value)}
+              placeholder="Model number (e.g. BAT-X100)"
+              aria-label="Model number"
+            />
+            <button type="submit" className="btn-accent" disabled={busy}>
+              {busy ? "Checking..." : "Verify & Recheck"}
+            </button>
+          </div>
+        </form>
       )}
     </article>
   );
