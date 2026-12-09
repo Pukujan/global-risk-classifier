@@ -8,6 +8,10 @@ import {
   ingestRegulatoryRecord,
   SEED_REGULATORY_RECORDS,
 } from "./seedPipeline.js";
+import {
+  extractConceptsAndStandards,
+  fetchSourceDocument,
+} from "./prefetchPipeline.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
 import type {
   CertificateRecord,
@@ -28,50 +32,78 @@ export type ProgressCallback = (event: {
   progress: number;
 }) => void;
 
-async function callJevDecision(params: {
+export async function callJevDecision(params: {
   claim: string;
   evidence: string;
 }): Promise<{
   label: "supported" | "contradicted" | "insufficient_evidence";
   confidence: number;
+  riskScore?: number;
   provider: "jev-vault" | "deterministic-fallback";
 }> {
   const cfg = getOctoConfig();
-  if (cfg.vaultGrant && cfg.vaultItemJev) {
+  if ((cfg.vaultGrant || cfg.leaseJev) && cfg.vaultItemJev) {
     try {
       const res = await octoClient.callViaVaultProxy<{
-        decision?: string;
-        verdict?: string;
-        choice?: string;
-        confidence?: number;
-        score?: number;
-        choices?: Record<string, number>;
+        model?: string;
+        answers?: {
+          evidence_verdict?: {
+            choice?: string;
+            confidence?: number;
+            probabilities?: Record<string, number>;
+          };
+          risk_level?: {
+            score?: number;
+          };
+        };
       }>({
         itemId: cfg.vaultItemJev,
         targetUrl: "https://openrouter.ai/api/alpha/decisions",
         body: {
-          model: "typesafe/jev",
-          context: params.evidence,
-          question: `Does the official evidence support this compliance requirement? Claim: ${params.claim}`,
-          choices: ["supported", "contradicted", "insufficient_evidence"],
+          model: "typesafe/jev-1.14",
+          state: params.evidence,
+          questions: {
+            evidence_verdict: {
+              type: "choice",
+              instructions: `Does the official source passage support this compliance requirement? Claim: ${params.claim}`,
+              criteria: {
+                supported:
+                  "The official source passage directly supports this compliance requirement.",
+                contradicted:
+                  "The official source passage contradicts this requirement.",
+                insufficient_evidence:
+                  "The passage does not contain enough information to settle the claim.",
+              },
+            },
+            risk_level: {
+              type: "score",
+              instructions:
+                "How severe is the compliance risk if this requirement is not met?",
+              criteria: [
+                "Low advisory risk",
+                "Moderate compliance risk",
+                "High blocking legal or safety risk",
+              ],
+            },
+          },
         },
-        timeoutMs: 4500,
+        timeoutMs: 6500,
       });
 
-      if (res.ok && res.data) {
-        const rawLabel =
-          res.data.decision ?? res.data.verdict ?? res.data.choice ?? "supported";
+      const verdict = res.data?.answers?.evidence_verdict;
+      if (res.ok && verdict?.choice) {
+        const rawLabel = verdict.choice;
         const label =
           rawLabel === "contradicted" || rawLabel === "insufficient_evidence"
             ? rawLabel
             : "supported";
         const confidence =
-          typeof res.data.confidence === "number"
-            ? res.data.confidence
-            : typeof res.data.score === "number"
-            ? res.data.score
-            : 0.9;
-        return { label, confidence, provider: "jev-vault" };
+          typeof verdict.confidence === "number" ? verdict.confidence : 0.7;
+        const riskScore =
+          typeof res.data?.answers?.risk_level?.score === "number"
+            ? res.data.answers.risk_level.score
+            : undefined;
+        return { label, confidence, riskScore, provider: "jev-vault" };
       }
     } catch {
       // Fall back cleanly below
@@ -202,7 +234,7 @@ async function runLiveTinyFishLookup(params: {
     progress: 45,
   });
 
-  if (!params.skipExternalCalls && cfg.vaultGrant && cfg.vaultItemTinyFish) {
+  if (!params.skipExternalCalls && cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
     try {
       const res = await octoClient.callViaVaultProxy<{
         results?: Array<{ title?: string; url?: string; snippet?: string }>;
@@ -211,7 +243,7 @@ async function runLiveTinyFishLookup(params: {
         itemId: cfg.vaultItemTinyFish,
         authScheme: "x-api-key",
         authHeader: "X-API-Key",
-        targetUrl: "https://api.tinyfish.ai/v1/search",
+        targetUrl: "https://api.search.tinyfish.ai/v1/search",
         body: {
           query: `${params.jurisdiction.name} ${params.product.name} lithium-ion battery safety regulation official`,
           limit: 3,
@@ -221,35 +253,43 @@ async function runLiveTinyFishLookup(params: {
 
       const hits = res.data?.results ?? res.data?.data ?? [];
       if (res.ok && hits.length > 0) {
-        const discovered: RawRegulatoryRecord[] = hits.slice(0, 2).map((h, idx) => ({
-          id: `live-tf-${params.jurisdiction.id}-${Date.now()}-${idx}`,
-          title: h.title ?? `${params.jurisdiction.name} Product Safety Discovery`,
-          kind: "agency_guidance",
-          jurisdictionId: params.jurisdiction.id,
-          jurisdictionName: params.jurisdiction.name,
-          jurisdictionLevel: params.jurisdiction.level,
-          parentJurisdictionId: params.jurisdiction.parentId,
-          reviewedChecklist: params.jurisdiction.reviewedChecklist,
-          appliesToProductTypes: [params.product.type],
-          requiredStandardCode: null,
-          salesChannels: ["online", "retail", "b2b"],
-          mandatory: false,
-          effectiveDate: null,
-          statusText: "Unreviewed AI discovery — verify source",
-          summary:
-            h.snippet ??
-            `Official search discovery for ${params.product.name} in ${params.jurisdiction.name}.`,
-          nextAction:
-            "Have a compliance reviewer verify the cited source before using in live checkout.",
-          sourceTitle: h.title ?? `${params.jurisdiction.name} Official Search`,
-          sourceUrl: h.url ?? "https://www.iso.org/standards.html",
-          publisher: "TinyFish Live Web Discovery",
-          quote: h.snippet ?? "Discovered via TinyFish live search.",
-          perspective: "ai_research",
-          conceptTags: ["product_classification"],
-        }));
-        for (const rec of discovered) {
+        const discovered: RawRegulatoryRecord[] = [];
+        for (const [idx, h] of hits.slice(0, 2).entries()) {
+          const hitUrl = h.url ?? "https://www.iso.org/standards.html";
+          const fetched = await fetchSourceDocument(hitUrl);
+          const extracted = fetched.ok
+            ? extractConceptsAndStandards(fetched.text)
+            : { standards: [], conceptTags: ["product_classification"], excerpt: h.snippet ?? "" };
+
+          const rec: RawRegulatoryRecord = {
+            id: `live-tf-${params.jurisdiction.id}-${Date.now()}-${idx}`,
+            title: h.title ?? `${params.jurisdiction.name} Product Safety Discovery`,
+            kind: "agency_guidance",
+            jurisdictionId: params.jurisdiction.id,
+            jurisdictionName: params.jurisdiction.name,
+            jurisdictionLevel: params.jurisdiction.level,
+            parentJurisdictionId: params.jurisdiction.parentId,
+            reviewedChecklist: params.jurisdiction.reviewedChecklist,
+            appliesToProductTypes: [params.product.type],
+            requiredStandardCode: extracted.standards[0] ?? null,
+            salesChannels: ["online", "retail", "b2b"],
+            mandatory: false,
+            effectiveDate: null,
+            statusText: "Unreviewed AI discovery — verify source",
+            summary:
+              extracted.excerpt ||
+              `Official search discovery for ${params.product.name} in ${params.jurisdiction.name}.`,
+            nextAction:
+              "Have a compliance reviewer verify the cited source before using in live checkout.",
+            sourceTitle: h.title ?? `${params.jurisdiction.name} Official Search`,
+            sourceUrl: hitUrl,
+            publisher: "TinyFish Live Web Discovery",
+            quote: h.snippet ?? extracted.excerpt ?? "Discovered via TinyFish live search.",
+            perspective: "ai_research",
+            conceptTags: extracted.conceptTags,
+          };
           await ingestRegulatoryRecord(rec);
+          discovered.push(rec);
         }
         return { usedLiveApi: true, records: discovered };
       }
@@ -510,6 +550,25 @@ export async function evaluateSingleJurisdiction(params: {
           claim: inst.summary,
           evidence: inst.quote,
         });
+
+    if (!params.skipExternalCalls && (jevVerdict.label === "insufficient_evidence" || jevVerdict.confidence < 0.3)) {
+      await storage.saveReviewItem({
+        id: `rev-jev-${inst.id}`,
+        itemType: "low_confidence_jev",
+        jurisdictionId: jurisdiction.id,
+        title: `Low-confidence Jev verdict on ${inst.title}`,
+        payload: {
+          instrumentId: inst.id,
+          jevVerdict,
+          sourceUrl: inst.sourceUrl,
+        },
+        status: "pending",
+        reviewerRole: null,
+        decisionNote: null,
+        createdAt: new Date().toISOString(),
+        resolvedAt: null,
+      });
+    }
 
     activeChecks.push({
       id: `chk-${inst.id}`,

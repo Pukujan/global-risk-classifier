@@ -11,6 +11,11 @@ import {
 } from "./catalog.js";
 import { runMarketAssessment, type ProgressCallback } from "./researchEngine.js";
 import {
+  OFFICIAL_SOURCE_REGISTRY,
+  runPrefetchPipeline,
+  startPrefetchScheduler,
+} from "./prefetchPipeline.js";
+import {
   getOntologyRawYaml,
   loadOntologySchema,
 } from "../ontology/validator.js";
@@ -66,22 +71,80 @@ app.get("/api/locations/search", (req, res) => {
 
 app.get("/api/ontology", async (_req, res) => {
   const schema = loadOntologySchema();
-  const queue = await storage.listReviewQueue();
-  const candidates = queue.filter((q) => q.itemType === "ontology_candidate");
+  const [queue, graphStats, files] = await Promise.all([
+    storage.listReviewQueue(),
+    octoClient.getGraphStats(),
+    octoClient.listFiles(),
+  ]);
+  const allCandidates = queue.filter((q) => q.itemType === "ontology_candidate");
+  const pendingCandidates = allCandidates.filter((q) => q.status === "pending");
+  const promotedConcepts = allCandidates.filter((q) => q.status === "approved");
+  const effectiveVersion = `1.${promotedConcepts.length}.0`;
+
   res.json({
     schema: {
       id: schema.id,
       name: schema.name,
       title: schema.title,
       version: schema.version,
+      effectiveVersion,
       description: schema.description,
-      classes: Object.keys(schema.classes ?? {}),
-      relations: Object.keys(schema.relations ?? {}),
+      classes: Object.entries(schema.classes ?? {}).map(([name, def]) => ({
+        name,
+        description: def.description ?? "",
+      })),
+      relations: Object.entries(schema.relations ?? {}).map(([name, def]) => ({
+        name,
+        domain: def.domain,
+        range: def.range,
+      })),
       enums: schema.enums,
     },
     rawYaml: getOntologyRawYaml(),
-    candidates,
+    candidates: pendingCandidates,
+    promotedConcepts,
+    graphStats,
+    storedFilesCount: files.length,
+    officialSources: OFFICIAL_SOURCE_REGISTRY,
   });
+});
+
+app.post("/api/ontology/promote/:id", async (req, res) => {
+  const items = await storage.listReviewQueue();
+  const target = items.find(
+    (i) => i.id === req.params.id && i.itemType === "ontology_candidate"
+  );
+  if (!target) {
+    res.status(404).json({ error: "Ontology candidate not found" });
+    return;
+  }
+  const updated = {
+    ...target,
+    status: "approved" as const,
+    reviewerRole: "policy_owner",
+    decisionNote: String(req.body?.note ?? "Promoted to Living Ontology"),
+    resolvedAt: new Date().toISOString(),
+  };
+  await storage.saveReviewItem(updated);
+  await storage.recordBiEvent({
+    id: `bi-promote-${updated.id}-${Date.now()}`,
+    eventType: "review_decision",
+    sessionId: null,
+    jurisdictionId: updated.jurisdictionId,
+    productId: null,
+    outcome: "promoted_to_ontology",
+    metadata: { title: updated.title },
+    createdAt: new Date().toISOString(),
+  });
+  res.json({ promoted: updated });
+});
+
+app.post("/api/pipeline/prefetch", async (req, res) => {
+  const jurisdictions = Array.isArray(req.body?.jurisdictions)
+    ? (req.body.jurisdictions as string[])
+    : undefined;
+  const summary = await runPrefetchPipeline(jurisdictions);
+  res.json(summary);
 });
 
 app.get("/api/sessions", async (_req, res) => {
@@ -548,6 +611,7 @@ if (isMain) {
   storage
     .init()
     .then((mode) => {
+      startPrefetchScheduler();
       app.listen(port, () => {
         console.log(
           `Global Risk Classifier API listening on http://localhost:${port} (storage: ${mode})`

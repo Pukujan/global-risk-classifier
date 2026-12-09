@@ -8,6 +8,9 @@ export interface OctoConfig {
   vaultItemJev: string;
   vaultItemOpenRouter: string;
   vaultItemTinyFish: string;
+  leaseJev: string;
+  leaseOpenRouter: string;
+  leaseTinyFish: string;
 }
 
 export function getOctoConfig(): OctoConfig {
@@ -19,6 +22,9 @@ export function getOctoConfig(): OctoConfig {
     vaultItemJev: process.env.VAULT_ITEM_JEV ?? "29f66e5b-4b07-43aa-afdd-cfbdabb0ed0a",
     vaultItemOpenRouter: process.env.VAULT_ITEM_OPENROUTER ?? "858690ff-b847-46c1-b0dc-8ecd6f321d94",
     vaultItemTinyFish: process.env.VAULT_ITEM_TINYFISH ?? "ced60eec-0e16-4185-876b-e43f0af2aeb1",
+    leaseJev: process.env.OCTO_LEASE_JEV ?? "",
+    leaseOpenRouter: process.env.OCTO_LEASE_OPENROUTER ?? "",
+    leaseTinyFish: process.env.OCTO_LEASE_TINYFISH ?? "",
   };
 }
 
@@ -49,7 +55,9 @@ export class OctoClient {
   }
 
   get hasVaultGrant(): boolean {
-    return Boolean(this.cfg.vaultGrant);
+    return Boolean(
+      this.cfg.vaultGrant || this.cfg.leaseJev || this.cfg.leaseTinyFish || this.cfg.leaseOpenRouter
+    );
   }
 
   private async request<T>(
@@ -309,9 +317,9 @@ export class OctoClient {
         method: "POST",
         body: {
           workspaceId: this.cfg.workspaceId,
-          filename: params.filename,
+          name: params.filename,
           mimeType: params.mimeType ?? "text/plain",
-          contentBase64: Buffer.from(params.content, "utf8").toString("base64"),
+          data: Buffer.from(params.content, "utf8").toString("base64"),
         },
         timeoutMs: 10000,
       }
@@ -321,6 +329,58 @@ export class OctoClient {
       fileId: res.data?.file?.id ?? res.data?.id,
       error: res.ok ? undefined : res.rawText,
     };
+  }
+
+  async listFiles(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.request<Array<Record<string, unknown>>>(
+      `/api/files?workspaceId=${this.cfg.workspaceId}`,
+      { timeoutMs: 8000 }
+    );
+    return res.ok && Array.isArray(res.data) ? res.data : [];
+  }
+
+  async getGraphStats(): Promise<{
+    provisioned: boolean;
+    vertexCounts: Record<string, number>;
+    totalVertices: number;
+  }> {
+    const types = [
+      "Jurisdiction",
+      "LegalInstrument",
+      "CertificationStandard",
+      "AppSession",
+      "AppMessage",
+      "AppCertificate",
+      "AppResearchRun",
+      "AppReviewItem",
+      "AppBiEvent",
+    ];
+    const vertexCounts: Record<string, number> = {};
+    let totalVertices = 0;
+    const schemaRes = await this.request<{ provisioned?: boolean }>(
+      `/api/graph/schema?workspaceId=${this.cfg.workspaceId}&namespace=default`,
+      { timeoutMs: 6000 }
+    );
+    const provisioned = Boolean(schemaRes.data?.provisioned);
+    if (!provisioned) {
+      return { provisioned: false, vertexCounts, totalVertices };
+    }
+
+    await Promise.all(
+      types.map(async (t) => {
+        const res = await this.queryGraph<{ c?: number }>(
+          `SELECT count(*) AS c FROM ${t}`,
+          "sql",
+          "default"
+        );
+        const c = Number(res.rows?.[0]?.c ?? 0);
+        if (c > 0) {
+          vertexCounts[t] = c;
+          totalVertices += c;
+        }
+      })
+    );
+    return { provisioned, vertexCounts, totalVertices };
   }
 
   async recordPhoenixSpanAnnotation(annotation: {
@@ -355,42 +415,69 @@ export class OctoClient {
     return { ok: res.ok };
   }
 
+  private getPreMintedLease(itemId: string): LeaseCacheEntry | null {
+    let raw = "";
+    if (itemId === this.cfg.vaultItemJev && this.cfg.leaseJev) {
+      raw = this.cfg.leaseJev;
+    } else if (itemId === this.cfg.vaultItemOpenRouter && this.cfg.leaseOpenRouter) {
+      raw = this.cfg.leaseOpenRouter;
+    } else if (itemId === this.cfg.vaultItemTinyFish && this.cfg.leaseTinyFish) {
+      raw = this.cfg.leaseTinyFish;
+    }
+    if (!raw) return null;
+    return {
+      rawSecret: raw,
+      expiresAtMs: Date.now() + 3600_000,
+      defaultTarget: null,
+    };
+  }
+
   async leaseVaultKey(
     itemId: string,
     opts?: { authScheme?: string; authHeader?: string }
   ): Promise<LeaseCacheEntry | null> {
-    if (!this.cfg.vaultGrant || !itemId) return null;
+    if (!itemId) return null;
     const cacheKey = `${itemId}:${opts?.authScheme ?? "default"}:${opts?.authHeader ?? ""}`;
     const existing = this.leaseCache.get(cacheKey);
     if (existing && existing.expiresAtMs - Date.now() > 60_000) {
       return existing;
     }
 
-    const res = await this.request<{
-      rawSecret?: string;
-      lease?: { expiresAt?: string };
-      proxy?: { defaultTarget?: string | null };
-    }>("/api/vault/open/lease", {
-      method: "POST",
-      token: this.cfg.vaultGrant,
-      body: {
-        itemId,
-        ...(opts?.authScheme ? { authScheme: opts.authScheme } : {}),
-        ...(opts?.authHeader ? { authHeader: opts.authHeader } : {}),
-      },
-      timeoutMs: 8000,
-    });
+    if (this.cfg.vaultGrant) {
+      const res = await this.request<{
+        rawSecret?: string;
+        lease?: { expiresAt?: string };
+        proxy?: { defaultTarget?: string | null };
+      }>("/api/vault/open/lease", {
+        method: "POST",
+        token: this.cfg.vaultGrant,
+        body: {
+          itemId,
+          ...(opts?.authScheme ? { authScheme: opts.authScheme } : {}),
+          ...(opts?.authHeader ? { authHeader: opts.authHeader } : {}),
+        },
+        timeoutMs: 8000,
+      });
 
-    if (!res.ok || !res.data?.rawSecret) return null;
-    const entry: LeaseCacheEntry = {
-      rawSecret: res.data.rawSecret,
-      expiresAtMs: res.data.lease?.expiresAt
-        ? Date.parse(res.data.lease.expiresAt)
-        : Date.now() + 3600_000,
-      defaultTarget: res.data.proxy?.defaultTarget ?? null,
-    };
-    this.leaseCache.set(cacheKey, entry);
-    return entry;
+      if (res.ok && res.data?.rawSecret) {
+        const entry: LeaseCacheEntry = {
+          rawSecret: res.data.rawSecret,
+          expiresAtMs: res.data.lease?.expiresAt
+            ? Date.parse(res.data.lease.expiresAt)
+            : Date.now() + 3600_000,
+          defaultTarget: res.data.proxy?.defaultTarget ?? null,
+        };
+        this.leaseCache.set(cacheKey, entry);
+        return entry;
+      }
+    }
+
+    const preMinted = this.getPreMintedLease(itemId);
+    if (preMinted) {
+      this.leaseCache.set(cacheKey, preMinted);
+      return preMinted;
+    }
+    return null;
   }
 
   async callViaVaultProxy<T = Record<string, unknown>>(params: {

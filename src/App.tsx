@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MapPane } from "./components/MapPane.js";
+import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import { ReportCard } from "./components/ReportCard.js";
 import { ProductSvgIcon } from "./components/ProductIcons.js";
 import type {
@@ -13,7 +14,7 @@ import type {
 } from "../server/types.js";
 import type { ProductTemplate } from "../server/catalog.js";
 
-type ActiveTab = "desk" | "review" | "analytics";
+type ActiveTab = "desk" | "ontology" | "review" | "analytics";
 
 interface AnalyticsSummary {
   totalSessions: number;
@@ -50,6 +51,7 @@ export default function App() {
   );
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [ontologyData, setOntologyData] = useState<OntologyData | null>(null);
   const [storageBackend, setStorageBackend] = useState<string>("connecting");
 
   const loadSessions = async (selectId?: string) => {
@@ -94,9 +96,10 @@ export default function App() {
   };
 
   const loadReviewAndAnalytics = async () => {
-    const [revRes, anRes] = await Promise.all([
+    const [revRes, anRes, ontRes] = await Promise.all([
       fetch("/api/review-queue"),
       fetch("/api/analytics/summary"),
+      fetch("/api/ontology"),
     ]);
     if (revRes.ok) {
       const rData = (await revRes.json()) as { items: ReviewQueueItem[] };
@@ -105,6 +108,10 @@ export default function App() {
     if (anRes.ok) {
       const aData = (await anRes.json()) as AnalyticsSummary;
       setAnalytics(aData);
+    }
+    if (ontRes.ok) {
+      const oData = (await ontRes.json()) as OntologyData;
+      setOntologyData(oData);
     }
   };
 
@@ -319,6 +326,19 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`nav-tab${activeTab === "ontology" ? " active" : ""}`}
+            onClick={() => {
+              setActiveTab("ontology");
+              loadReviewAndAnalytics();
+            }}
+          >
+            <span>Living Ontology</span>
+            {ontologyData && ontologyData.candidates.length > 0 && (
+              <span className="pill-count">{ontologyData.candidates.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
             className={`nav-tab${activeTab === "review" ? " active" : ""}`}
             onClick={() => {
               setActiveTab("review");
@@ -384,8 +404,10 @@ export default function App() {
           <span className="pane-title">
             {activeTab === "desk"
               ? activeSession?.title ?? "Research chat"
+              : activeTab === "ontology"
+              ? "Living Ontology & Ingestion Pipeline"
               : activeTab === "review"
-              ? "Human Review & Living Ontology Queue"
+              ? "Human Review & Escalation Queue"
               : "Market Access Business Intelligence"}
           </span>
           <span className="badge-preview">Testing preview · Review required</span>
@@ -590,6 +612,10 @@ export default function App() {
               </p>
             </div>
           </>
+        )}
+
+        {activeTab === "ontology" && (
+          <OntologyPane data={ontologyData} onRefresh={loadReviewAndAnalytics} />
         )}
 
         {activeTab === "review" && (

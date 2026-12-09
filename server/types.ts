@@ -68,6 +68,7 @@ export interface CheckFinding {
   jevVerdict?: {
     label: "supported" | "contradicted" | "insufficient_evidence";
     confidence: number;
+    riskScore?: number;
     provider: "jev-vault" | "deterministic-fallback";
   };
 }
