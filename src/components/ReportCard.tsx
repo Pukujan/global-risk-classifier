@@ -93,6 +93,13 @@ export function ReportCard({
 
       <p style={{ margin: 0, fontSize: 13 }}>{report.summary}</p>
 
+      {report.cooldownNotice && (
+        <div className="check-row" style={{ borderColor: "rgba(156, 182, 255, 0.45)" }}>
+          <strong style={{ color: "var(--blue)", fontSize: 12 }}>Refresh cooldown</strong>
+          <span>{report.cooldownNotice}</span>
+        </div>
+      )}
+
       {report.blockingItem && (
         <div className="check-row" style={{ borderColor: "rgba(247, 199, 125, 0.4)" }}>
           <strong style={{ color: "var(--amber)", fontSize: 12 }}>Blocking item</strong>

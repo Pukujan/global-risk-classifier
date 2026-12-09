@@ -362,6 +362,7 @@ app.post("/api/research/run", async (req, res) => {
       facts: normalizedFacts,
       jurisdictionIds,
       refresh,
+      sessionMode: session?.mode ?? "guest",
       onProgress,
     })
       .then(async (result) => {
@@ -391,6 +392,7 @@ app.post("/api/research/run", async (req, res) => {
     facts: normalizedFacts,
     jurisdictionIds,
     refresh,
+    sessionMode: session?.mode ?? "guest",
   });
 
   const reportMsg: ChatMessage = {

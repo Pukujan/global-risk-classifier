@@ -107,6 +107,8 @@ export interface MarketAssessmentReport {
   summary: string;
   summaryProvider: "openrouter-vault" | "deterministic-fallback";
   liveResearchUsed: boolean;
+  cooldownNotice?: string | null;
+  nextRefreshAllowedAt?: string | null;
   asOfDate: string;
   generatedAt: string;
 }

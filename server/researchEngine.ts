@@ -12,6 +12,10 @@ import {
   extractConceptsAndStandards,
   fetchSourceDocument,
 } from "./prefetchPipeline.js";
+import {
+  checkRefreshCooldown,
+  recordRefreshTimestamp,
+} from "./cooldown.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
 import type {
   CertificateRecord,
@@ -384,6 +388,7 @@ export async function evaluateSingleJurisdiction(params: {
   certificates: CertificateRecord[];
   records: RawRegulatoryRecord[];
   refresh?: boolean;
+  sessionMode?: "guest" | "reviewer";
   onProgress?: ProgressCallback;
   skipExternalCalls?: boolean;
 }): Promise<MarketAssessmentReport> {
@@ -397,6 +402,24 @@ export async function evaluateSingleJurisdiction(params: {
     message: `Resolved hierarchy for ${jurisdiction.name}: ${chain.join(" → ")}`,
     progress: 20,
   });
+
+  // Check guest refresh cooldown before launching external research
+  let effectiveRefresh = Boolean(params.refresh);
+  let cooldownNotice: string | null = null;
+  let nextRefreshAllowedAt: string | null = null;
+  if (effectiveRefresh && !params.skipExternalCalls) {
+    const cd = await checkRefreshCooldown(
+      jurisdiction.id,
+      params.sessionMode ?? "guest"
+    );
+    if (!cd.allowed) {
+      effectiveRefresh = false;
+      cooldownNotice = cd.notice;
+      nextRefreshAllowedAt = cd.nextAllowedAt;
+    } else {
+      await recordRefreshTimestamp(jurisdiction.id);
+    }
+  }
 
   // 1. Check for missing intake facts (M2 invariant)
   const missingFacts: string[] = [];
@@ -416,10 +439,10 @@ export async function evaluateSingleJurisdiction(params: {
     );
   }
 
-  // 2. Live TinyFish research when unreviewed or refresh requested
+  // 2. Live TinyFish research when unreviewed or refresh allowed
   let liveResearchUsed = false;
   let workingRecords = [...params.records];
-  if (!jurisdiction.reviewedChecklist || params.refresh) {
+  if (!jurisdiction.reviewedChecklist || effectiveRefresh) {
     const live = await runLiveTinyFishLookup({
       jurisdiction,
       product: params.product,
@@ -756,6 +779,8 @@ export async function evaluateSingleJurisdiction(params: {
     summary: summaryRes.text,
     summaryProvider: summaryRes.provider,
     liveResearchUsed,
+    cooldownNotice,
+    nextRefreshAllowedAt,
     asOfDate,
     generatedAt: new Date().toISOString(),
   };
@@ -769,6 +794,7 @@ export async function runMarketAssessment(params: {
   certificates?: CertificateRecord[];
   recordsOverride?: RawRegulatoryRecord[];
   refresh?: boolean;
+  sessionMode?: "guest" | "reviewer";
   skipExternalCalls?: boolean;
   onProgress?: ProgressCallback;
 }): Promise<ResearchRunResult> {
@@ -789,6 +815,7 @@ export async function runMarketAssessment(params: {
       certificates,
       records,
       refresh: params.refresh,
+      sessionMode: params.sessionMode,
       skipExternalCalls: params.skipExternalCalls,
       onProgress: params.onProgress,
     });

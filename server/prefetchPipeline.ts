@@ -1,8 +1,14 @@
 import "dotenv/config";
+import crypto from "node:crypto";
 import { getOctoConfig, octoClient } from "./octoClient.js";
 import { ingestRegulatoryRecord } from "./seedPipeline.js";
 import { storage } from "./storage.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
+
+export const POLITE_BOT_USER_AGENT =
+  "GlobalRiskClassifierBot/1.0 (Compliance Research; +https://github.com/Pukujan/global-risk-classifier)";
+
+export type SourceFeedType = "open_api" | "open_page";
 
 export interface OfficialSourceTarget {
   id: string;
@@ -12,12 +18,52 @@ export interface OfficialSourceTarget {
   parentJurisdictionId: string | null;
   title: string;
   url: string;
+  feedType: SourceFeedType;
   publisher: string;
   kind: RawRegulatoryRecord["kind"];
   productTypes: string[];
 }
 
 export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
+  {
+    id: "src-us-cpsc-api",
+    jurisdictionId: "us",
+    jurisdictionName: "United States (Federal)",
+    jurisdictionLevel: "country",
+    parentJurisdictionId: null,
+    title: "U.S. CPSC Recalls Open Data Feed · Lithium-Ion & Battery Notices",
+    url: "https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=battery",
+    feedType: "open_api",
+    publisher: "U.S. CPSC Open Data API",
+    kind: "agency_guidance",
+    productTypes: ["ebike", "replacement_battery", "charger"],
+  },
+  {
+    id: "src-us-fedreg-api",
+    jurisdictionId: "us",
+    jurisdictionName: "United States (Federal)",
+    jurisdictionLevel: "country",
+    parentJurisdictionId: null,
+    title: "U.S. Federal Register Open API · Lithium-Ion Micromobility Rules",
+    url: "https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=lithium-ion+bicycle+battery&per_page=5",
+    feedType: "open_api",
+    publisher: "U.S. Federal Register API",
+    kind: "agency_guidance",
+    productTypes: ["ebike", "replacement_battery", "charger"],
+  },
+  {
+    id: "src-nyc-legistar-api",
+    jurisdictionId: "nyc",
+    jurisdictionName: "New York City, NY, USA",
+    jurisdictionLevel: "city_municipal",
+    parentJurisdictionId: "nys",
+    title: "NYC Council Legistar Open API · Battery & Micromobility Legislation",
+    url: "https://webapi.legistar.com/v1/nyc/matters?$filter=substringof('battery',MatterTitle)&$top=5&$orderby=MatterLastModifiedUtc%20desc",
+    feedType: "open_api",
+    publisher: "NYC Council Legistar API",
+    kind: "pending_bill",
+    productTypes: ["ebike", "replacement_battery", "charger"],
+  },
   {
     id: "src-nyc-dcwp",
     jurisdictionId: "nyc",
@@ -26,21 +72,10 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     parentJurisdictionId: "nys",
     title: "NYC DCWP · Micromobility & Lithium-Ion Battery Notices",
     url: "https://www.nyc.gov/site/dca/about/micromobility-notices.page",
+    feedType: "open_page",
     publisher: "NYC Department of Consumer and Worker Protection",
     kind: "active_law",
     productTypes: ["ebike", "replacement_battery", "charger"],
-  },
-  {
-    id: "src-nys-495a",
-    jurisdictionId: "nys",
-    jurisdictionName: "New York State, USA",
-    jurisdictionLevel: "state_province",
-    parentJurisdictionId: "us",
-    title: "New York State Senate · GBL § 495-a Lithium-Ion Batteries",
-    url: "https://www.nysenate.gov/legislation/laws/GBS/495-A",
-    publisher: "New York State Senate",
-    kind: "active_law",
-    productTypes: ["ebike", "replacement_battery"],
   },
   {
     id: "src-eu-2023-1542",
@@ -50,21 +85,10 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     parentJurisdictionId: null,
     title: "EUR-Lex · EU Batteries Regulation (EU) 2023/1542",
     url: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
+    feedType: "open_page",
     publisher: "EUR-Lex",
     kind: "regulation",
     productTypes: ["ebike", "replacement_battery"],
-  },
-  {
-    id: "src-us-cpsc",
-    jurisdictionId: "us",
-    jurisdictionName: "United States (Federal)",
-    jurisdictionLevel: "country",
-    parentJurisdictionId: null,
-    title: "U.S. CPSC · Micromobility & Lithium-Ion Battery Safety",
-    url: "https://www.cpsc.gov/Safety-Education/Safety-Education-Centers/Micromobility-Information-Center",
-    publisher: "U.S. Consumer Product Safety Commission",
-    kind: "agency_guidance",
-    productTypes: ["ebike", "replacement_battery", "charger"],
   },
 ];
 
@@ -81,13 +105,96 @@ function stripHtmlToText(html: string): string {
     .trim();
 }
 
-export async function fetchSourceDocument(url: string): Promise<{
+function summarizeOpenApiJson(rawJson: string): string {
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed
+        .slice(0, 5)
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const r = item as Record<string, unknown>;
+            return [
+              r.Title ?? r.MatterTitle ?? r.RecallNumber ?? "",
+              r.Description ?? r.MatterName ?? r.MatterStatusName ?? "",
+              r.RecallDate ?? r.MatterLastModifiedUtc ?? "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+          }
+          return String(item);
+        })
+        .join("\n");
+    }
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.results)) {
+        return obj.results
+          .slice(0, 5)
+          .map((d) => {
+            const doc = d as Record<string, unknown>;
+            return [doc.title, doc.type, doc.publication_date, doc.abstract]
+              .filter(Boolean)
+              .join(" · ");
+          })
+          .join("\n");
+      }
+    }
+  } catch {
+    // Fall back to plain text
+  }
+  return rawJson.slice(0, 12000);
+}
+
+export function computeContentHash(text: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return crypto.createHash("sha256").update(normalized, "utf8").digest("hex");
+}
+
+export async function fetchSourceDocument(
+  url: string,
+  feedType: SourceFeedType = "open_page"
+): Promise<{
   ok: boolean;
   text: string;
-  fetchProvider: "tinyfish-vault" | "direct-official-http" | "unavailable";
+  fetchProvider: "official-open-api" | "polite-official-http" | "tinyfish-vault" | "unavailable";
 }> {
+  // 1. Always prefer official open feeds & polite direct HTTP first (zero TinyFish credits burned)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": POLITE_BOT_USER_AGENT,
+        Accept:
+          feedType === "open_api"
+            ? "application/json"
+            : "text/html,application/xhtml+xml,text/plain",
+      },
+      signal: controller.signal,
+    });
+    if (res.ok) {
+      const raw = await res.text();
+      const cleaned =
+        feedType === "open_api" ? summarizeOpenApiJson(raw) : stripHtmlToText(raw);
+      if (cleaned.trim().length >= 30) {
+        return {
+          ok: true,
+          text: cleaned.slice(0, 120000),
+          fetchProvider:
+            feedType === "open_api" ? "official-open-api" : "polite-official-http",
+        };
+      }
+    }
+  } catch {
+    // Fall through to TinyFish only for non-open-API browser-heavy portals
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // 2. Use TinyFish only when polite direct access failed on a browser-gated page
   const cfg = getOctoConfig();
-  if (cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
+  if (feedType !== "open_api" && cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
     try {
       const tfRes = await octoClient.callViaVaultProxy<{
         markdown?: string;
@@ -108,42 +215,14 @@ export async function fetchSourceDocument(url: string): Promise<{
         tfRes.data?.text ??
         (tfRes.data?.html ? stripHtmlToText(tfRes.data.html) : "");
       if (tfRes.ok && tfText.trim().length > 60) {
-        return { ok: true, text: tfText.slice(0, 18000), fetchProvider: "tinyfish-vault" };
+        return { ok: true, text: tfText.slice(0, 120000), fetchProvider: "tinyfish-vault" };
       }
     } catch {
-      // Fall through to direct official fetch
+      // Unavailable
     }
   }
 
-  // Fallback: direct HTTP fetch of the official government/agency page
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; GlobalRiskClassifierBot/1.0)",
-        Accept: "text/html,application/xhtml+xml,text/plain",
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      return { ok: false, text: "", fetchProvider: "unavailable" };
-    }
-    const raw = await res.text();
-    const cleaned = stripHtmlToText(raw);
-    if (cleaned.length < 40) {
-      return { ok: false, text: "", fetchProvider: "unavailable" };
-    }
-    return {
-      ok: true,
-      text: cleaned.slice(0, 120000),
-      fetchProvider: "direct-official-http",
-    };
-  } catch {
-    return { ok: false, text: "", fetchProvider: "unavailable" };
-  } finally {
-    clearTimeout(timer);
-  }
+  return { ok: false, text: "", fetchProvider: "unavailable" };
 }
 
 export function extractConceptsAndStandards(text: string): {
@@ -164,6 +243,9 @@ export function extractConceptsAndStandards(text: string): {
   }
   if (/ul\s*(?:standard\s*)?2849|e-bikes must be certified/i.test(text)) {
     conceptTags.push("system_certification");
+  }
+  if (/recall|hazard|overheat|fire risk/i.test(text)) {
+    conceptTags.push("safety_recall");
   }
   if (/second-use|reconditioned|refurbish/i.test(text)) {
     conceptTags.push("second_use_battery");
@@ -189,7 +271,10 @@ export interface PrefetchItemResult {
   sourceId: string;
   jurisdictionId: string;
   url: string;
+  feedType: SourceFeedType;
   fetchProvider: string;
+  status: "ingested" | "unchanged_skipped" | "unavailable";
+  contentHash: string | null;
   fileId: string | null;
   standardsDetected: string[];
   conceptTags: string[];
@@ -197,8 +282,47 @@ export interface PrefetchItemResult {
   ingested: boolean;
 }
 
+async function getStoredSourceHash(sourceId: string): Promise<string | null> {
+  try {
+    const safeId = sourceId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const res = await octoClient.queryGraph<{ contentHash?: string }>(
+      `SELECT FROM SourceSnapshotState WHERE key = '${safeId}' LIMIT 1`,
+      "sql",
+      "default"
+    );
+    return res.rows?.[0]?.contentHash ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveStoredSourceState(params: {
+  sourceId: string;
+  contentHash: string;
+  fileId: string | null;
+  fetchProvider: string;
+}): Promise<void> {
+  await octoClient.upsertGraph(
+    [
+      {
+        type: "SourceSnapshotState",
+        key: params.sourceId,
+        properties: {
+          contentHash: params.contentHash,
+          fileId: params.fileId ?? "",
+          fetchProvider: params.fetchProvider,
+          lastFetchedAt: new Date().toISOString(),
+        },
+      },
+    ],
+    [],
+    "default"
+  );
+}
+
 export async function runPrefetchPipeline(
-  jurisdictionFilter?: string[]
+  jurisdictionFilter?: string[],
+  options: { force?: boolean } = {}
 ): Promise<{
   startedAt: string;
   completedAt: string;
@@ -217,13 +341,37 @@ export async function runPrefetchPipeline(
   const results: PrefetchItemResult[] = [];
 
   for (const target of targets) {
-    const fetched = await fetchSourceDocument(target.url);
+    const fetched = await fetchSourceDocument(target.url, target.feedType);
     if (!fetched.ok) {
       results.push({
         sourceId: target.id,
         jurisdictionId: target.jurisdictionId,
         url: target.url,
+        feedType: target.feedType,
         fetchProvider: fetched.fetchProvider,
+        status: "unavailable",
+        contentHash: null,
+        fileId: null,
+        standardsDetected: [],
+        conceptTags: [],
+        candidatesStaged: [],
+        ingested: false,
+      });
+      continue;
+    }
+
+    const contentHash = computeContentHash(fetched.text);
+    const priorHash = options.force ? null : await getStoredSourceHash(target.id);
+
+    if (priorHash && priorHash === contentHash) {
+      results.push({
+        sourceId: target.id,
+        jurisdictionId: target.jurisdictionId,
+        url: target.url,
+        feedType: target.feedType,
+        fetchProvider: fetched.fetchProvider,
+        status: "unchanged_skipped",
+        contentHash,
         fileId: null,
         standardsDetected: [],
         conceptTags: [],
@@ -237,7 +385,7 @@ export async function runPrefetchPipeline(
     const snapshotName = `snapshot-${target.id}-${Date.now()}.txt`;
     const fileRes = await octoClient.uploadTextFile({
       filename: snapshotName,
-      content: `Source: ${target.url}\nFetchedAt: ${new Date().toISOString()}\nProvider: ${fetched.fetchProvider}\n\n${fetched.text}`,
+      content: `Source: ${target.url}\nFeedType: ${target.feedType}\nHash: ${contentHash}\nFetchedAt: ${new Date().toISOString()}\nProvider: ${fetched.fetchProvider}\n\n${fetched.text}`,
       mimeType: "text/plain",
     });
 
@@ -266,11 +414,23 @@ export async function runPrefetchPipeline(
       conceptTags: extracted.conceptTags,
     });
 
+    if (ingestRes.valid && ingestRes.graphSynced) {
+      await saveStoredSourceState({
+        sourceId: target.id,
+        contentHash,
+        fileId: fileRes.fileId ?? null,
+        fetchProvider: fetched.fetchProvider,
+      });
+    }
+
     results.push({
       sourceId: target.id,
       jurisdictionId: target.jurisdictionId,
       url: target.url,
+      feedType: target.feedType,
       fetchProvider: fetched.fetchProvider,
+      status: ingestRes.valid && ingestRes.graphSynced ? "ingested" : "unavailable",
+      contentHash,
       fileId: fileRes.fileId ?? null,
       standardsDetected: extracted.standards,
       conceptTags: extracted.conceptTags,
@@ -288,7 +448,7 @@ export async function runPrefetchPipeline(
     sessionId: null,
     jurisdictionId: targets.map((t) => t.jurisdictionId).join(","),
     productId: "prefetch_pipeline",
-    outcome: `fetched_${results.filter((r) => r.ingested).length}_of_${results.length}`,
+    outcome: `ingested_${results.filter((r) => r.status === "ingested").length}_skipped_${results.filter((r) => r.status === "unchanged_skipped").length}`,
     metadata: { results },
     createdAt: completedAt,
   });
@@ -297,7 +457,10 @@ export async function runPrefetchPipeline(
 }
 
 export function startPrefetchScheduler(intervalMinutes?: number): NodeJS.Timeout | null {
-  const mins = intervalMinutes ?? Number(process.env.PREFETCH_INTERVAL_MINUTES ?? 0);
+  const enabled = process.env.ENABLE_PREFETCH_SCHEDULER === "true";
+  const mins =
+    intervalMinutes ??
+    Number(process.env.PREFETCH_INTERVAL_MINUTES ?? (enabled ? 1440 : 0));
   if (!mins || mins <= 0) return null;
   return setInterval(() => {
     runPrefetchPipeline().catch((err) => {
