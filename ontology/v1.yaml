@@ -1,0 +1,223 @@
+id: https://w3id.org/global-risk-classifier/ontology/v1
+name: global_risk_classifier_v1
+title: Global Risk Classifier Living Ontology (v1)
+version: "1.0.0"
+description: >-
+  Version 1 LinkML-compatible domain ontology for product compliance,
+  multi-jurisdiction market access, bitemporal legal instruments, and
+  safety/recall alerts. Unrecognized concepts discovered during live scraping
+  are staged as CandidateConcept entries rather than mutating v1 in place.
+prefixes:
+  linkml: https://w3id.org/linkml/
+  grc: https://w3id.org/global-risk-classifier/ontology/v1/
+  folio: https://openlegalstandard.org/folio/
+default_prefix: grc
+
+enums:
+  JurisdictionLevel:
+    permissible_values:
+      - country
+      - supranational
+      - state_province
+      - city_municipal
+      - district_county
+
+  InstrumentKind:
+    permissible_values:
+      - active_law
+      - regulation
+      - pending_bill
+      - agency_guidance
+      - safety_alert
+
+  CheckOutcome:
+    permissible_values:
+      - pass
+      - fail
+      - insufficient_evidence
+      - missing_fact
+
+  PerspectiveKind:
+    permissible_values:
+      - policy_owner
+      - legal_counsel
+      - annotator
+      - ai_research
+
+classes:
+  Jurisdiction:
+    description: Geographic and legal authority unit arranged hierarchically.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      name:
+        range: string
+        required: true
+      level:
+        range: JurisdictionLevel
+        required: true
+      parentJurisdictionId:
+        range: string
+      reviewedChecklist:
+        range: boolean
+
+  Product:
+    description: Commercial product or SKU evaluated for market access.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      name:
+        range: string
+        required: true
+      category:
+        range: string
+        required: true
+      isStandalone:
+        range: boolean
+      isRefurbished:
+        range: boolean
+      salesChannel:
+        range: string
+
+  Component:
+    description: Sub-assembly inside a product (e.g., lithium-ion battery, charger).
+    attributes:
+      id:
+        identifier: true
+        range: string
+      name:
+        range: string
+        required: true
+      componentType:
+        range: string
+        required: true
+      modelNumber:
+        range: string
+
+  CertificationStandard:
+    description: Recognized technical or safety certification standard (e.g., UL 2849, UL 2271, CCC).
+    attributes:
+      id:
+        identifier: true
+        range: string
+      code:
+        range: string
+        required: true
+      issuingBody:
+        range: string
+
+  LegalInstrument:
+    description: Enacted law, administrative rule, pending bill, or safety recall notice.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      title:
+        range: string
+        required: true
+      kind:
+        range: InstrumentKind
+        required: true
+      jurisdictionId:
+        range: string
+        required: true
+      introducedDate:
+        range: string
+      enactedDate:
+        range: string
+      effectiveDate:
+        range: string
+      statusText:
+        range: string
+      supersedesInstrumentId:
+        range: string
+
+  ComplianceRequirement:
+    description: Actionable obligation imposed by a LegalInstrument on a Product/Component.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      instrumentId:
+        range: string
+        required: true
+      jurisdictionId:
+        range: string
+        required: true
+      appliesToProductTypes:
+        range: string
+        multivalued: true
+      requiredStandardCode:
+        range: string
+      salesChannels:
+        range: string
+        multivalued: true
+      mandatory:
+        range: boolean
+      summary:
+        range: string
+        required: true
+      nextAction:
+        range: string
+
+  EvidenceSource:
+    description: Official primary source URL, retrieval timestamp, and verbatim quote.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      title:
+        range: string
+        required: true
+      url:
+        range: string
+        required: true
+      publisher:
+        range: string
+      retrievedAt:
+        range: string
+      quote:
+        range: string
+
+  CandidateConcept:
+    description: Staging record for newly encountered regulatory concepts awaiting ontology promotion.
+    attributes:
+      id:
+        identifier: true
+        range: string
+      conceptName:
+        range: string
+        required: true
+      proposedClass:
+        range: string
+      description:
+        range: string
+      sourceUrl:
+        range: string
+      status:
+        range: string
+
+relations:
+  PART_OF:
+    domain: Jurisdiction
+    range: Jurisdiction
+  CONTAINS_COMPONENT:
+    domain: Product
+    range: Component
+  REQUIRES_STANDARD:
+    domain: ComplianceRequirement
+    range: CertificationStandard
+  APPLIES_TO:
+    domain: LegalInstrument
+    range: Jurisdiction
+  SUPERSEDES:
+    domain: LegalInstrument
+    range: LegalInstrument
+  PROPOSES_AMENDMENT_TO:
+    domain: LegalInstrument
+    range: LegalInstrument
+  SUPPORTED_BY:
+    domain: ComplianceRequirement
+    range: EvidenceSource

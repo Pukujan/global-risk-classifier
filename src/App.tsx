@@ -1,0 +1,686 @@
+import { useEffect, useState } from "react";
+import { MapPane } from "./components/MapPane.js";
+import { ReportCard } from "./components/ReportCard.js";
+import { ProductSvgIcon } from "./components/ProductIcons.js";
+import type {
+  ChatMessage,
+  ChatSession,
+  ClarifyingFacts,
+  JurisdictionSummary,
+  ProductSpec,
+  ResearchRunResult,
+  ReviewQueueItem,
+} from "../server/types.js";
+import type { ProductTemplate } from "../server/catalog.js";
+
+type ActiveTab = "desk" | "review" | "analytics";
+
+interface AnalyticsSummary {
+  totalSessions: number;
+  totalResearchRuns: number;
+  certificatesAttached: number;
+  holdsCleared: number;
+  pendingReviewCount: number;
+  ontologyCandidatesCount: number;
+  byOutcome: Record<string, number>;
+  byMarket: Record<string, number>;
+}
+
+const DEFAULT_FACTS: ClarifyingFacts = {
+  isStandalone: true,
+  isRefurbished: false,
+  salesChannel: "online",
+  asOfDate: "2026-12-09",
+  knownDestination: true,
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("desk");
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [atlas, setAtlas] = useState<JurisdictionSummary[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [isRunning, setIsRunning] = useState(false);
+  const [progressMap, setProgressMap] = useState<
+    Record<string, { message: string; progress: number }>
+  >({});
+  const [dropSuggestions, setDropSuggestions] = useState<JurisdictionSummary[] | null>(
+    null
+  );
+  const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [storageBackend, setStorageBackend] = useState<string>("connecting");
+
+  const loadSessions = async (selectId?: string) => {
+    const res = await fetch("/api/sessions");
+    const data = (await res.json()) as { sessions: ChatSession[] };
+    setSessions(data.sessions);
+    const targetId = selectId ?? data.sessions[0]?.id;
+    if (targetId) {
+      await openSession(targetId);
+    } else {
+      await createNewSession();
+    }
+  };
+
+  const openSession = async (id: string) => {
+    const res = await fetch(`/api/sessions/${id}`);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      session: ChatSession;
+      messages: ChatMessage[];
+    };
+    setActiveSession(data.session);
+    setMessages(data.messages);
+    setDropSuggestions(null);
+  };
+
+  const createNewSession = async () => {
+    const res = await fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "New Compliance Research" }),
+    });
+    const data = (await res.json()) as {
+      session: ChatSession;
+      messages: ChatMessage[];
+    };
+    setActiveSession(data.session);
+    setMessages(data.messages);
+    setSessions((prev) => [data.session, ...prev]);
+    setDropSuggestions(null);
+    setActiveTab("desk");
+  };
+
+  const loadReviewAndAnalytics = async () => {
+    const [revRes, anRes] = await Promise.all([
+      fetch("/api/review-queue"),
+      fetch("/api/analytics/summary"),
+    ]);
+    if (revRes.ok) {
+      const rData = (await revRes.json()) as { items: ReviewQueueItem[] };
+      setReviewQueue(rData.items);
+    }
+    if (anRes.ok) {
+      const aData = (await anRes.json()) as AnalyticsSummary;
+      setAnalytics(aData);
+    }
+  };
+
+  useEffect(() => {
+    fetch("/api/health")
+      .then((r) => r.json())
+      .then((d: { storageBackend?: string }) => {
+        if (d.storageBackend) setStorageBackend(d.storageBackend);
+      })
+      .catch(() => {});
+
+    fetch("/api/locations/search")
+      .then((r) => r.json())
+      .then((d: { atlas: JurisdictionSummary[] }) => setAtlas(d.atlas))
+      .catch(() => {});
+
+    loadSessions();
+    loadReviewAndAnalytics();
+  }, []);
+
+  const updateSessionPatch = async (patch: Partial<ChatSession>) => {
+    if (!activeSession) return;
+    const merged: ChatSession = { ...activeSession, ...patch };
+    setActiveSession(merged);
+    await fetch(`/api/sessions/${activeSession.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSession || !chatInput.trim()) return;
+    const text = chatInput.trim();
+    setChatInput("");
+    const res = await fetch("/api/chat/intake", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: activeSession.id, text }),
+    });
+    const data = (await res.json()) as {
+      session: ChatSession;
+      userMsg: ChatMessage;
+      assistantMsg: ChatMessage;
+    };
+    setActiveSession(data.session);
+    setMessages((prev) => [...prev, data.userMsg, data.assistantMsg]);
+    setSessions((prev) =>
+      prev.map((s) => (s.id === data.session.id ? data.session : s))
+    );
+  };
+
+  const selectProduct = async (tpl: ProductTemplate) => {
+    const product: ProductSpec = {
+      id: tpl.id,
+      name: tpl.name,
+      type: tpl.type,
+      modelNumber:
+        tpl.type === "replacement_battery"
+          ? "BAT-X100"
+          : tpl.type === "ebike"
+          ? "EBK-2026"
+          : "CHG-42V",
+      isStandalone: tpl.defaultStandalone,
+      salesChannel: activeSession?.facts.salesChannel ?? "online",
+    };
+    await updateSessionPatch({
+      selectedProduct: product,
+      facts: {
+        ...(activeSession?.facts ?? DEFAULT_FACTS),
+        isStandalone: tpl.defaultStandalone,
+      },
+    });
+  };
+
+  const toggleLocation = async (id: string) => {
+    if (!activeSession) return;
+    const exists = activeSession.selectedLocations.includes(id);
+    const next = exists
+      ? activeSession.selectedLocations.filter((x) => x !== id)
+      : [...activeSession.selectedLocations, id];
+    await updateSessionPatch({ selectedLocations: next });
+  };
+
+  const addLocation = async (id: string) => {
+    if (!activeSession) return;
+    if (activeSession.selectedLocations.includes(id)) return;
+    await updateSessionPatch({
+      selectedLocations: [...activeSession.selectedLocations, id],
+    });
+  };
+
+  const runResearch = async (overrideLocations?: string[], refresh = false) => {
+    if (!activeSession?.selectedProduct) return;
+    const targets = overrideLocations ?? activeSession.selectedLocations;
+    if (targets.length === 0) return;
+
+    setIsRunning(true);
+    const initialProgress: Record<string, { message: string; progress: number }> = {};
+    for (const id of targets) {
+      initialProgress[id] = { message: "Queued for verification...", progress: 10 };
+    }
+    setProgressMap(initialProgress);
+
+    const res = await fetch("/api/research/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: activeSession.id,
+        product: activeSession.selectedProduct,
+        facts: activeSession.facts,
+        jurisdictionIds: targets,
+        refresh,
+        asyncStream: true,
+      }),
+    });
+    const { runId } = (await res.json()) as { runId: string };
+
+    const es = new EventSource(`/api/research/stream/${runId}`);
+    es.addEventListener("progress", (ev) => {
+      const payload = JSON.parse((ev as MessageEvent).data) as {
+        jurisdictionId?: string;
+        message: string;
+        progress: number;
+      };
+      if (payload.jurisdictionId) {
+        setProgressMap((prev) => ({
+          ...prev,
+          [payload.jurisdictionId!]: {
+            message: payload.message,
+            progress: payload.progress,
+          },
+        }));
+      }
+    });
+    es.addEventListener("complete", (ev) => {
+      const payload = JSON.parse((ev as MessageEvent).data) as {
+        result: ResearchRunResult;
+        message: ChatMessage;
+      };
+      setMessages((prev) => [...prev, payload.message]);
+      setIsRunning(false);
+      es.close();
+      loadReviewAndAnalytics();
+    });
+    es.addEventListener("error", () => {
+      setIsRunning(false);
+      es.close();
+    });
+  };
+
+  const attachCertificate = async (params: {
+    standard: string;
+    modelNumber: string;
+    filename: string;
+  }) => {
+    if (!activeSession) return;
+    const res = await fetch("/api/certificates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: activeSession.id,
+        ...params,
+      }),
+    });
+    const data = (await res.json()) as { message?: ChatMessage };
+    if (data.message) {
+      setMessages((prev) => [...prev, data.message!]);
+    }
+    loadReviewAndAnalytics();
+  };
+
+  const handleReviewDecision = async (
+    id: string,
+    status: "approved" | "rejected"
+  ) => {
+    await fetch(`/api/review-queue/${id}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status,
+        reviewerRole: "policy_owner",
+        decisionNote: `${status} in reviewer desk`,
+      }),
+    });
+    await loadReviewAndAnalytics();
+  };
+
+  const pendingCount = reviewQueue.filter((i) => i.status === "pending").length;
+
+  return (
+    <div className="app">
+      {/* LEFT SIDEBAR */}
+      <aside className="sidebar" aria-label="Sessions and workspace views">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">◎</span>
+          <span>Global Risk Classifier</span>
+        </div>
+
+        <button type="button" className="btn-new" onClick={createNewSession}>
+          + New research chat
+        </button>
+
+        <nav className="nav-tabs" aria-label="Workspace panels">
+          <button
+            type="button"
+            className={`nav-tab${activeTab === "desk" ? " active" : ""}`}
+            onClick={() => setActiveTab("desk")}
+          >
+            <span>Research Desk</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-tab${activeTab === "review" ? " active" : ""}`}
+            onClick={() => {
+              setActiveTab("review");
+              loadReviewAndAnalytics();
+            }}
+          >
+            <span>Review Queue</span>
+            {pendingCount > 0 && <span className="pill-count">{pendingCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={`nav-tab${activeTab === "analytics" ? " active" : ""}`}
+            onClick={() => {
+              setActiveTab("analytics");
+              loadReviewAndAnalytics();
+            }}
+          >
+            <span>Analytics</span>
+          </button>
+        </nav>
+
+        <div className="side-label">Saved sessions</div>
+        <div className="sessions-list">
+          {sessions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`session-btn${s.id === activeSession?.id ? " current" : ""}`}
+              onClick={() => {
+                setActiveTab("desk");
+                openSession(s.id);
+              }}
+            >
+              {s.title}
+            </button>
+          ))}
+        </div>
+
+        <div className="mode-footer">
+          <div>OctoDB · {storageBackend}</div>
+          <div className="mode-switch">
+            <button
+              type="button"
+              className={`mode-btn${activeSession?.mode !== "reviewer" ? " active" : ""}`}
+              onClick={() => updateSessionPatch({ mode: "guest" })}
+            >
+              Guest Preview
+            </button>
+            <button
+              type="button"
+              className={`mode-btn${activeSession?.mode === "reviewer" ? " active" : ""}`}
+              onClick={() => updateSessionPatch({ mode: "reviewer" })}
+            >
+              Reviewer Mode
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* CENTER PANEL */}
+      <section className="center-pane" aria-label="Workspace center view">
+        <header className="pane-head">
+          <span className="pane-title">
+            {activeTab === "desk"
+              ? activeSession?.title ?? "Research chat"
+              : activeTab === "review"
+              ? "Human Review & Living Ontology Queue"
+              : "Market Access Business Intelligence"}
+          </span>
+          <span className="badge-preview">Testing preview · Review required</span>
+        </header>
+
+        {activeTab === "desk" && (
+          <>
+            <div className="chat-history">
+              <div className="thread">
+                {messages.map((msg) =>
+                  msg.role === "user" ? (
+                    <div key={msg.id} className="msg-user">
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <div key={msg.id} className="msg-assistant">
+                      <div className="avatar" aria-hidden="true">G</div>
+                      <div className="msg-body">
+                        <div>{msg.content}</div>
+
+                        {msg.kind === "intake_cards" && (
+                          <div className="product-cards">
+                            {((msg.payload as { products?: ProductTemplate[] })?.products ?? []).map(
+                              (tpl) => {
+                                const selected = activeSession?.selectedProduct?.type === tpl.type;
+                                return (
+                                  <button
+                                    key={tpl.id}
+                                    type="button"
+                                    draggable
+                                    onDragStart={(e) => {
+                                      e.dataTransfer.setData(
+                                        "application/x-grc-product",
+                                        JSON.stringify(tpl)
+                                      );
+                                    }}
+                                    onClick={() => selectProduct(tpl)}
+                                    className={`product-card${selected ? " selected" : ""}`}
+                                  >
+                                    <ProductSvgIcon type={tpl.type} />
+                                    <strong>{tpl.name}</strong>
+                                    <small>{tpl.shortDesc}</small>
+                                  </button>
+                                );
+                              }
+                            )}
+                          </div>
+                        )}
+
+                        {msg.kind === "report" &&
+                          Boolean((msg.payload as ResearchRunResult)?.reports) && (
+                            <div style={{ display: "grid", gap: 12 }}>
+                              {(msg.payload as ResearchRunResult).reports.map((rep) => (
+                                <ReportCard
+                                  key={rep.jurisdictionId}
+                                  report={rep}
+                                  productModel={
+                                    (msg.payload as ResearchRunResult).product.modelNumber
+                                  }
+                                  onAttachCertificate={attachCertificate}
+                                  onRefresh={(jId) => runResearch([jId], true)}
+                                />
+                              ))}
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {dropSuggestions && (
+                  <div className="confirm-box">
+                    <strong>Where did you want to drop that product?</strong>
+                    <div className="chip-row">
+                      {dropSuggestions.map((loc) => (
+                        <button
+                          key={loc.id}
+                          type="button"
+                          className="chip"
+                          onClick={async () => {
+                            await addLocation(loc.id);
+                            setDropSuggestions(null);
+                          }}
+                        >
+                          {loc.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeSession?.selectedProduct && (
+                  <div className="confirm-box">
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <strong>
+                        Confirm intake: {activeSession.selectedProduct.name}
+                      </strong>
+                      <small style={{ color: "var(--muted)" }}>
+                        {activeSession.selectedLocations.length === 0
+                          ? "Select 1 or more locations on the map →"
+                          : `${activeSession.selectedLocations.length} jurisdiction(s) selected`}
+                      </small>
+                    </div>
+
+                    <div className="facts-grid">
+                      <label>
+                        Channel:
+                        <select
+                          value={activeSession.facts.salesChannel}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              facts: {
+                                ...activeSession.facts,
+                                salesChannel: e.target.value as ClarifyingFacts["salesChannel"],
+                              },
+                            })
+                          }
+                        >
+                          <option value="online">Online sale</option>
+                          <option value="retail">In-store retail</option>
+                          <option value="b2b">B2B / Wholesale</option>
+                        </select>
+                      </label>
+
+                      <label>
+                        As-of date:
+                        <input
+                          type="date"
+                          value={activeSession.facts.asOfDate}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              facts: {
+                                ...activeSession.facts,
+                                asOfDate: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        Model #:
+                        <input
+                          style={{ width: 105 }}
+                          value={activeSession.selectedProduct.modelNumber ?? ""}
+                          onChange={(e) =>
+                            updateSessionPatch({
+                              selectedProduct: {
+                                ...activeSession.selectedProduct!,
+                                modelNumber: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <div className="chip-row">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={
+                          isRunning || activeSession.selectedLocations.length === 0
+                        }
+                        onClick={() => runResearch()}
+                      >
+                        {isRunning
+                          ? "Running verification..."
+                          : `Confirm & Run Research (${activeSession.selectedLocations.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() =>
+                          updateSessionPatch({
+                            selectedLocations: ["nyc", "nj", "de", "cn"],
+                          })
+                        }
+                      >
+                        Compare NYC + NJ + Germany + China
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="composer">
+              <form className="composer-form" onSubmit={handleSendChat}>
+                <input
+                  aria-label="Describe what you want to sell or ship"
+                  placeholder="Type a product (e.g., e-bike replacement battery)..."
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                />
+                <button type="submit" className="btn-primary">
+                  Send
+                </button>
+              </form>
+              <p className="disclaimer">
+                Testing preview · Verify cited official sources and obtain reviewer approval before acting on sales, shipments, refunds, or recalls.
+              </p>
+            </div>
+          </>
+        )}
+
+        {activeTab === "review" && (
+          <div className="subview-scroll">
+            {reviewQueue.length === 0 && (
+              <p style={{ color: "var(--muted)" }}>
+                No items in the review queue yet. Drop a product on an unreviewed city (like Tokyo) or ingest a new concept to trigger review escalations.
+              </p>
+            )}
+            {reviewQueue.map((item) => (
+              <div key={item.id} className="report-card">
+                <div className="report-head">
+                  <div>
+                    <small style={{ color: "var(--muted)" }}>
+                      {item.itemType.replace("_", " ")} · {item.jurisdictionId}
+                    </small>
+                    <h4 style={{ margin: "2px 0 0" }}>{item.title}</h4>
+                  </div>
+                  <span className={`status-badge status-${item.status === "approved" ? "ready" : "needs_review"}`}>
+                    {item.status}
+                  </span>
+                </div>
+                {item.status === "pending" && (
+                  <div className="chip-row">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => handleReviewDecision(item.id, "approved")}
+                    >
+                      Approve as Policy Owner
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => handleReviewDecision(item.id, "rejected")}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === "analytics" && (
+          <div className="subview-scroll">
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Saved Sessions</small>
+                <strong>{analytics?.totalSessions ?? 0}</strong>
+              </div>
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Market Assessments</small>
+                <strong>{analytics?.totalResearchRuns ?? 0}</strong>
+              </div>
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Certificates Attached</small>
+                <strong>{analytics?.certificatesAttached ?? 0}</strong>
+              </div>
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Holds Cleared</small>
+                <strong>{analytics?.holdsCleared ?? 0}</strong>
+              </div>
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Open Reviews</small>
+                <strong>{analytics?.pendingReviewCount ?? 0}</strong>
+              </div>
+              <div className="kpi-card">
+                <small style={{ color: "var(--muted)" }}>Ontology Candidates</small>
+                <strong>{analytics?.ontologyCandidatesCount ?? 0}</strong>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* RIGHT MAP PANEL */}
+      <MapPane
+        atlas={atlas}
+        selectedLocations={activeSession?.selectedLocations ?? []}
+        progressByJurisdiction={progressMap}
+        isRunning={isRunning}
+        onToggleLocation={toggleLocation}
+        onAddLocation={addLocation}
+        onDropProductOnMap={async (productJson, nearest) => {
+          const tpl = JSON.parse(productJson) as ProductTemplate;
+          await selectProduct(tpl);
+          setDropSuggestions(nearest);
+        }}
+      />
+    </div>
+  );
+}
