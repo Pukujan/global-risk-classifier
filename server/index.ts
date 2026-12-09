@@ -251,7 +251,23 @@ app.post("/api/chat/intake", async (req, res) => {
 
   const lower = messageText.toLowerCase();
   let matchedProduct: ProductSpec | null = null;
-  if (lower.includes("charger")) {
+  if (
+    lower.includes("semiconductor") ||
+    lower.includes("chip") ||
+    lower.includes("gpu") ||
+    lower.includes("wafer") ||
+    lower.includes("processor") ||
+    /\bic\b/.test(lower)
+  ) {
+    matchedProduct = {
+      id: "prod-semiconductor",
+      name: "AI / Advanced Semiconductor Chip",
+      type: "semiconductor",
+      modelNumber: "CHIP-H200-ADV",
+      isStandalone: true,
+      salesChannel: session.facts.salesChannel,
+    };
+  } else if (lower.includes("charger")) {
     matchedProduct = {
       id: "prod-charger",
       name: "E-bike Charger",

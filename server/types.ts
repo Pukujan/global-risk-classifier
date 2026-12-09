@@ -9,6 +9,7 @@ export type ProductType =
   | "ebike"
   | "replacement_battery"
   | "charger"
+  | "semiconductor"
   | "custom";
 
 export interface ProductSpec {

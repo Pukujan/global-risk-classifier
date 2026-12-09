@@ -18,6 +18,15 @@ export function ProductSvgIcon({ type }: { type: ProductType }) {
       </svg>
     );
   }
+  if (type === "semiconductor") {
+    return (
+      <svg width="34" height="24" viewBox="0 0 36 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+        <rect x="10" y="5" width="16" height="14" rx="2" />
+        <rect x="14" y="9" width="8" height="6" rx="1" />
+        <path d="M14 2v3M18 2v3M22 2v3M14 19v3M18 19v3M22 19v3M7 9h3M7 15h3M26 9h3M26 15h3" />
+      </svg>
+    );
+  }
   return (
     <svg width="34" height="24" viewBox="0 0 36 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
       <rect x="10" y="7" width="14" height="11" rx="2" />

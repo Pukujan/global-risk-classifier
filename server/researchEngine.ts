@@ -339,12 +339,17 @@ export async function loadAllRegulatoryRecords(): Promise<RawRegulatoryRecord[]>
   try {
     const graphRecords = await storage.listRegulatoryRecordsFromGraph();
     if (graphRecords.length > 0) {
-      // Merge in any missing seed fields cleanly by id if needed
-      const seedById = new Map(SEED_REGULATORY_RECORDS.map((s) => [s.id, s]));
-      return graphRecords.map((g) => {
-        const seed = seedById.get(g.id);
-        return seed ? { ...seed, ...g, perspective: g.perspective || seed.perspective } : g;
-      });
+      const merged = new Map<string, RawRegulatoryRecord>(
+        SEED_REGULATORY_RECORDS.map((s) => [s.id, s])
+      );
+      for (const g of graphRecords) {
+        const seed = merged.get(g.id);
+        merged.set(
+          g.id,
+          seed ? { ...seed, ...g, perspective: g.perspective || seed.perspective } : g
+        );
+      }
+      return [...merged.values()];
     }
   } catch {
     // Fall back to curated baseline if graph is empty/offline

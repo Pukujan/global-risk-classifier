@@ -603,7 +603,10 @@ export class OctoStorageAdapter {
       });
     }
 
-    await this.client.upsertGraph(nodes, edges, "default");
+    const res = await this.client.upsertGraph(nodes, edges, "default");
+    if (!res.ok) {
+      throw new Error(`upsertRegulatoryRecordInGraph failed for ${record.id}: ${res.error}`);
+    }
   }
 
   async listRegulatoryRecordsFromGraph(): Promise<RawRegulatoryRecord[]> {

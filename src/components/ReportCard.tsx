@@ -177,9 +177,25 @@ export function ReportCard({
           <select value={std} onChange={(e) => setStd(e.target.value)} aria-label="Standard">
             <option value="UL 2271">UL 2271</option>
             <option value="UL 2849">UL 2849</option>
+            <option value="UN 38.3">UN 38.3</option>
             <option value="CCC">CCC</option>
+            <option value="KC 62133-2">KC 62133-2</option>
+            <option value="PSE">PSE</option>
             <option value="CE-EU-2023-1542">CE-EU-2023-1542</option>
+            <option value="FR-EPR-TRIMAN">FR-EPR-TRIMAN</option>
+            <option value="ECAS">ECAS</option>
+            <option value="SASO-SABER">SASO-SABER</option>
             <option value="NJ-CLASS-COMPLIANT">NJ-CLASS-COMPLIANT</option>
+            <option value="BIS-ECCN-LICENSE">BIS-ECCN-LICENSE</option>
+            <option value="EU-DUALUSE-2021-821">EU-DUALUSE-2021-821</option>
+            <option value="NL-CDI-LICENSE">NL-CDI-LICENSE</option>
+            <option value="TW-SHTC-PERMIT">TW-SHTC-PERMIT</option>
+            <option value="KR-STRATEGIC-CLEARANCE">KR-STRATEGIC-CLEARANCE</option>
+            <option value="JP-FEFTA-PERMIT">JP-FEFTA-PERMIT</option>
+            <option value="SG-STGC-PERMIT">SG-STGC-PERMIT</option>
+            <option value="CN-DUALUSE-CLEARANCE">CN-DUALUSE-CLEARANCE</option>
+            <option value="UAE-EOCN-BIS-LICENSE">UAE-EOCN-BIS-LICENSE</option>
+            <option value="SA-CST-BIS-LICENSE">SA-CST-BIS-LICENSE</option>
           </select>
           <input
             value={modelNum}

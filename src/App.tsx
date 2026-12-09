@@ -175,6 +175,8 @@ export default function App() {
           ? "BAT-X100"
           : tpl.type === "ebike"
           ? "EBK-2026"
+          : tpl.type === "semiconductor"
+          ? "CHIP-H200-ADV"
           : "CHG-42V",
       isStandalone: tpl.defaultStandalone,
       salesChannel: activeSession?.facts.salesChannel ?? "online",
@@ -588,6 +590,58 @@ export default function App() {
                         }
                       >
                         Compare NYC + NJ + Germany + China
+                      </button>
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() =>
+                          updateSessionPatch({
+                            selectedLocations: [
+                              "nyc",
+                              "ca",
+                              "tx",
+                              "cn",
+                              "kr",
+                              "jp",
+                              "de",
+                              "fr",
+                              "ae",
+                              "sa",
+                            ],
+                          })
+                        }
+                      >
+                        Compare US vs Asia vs EU vs Middle East (10)
+                      </button>
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() =>
+                          updateSessionPatch({
+                            selectedProduct: {
+                              id: "prod-semiconductor",
+                              name: "AI / Advanced Semiconductor Chip",
+                              type: "semiconductor",
+                              modelNumber: "CHIP-H200-ADV",
+                              isStandalone: true,
+                              salesChannel: activeSession.facts.salesChannel,
+                            },
+                            selectedLocations: [
+                              "ca",
+                              "cn",
+                              "tw",
+                              "kr",
+                              "jp",
+                              "sg",
+                              "nl",
+                              "de",
+                              "ae",
+                              "sa",
+                            ],
+                          })
+                        }
+                      >
+                        Compare Semiconductor Markets (10)
                       </button>
                     </div>
                   </div>
