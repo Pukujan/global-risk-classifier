@@ -424,6 +424,7 @@ export default function App() {
   const [placeSearchInput, setPlaceSearchInput] = useState("");
   const [shareCopied, setShareCopied] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
+  const [chatHasBelow, setChatHasBelow] = useState(false);
   const [busyQuery, setBusyQuery] = useState(false);
   const [walkStops, setWalkStops] = useState<GraphWalkStopItem[]>([]);
   const [walkLoading, setWalkLoading] = useState(false);
@@ -1211,7 +1212,11 @@ export default function App() {
                 t.id === turnId ? { ...t, answer: snapshot } : t
               )
             );
-            scrollChatToBottom();
+            // Calm reading: do NOT yank scroll on every token; show the Jump pill if content grows below
+            const el = chatScrollRef.current;
+            if (el) {
+              setChatHasBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 48);
+            }
           } else if (evName === "complete") {
             applyCompletePayload(payload);
           }
@@ -2086,7 +2091,12 @@ export default function App() {
         >
           <div
             ref={chatScrollRef}
-            className="flex-1 overflow-y-auto p-4"
+            onScroll={() => {
+              const el = chatScrollRef.current;
+              if (!el) return;
+              setChatHasBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 48);
+            }}
+            className="flex-1 overflow-y-auto p-4 relative"
           >
             <div
               className={
@@ -2175,6 +2185,7 @@ export default function App() {
                             <RichAnswerText
                               text={turn.answer}
                               sources={turn.sources}
+                              streaming={Boolean(turn.streaming)}
                             />
                             {turn.choices && turn.choices.length > 0 && (
                               <A2UIChoiceDeck
@@ -2360,7 +2371,21 @@ export default function App() {
           </div>
 
           {/* Docked Ask Input inside Dark-Glass Chat Panel */}
-          <div className="p-2.5 shrink-0 border-t border-[#94C5E8]/15 bg-[#081118]/95">
+          <div className="relative p-2.5 shrink-0 border-t border-[#94C5E8]/15 bg-[#081118]/95">
+            {chatHasBelow && (
+              <button
+                type="button"
+                onClick={() => {
+                  chatScrollRef.current?.scrollTo({
+                    top: chatScrollRef.current.scrollHeight,
+                    behavior: "smooth",
+                  });
+                }}
+                className="absolute right-4 -top-9 z-20 px-2.5 py-1 rounded-full border border-[#00F59B]/55 bg-[#061822]/95 text-[#00F59B] text-[11px] font-semibold shadow-lg cursor-pointer hover:bg-[#0B2A38] fade-slide-in"
+              >
+                {busyQuery ? "↓ Streaming..." : "↓ Jump to latest"}
+              </button>
+            )}
             <form
               onSubmit={handleSubmitAsk}
               className={`${

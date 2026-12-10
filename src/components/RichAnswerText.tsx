@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 
 function renderInline(text: string): React.ReactNode[] {
@@ -95,13 +96,47 @@ export function RichAnswerText({
   text,
   sources,
   compact = false,
+  streaming = false,
 }: {
   text: string;
   modelUsed?: string;
   sources?: Array<{ title: string; url: string }>;
   compact?: boolean;
+  streaming?: boolean;
 }) {
-  const cleaned = sanitizeDirectives(text);
+  const cleanedFull = sanitizeDirectives(text);
+  const [visibleLen, setVisibleLen] = useState<number>(() =>
+    streaming ? Math.min(cleanedFull.length, 24) : cleanedFull.length
+  );
+
+  // Smooth, calm reading-pace reveal during live streaming (no jagged chunk jumps!)
+  useEffect(() => {
+    if (!streaming) {
+      setVisibleLen(cleanedFull.length);
+      return;
+    }
+    if (cleanedFull.length < visibleLen) {
+      setVisibleLen(cleanedFull.length);
+      return;
+    }
+    if (visibleLen >= cleanedFull.length) return;
+
+    let raf = 0;
+    const step = () => {
+      setVisibleLen((prev) => {
+        const remaining = cleanedFull.length - prev;
+        if (remaining <= 0) return prev;
+        // Steady readable glide: ~3–6 chars/frame (faster only if a huge backlog builds up)
+        const stride = remaining > 400 ? 10 : remaining > 160 ? 6 : 3;
+        return Math.min(cleanedFull.length, prev + stride);
+      });
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [cleanedFull, streaming, visibleLen]);
+
+  const cleaned = streaming ? cleanedFull.slice(0, visibleLen) : cleanedFull;
   const lines = cleaned.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let listItems: Array<{ text: string; nested: boolean }> = [];

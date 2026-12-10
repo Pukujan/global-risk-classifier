@@ -287,11 +287,13 @@ export function VRGlobeDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -481,11 +483,13 @@ export function VRBlueprintDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -529,7 +533,7 @@ export function VRBlueprintDashboard({
           setExpandedPart(targetPart);
         }
       }}
-      className="flex flex-col h-[465px] text-left"
+      className={`flex flex-col ${fillHeight ? "h-full" : "h-[465px]"} text-left`}
     >
       <DashboardHeader
         icon={<Box size={14} />}
@@ -748,11 +752,13 @@ export function VRGraphDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -781,7 +787,7 @@ export function VRGraphDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className="flex flex-col h-[460px] text-left"
+      className={`flex flex-col ${fillHeight ? "h-full" : "h-[460px]"} text-left`}
     >
       <DashboardHeader
         icon={<Network size={14} />}
@@ -942,11 +948,13 @@ export function VRAnalyticsDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -1009,7 +1017,7 @@ export function VRAnalyticsDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className="flex flex-col h-[475px] text-left"
+      className={`flex flex-col ${fillHeight ? "h-full" : "h-[475px]"} text-left`}
     >
       <DashboardHeader
         icon={<Activity size={14} />}
@@ -1233,30 +1241,54 @@ export function VRChatDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState("");
-  const [autoFollow, setAutoFollow] = useState(true);
+  // Calm reading by default: stay anchored at the start of the new answer instead of yanking down!
+  const [autoFollow, setAutoFollow] = useState(false);
+  const [hasBelow, setHasBelow] = useState(false);
 
   const latestTurn = data.followUps[data.followUps.length - 1];
 
-  // Auto-scroll smoothly as live TanStack AI tokens arrive
+  const updateHasBelow = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setHasBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 42);
+  };
+
+  // When a brand-new user message is sent, bring the new turn cleanly into view once
   useEffect(() => {
-    if (!autoFollow || !scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [autoFollow, data.followUps.length, latestTurn?.answer, latestTurn?.choices?.length]);
+    const el = scrollRef.current;
+    if (!el || data.followUps.length === 0) return;
+    requestAnimationFrame(() => {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      updateHasBelow();
+    });
+  }, [data.followUps.length]);
+
+  // Only follow live tokens if the user explicitly toggled Auto ON
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (autoFollow) {
+      el.scrollTop = el.scrollHeight;
+    }
+    updateHasBelow();
+  }, [autoFollow, latestTurn?.answer, latestTurn?.choices?.length]);
 
   return (
     <div
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className="flex flex-col h-[420px] text-left"
+      className={`relative flex flex-col ${fillHeight ? "h-full" : "h-[420px]"} text-left`}
     >
       <DashboardHeader
         icon={<MessageSquare size={14} />}
@@ -1286,6 +1318,16 @@ export function VRChatDashboard({
 
       <div
         ref={scrollRef}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (!el) return;
+          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+          setHasBelow(distFromBottom > 42);
+          // Never fight the user: scrolling up immediately pauses Auto-follow
+          if (autoFollow && distFromBottom > 60) {
+            setAutoFollow(false);
+          }
+        }}
         className="flex-1 overflow-y-auto pr-1 grid gap-3 content-start"
       >
         {data.followUps.length === 0 ? (
@@ -1320,7 +1362,12 @@ export function VRChatDashboard({
               </div>
               {turn.answer && (
                 <div>
-                  <RichAnswerText text={turn.answer} sources={turn.sources} compact />
+                  <RichAnswerText
+                    text={turn.answer}
+                    sources={turn.sources}
+                    compact
+                    streaming={Boolean(turn.streaming)}
+                  />
                 </div>
               )}
               {turn.choices && turn.choices.length > 0 && (
@@ -1341,6 +1388,21 @@ export function VRChatDashboard({
           <div className="text-xs text-[#00F59B]">Streaming live research...</div>
         )}
       </div>
+
+      {hasBelow && (
+        <button
+          type="button"
+          onClick={() => {
+            scrollRef.current?.scrollTo({
+              top: scrollRef.current.scrollHeight,
+              behavior: "smooth",
+            });
+          }}
+          className="absolute right-2 bottom-[54px] z-20 px-2.5 py-1 rounded-full border border-[#00F59B]/55 bg-[#061822]/95 text-[#00F59B] text-[10px] font-semibold shadow-lg cursor-pointer hover:bg-[#0B2A38] fade-slide-in"
+        >
+          {data.busyQuery ? "↓ Streaming..." : "↓ Jump to latest"}
+        </button>
+      )}
 
       <form
         onSubmit={(e) => {
@@ -1389,11 +1451,13 @@ export function VRProjectsDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -1404,7 +1468,7 @@ export function VRProjectsDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className="flex flex-col h-[400px] text-left"
+      className={`flex flex-col ${fillHeight ? "h-full" : "h-[400px]"} text-left`}
     >
       <DashboardHeader
         icon={<FolderOpen size={14} />}
@@ -1504,18 +1568,20 @@ export function VRMultiChainDashboard({
   callbacks,
   onCollapse,
   onDragMove,
+  fillHeight = false,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
   onDragMove?: VRHeaderDragHandler;
+  fillHeight?: boolean;
 }) {
   return (
     <div
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className="flex flex-col h-[440px] text-left"
+      className={`flex flex-col ${fillHeight ? "h-full" : "h-[440px]"} text-left`}
     >
       <DashboardHeader
         icon={<GitBranch size={14} />}

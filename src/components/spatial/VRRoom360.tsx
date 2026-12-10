@@ -1444,6 +1444,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "blueprint" && (
@@ -1451,6 +1452,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "multichain" && (
@@ -1458,6 +1460,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "graph" && (
@@ -1465,6 +1468,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "analytics" && (
@@ -1472,6 +1476,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "chat" && (
@@ -1479,6 +1484,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
           {phoneSheetStation === "projects" && (
@@ -1486,6 +1492,7 @@ export function VRRoom360({
               data={liveData}
               callbacks={wrappedCallbacks}
               onCollapse={() => setPhoneSheetStation(null)}
+              fillHeight
             />
           )}
         </div>
