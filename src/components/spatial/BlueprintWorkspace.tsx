@@ -6,6 +6,13 @@ import type {
   HoloPartShape,
   SupplyChainAnalysis,
 } from "../../../server/supplyChainEngine.js";
+import type { GyroState } from "./useGyroscope.js";
+import {
+  buildHubOverride,
+  SPATIAL_HUB_MIME,
+  type ComponentHubOverride,
+  type SpatialHubPreset,
+} from "./hubCatalog.js";
 import {
   Disclosure,
   MeterBar,
@@ -351,6 +358,12 @@ export function BlueprintWorkspace({
   supplyChain,
   loading = false,
   isCompact = false,
+  paused = false,
+  gyroRef,
+  gyroEnabled = true,
+  activeDragHub = null,
+  hubOverrides = {},
+  onOverridePartHub,
   externalPanelOpen = false,
   externalPanelSide = "left",
   onLocateOrigin,
@@ -360,6 +373,12 @@ export function BlueprintWorkspace({
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
   isCompact?: boolean;
+  paused?: boolean;
+  gyroRef?: React.MutableRefObject<GyroState>;
+  gyroEnabled?: boolean;
+  activeDragHub?: SpatialHubPreset | null;
+  hubOverrides?: Record<string, ComponentHubOverride>;
+  onOverridePartHub?: (partId: string, hubId: string) => void;
   externalPanelOpen?: boolean;
   externalPanelSide?: "left" | "right";
   onLocateOrigin: (jurisdictionId: string) => void;
@@ -371,6 +390,14 @@ export function BlueprintWorkspace({
 
   const [explodeFactor, setExplodeFactor] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
+  const [dropTargetPartId, setDropTargetPartId] = useState<string | null>(null);
+  const [dropToast, setDropToast] = useState<{
+    partName: string;
+    hubId: string;
+    hubName: string;
+    tariffPct: number;
+  } | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"parts" | "assembly">("parts");
   const [expandedStep, setExpandedStep] = useState<number | null>(null);
@@ -383,6 +410,17 @@ export function BlueprintWorkspace({
 
   const explodeRef = useRef(explodeFactor);
   explodeRef.current = explodeFactor;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const gyroEnabledRef = useRef(gyroEnabled);
+  gyroEnabledRef.current = gyroEnabled;
+  const hoveredPartRef = useRef<string | null>(hoveredPartId);
+  hoveredPartRef.current = hoveredPartId;
+  const dropTargetRef = useRef<string | null>(dropTargetPartId);
+  dropTargetRef.current = dropTargetPartId;
+  const pickPartFnRef = useRef<((x: number, y: number) => string | null) | null>(
+    null
+  );
   const selectedIdRef = useRef<string | null>(
     inspectorOpen ? selectedId : null
   );
@@ -427,21 +465,25 @@ export function BlueprintWorkspace({
     () =>
       components.map((c, idx) => {
         const total = Math.max(1, components.length);
-        const y = Math.round(22 + (idx / Math.max(1, total - 1)) * 46);
+        const y = Math.round(24 + (idx / Math.max(1, total - 1)) * 44);
+        const override = hubOverrides[c.id];
         const mode = hubModeByPart[c.id] ?? "primary";
-        const codeId =
-          mode === "alternate"
-            ? c.alternateOriginId ?? c.primaryOriginId
-            : c.primaryOriginId;
+        const codeId = override
+          ? override.code
+          : (mode === "alternate"
+              ? c.alternateOriginId ?? c.primaryOriginId
+              : c.primaryOriginId
+            ).toUpperCase();
         return {
           id: c.id,
           label: c.component,
-          code: codeId.toUpperCase(),
+          code: codeId,
           side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
           y: total === 1 ? 48 : y,
+          overridden: Boolean(override),
         };
       }),
-    [components, hubModeByPart]
+    [components, hubModeByPart, hubOverrides]
   );
 
   const calloutDefsRef = useRef(calloutDefs);
@@ -479,12 +521,19 @@ export function BlueprintWorkspace({
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
-    let dragging = false;
+    let dragMode: "none" | "orbit" | "pan" | "roll" = "none";
     let moved = 0;
     let prevX = 0;
     let prevY = 0;
     let rotY = 0.42;
     let rotX = 0.18;
+    let rotZ = 0;
+    let velY = 0;
+    let velX = 0;
+    let panX = 0;
+    let panY = 0;
+    let targetPanX = 0;
+    let targetPanY = 0;
     let camZ = 6.4;
 
     const pickPart = (clientX: number, clientY: number): string | null => {
@@ -495,29 +544,53 @@ export function BlueprintWorkspace({
       const hits = raycaster.intersectObjects(model.hitObjects, false);
       return hits[0]?.object?.userData?.partId ?? null;
     };
+    pickPartFnRef.current = pickPart;
 
     const onDown = (e: PointerEvent) => {
-      dragging = true;
+      if (e.button === 2 || (e.shiftKey && !e.ctrlKey)) {
+        dragMode = "pan";
+      } else if (e.ctrlKey && e.shiftKey) {
+        dragMode = "roll";
+      } else {
+        dragMode = "orbit";
+      }
       moved = 0;
+      velX = 0;
+      velY = 0;
       prevX = e.clientX;
       prevY = e.clientY;
     };
+
     const onMove = (e: PointerEvent) => {
-      if (dragging) {
+      if (dragMode !== "none") {
         const dx = e.clientX - prevX;
         const dy = e.clientY - prevY;
         moved += Math.hypot(dx, dy);
-        rotY += dx * 0.009;
-        rotX = Math.max(-0.85, Math.min(0.85, rotX + dy * 0.008));
+        if (dragMode === "pan") {
+          targetPanX = Math.max(-2.6, Math.min(2.6, targetPanX + dx * 0.0065));
+          targetPanY = Math.max(-1.9, Math.min(1.9, targetPanY - dy * 0.0065));
+        } else if (dragMode === "roll") {
+          rotZ = Math.max(-1.1, Math.min(1.1, rotZ + dx * 0.009));
+          rotX = Math.max(-0.95, Math.min(0.95, rotX + dy * 0.007));
+        } else {
+          rotY += dx * 0.009;
+          rotX = Math.max(-0.95, Math.min(0.95, rotX + dy * 0.008));
+          velY = dx * 0.0022;
+          velX = dy * 0.0016;
+        }
         prevX = e.clientX;
         prevY = e.clientY;
       } else {
         const hit = pickPart(e.clientX, e.clientY);
         renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+        if (hoveredPartRef.current !== hit) {
+          setHoveredPartId(hit);
+        }
       }
     };
+
     const onUp = (e: PointerEvent) => {
-      if (dragging && moved < 6) {
+      if (dragMode !== "none" && moved < 6) {
         const hit = pickPart(e.clientX, e.clientY);
         if (hit) {
           setSelectedId(hit);
@@ -527,21 +600,47 @@ export function BlueprintWorkspace({
           setInspectorOpen(false);
         }
       }
-      dragging = false;
+      dragMode = "none";
     };
+
+    const onDoubleClick = () => {
+      rotY = 0.42;
+      rotX = 0.18;
+      rotZ = 0;
+      velX = 0;
+      velY = 0;
+      targetPanX = 0;
+      targetPanY = 0;
+      camZ = 6.4;
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
     const onWheel = (e: WheelEvent) => {
+      // Allow horizontal Ctrl+swipe to bubble up to SpatialCockpit view switching
+      if (e.ctrlKey && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
+        return;
+      }
+      if (e.ctrlKey && e.altKey) return;
       e.preventDefault();
       if (e.ctrlKey || e.altKey) {
         setExplodeFactor((f) =>
-          Math.max(0, Math.min(1.3, Number((f - e.deltaY * 0.002).toFixed(2))))
+          Math.max(0, Math.min(1.3, Number((f - e.deltaY * 0.0024).toFixed(2))))
         );
+      } else if (e.shiftKey) {
+        targetPanX = Math.max(-2.6, Math.min(2.6, targetPanX - e.deltaX * 0.004));
+        targetPanY = Math.max(-1.9, Math.min(1.9, targetPanY + e.deltaY * 0.004));
       } else {
-        camZ = Math.max(3.6, Math.min(10.5, camZ + e.deltaY * 0.004));
+        camZ = Math.max(3.4, Math.min(10.8, camZ + e.deltaY * 0.0042));
       }
     };
 
     const dom = renderer.domElement;
     dom.addEventListener("pointerdown", onDown);
+    dom.addEventListener("dblclick", onDoubleClick);
+    dom.addEventListener("contextmenu", onContextMenu);
     dom.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -551,45 +650,73 @@ export function BlueprintWorkspace({
     const targetVec = new THREE.Vector3();
 
     const animate = () => {
-      if (!dragging) rotY += 0.0038;
-      model.root.rotation.y = rotY;
-      model.root.rotation.x = rotX;
-      camera.position.z += (camZ - camera.position.z) * 0.1;
-
-      const factor = explodeRef.current;
-      for (const p of model.parts) {
-        targetVec.lerpVectors(p.restPos, p.explodePos, factor);
-        p.group.position.lerp(targetVec, 0.1);
-        const isSel = !selectedIdRef.current || selectedIdRef.current === p.id;
-        for (const m of p.lineMats) {
-          m.opacity = isSel ? 0.96 : 0.24;
+      if (!pausedRef.current && !document.hidden) {
+        if (dragMode === "none") {
+          rotY += 0.0024 + velY;
+          rotX = Math.max(-0.95, Math.min(0.95, rotX + velX));
+          velY *= 0.92;
+          velX *= 0.92;
+          if (Math.abs(velY) < 0.0001) velY = 0;
+          if (Math.abs(velX) < 0.0001) velX = 0;
         }
-      }
+        panX += (targetPanX - panX) * 0.14;
+        panY += (targetPanY - panY) * 0.14;
 
-      renderer.render(scene, camera);
+        const g = gyroEnabledRef.current && gyroRef?.current
+          ? gyroRef.current
+          : { x: 0, y: 0 };
 
-      const svg = svgRef.current;
-      if (svg) {
-        for (const def of calloutDefsRef.current) {
-          const part = model.parts.find((x) => x.id === def.id);
-          if (!part) continue;
-          part.group.getWorldPosition(tmpVec);
-          tmpVec.project(camera);
-          const px = Math.max(10, Math.min(90, (tmpVec.x * 0.5 + 0.5) * 100));
-          const py = Math.max(10, Math.min(90, (-tmpVec.y * 0.5 + 0.5) * 100));
-          const elbowX = def.side === "right" ? 72 : 28;
-          const endX = def.side === "right" ? 95 : 5;
-          const poly = svg.querySelector(`[data-bp-line="${def.id}"]`);
-          const dot = svg.querySelector(`[data-bp-dot="${def.id}"]`);
-          if (poly) {
-            poly.setAttribute(
-              "points",
-              `${px.toFixed(1)},${py.toFixed(1)} ${elbowX},${def.y} ${endX},${def.y}`
-            );
+        model.root.rotation.y = rotY + g.x * 0.16;
+        model.root.rotation.x = rotX + g.y * 0.12;
+        model.root.rotation.z += (rotZ - model.root.rotation.z) * 0.14;
+        model.root.position.set(panX, panY, 0);
+        camera.position.z += (camZ - camera.position.z) * 0.12;
+
+        const factor = explodeRef.current;
+        const focusId =
+          dropTargetRef.current ||
+          hoveredPartRef.current ||
+          selectedIdRef.current;
+
+        for (const p of model.parts) {
+          targetVec.lerpVectors(p.restPos, p.explodePos, factor);
+          p.group.position.lerp(targetVec, 0.11);
+          const isDrop = dropTargetRef.current === p.id;
+          const isSel = !focusId || focusId === p.id;
+          const targetScale = isDrop ? 1.12 : 1.0;
+          p.group.scale.setScalar(
+            p.group.scale.x + (targetScale - p.group.scale.x) * 0.16
+          );
+          for (const m of p.lineMats) {
+            m.opacity = isDrop ? 1.0 : isSel ? 0.96 : 0.22;
           }
-          if (dot) {
-            dot.setAttribute("cx", px.toFixed(1));
-            dot.setAttribute("cy", py.toFixed(1));
+        }
+
+        renderer.render(scene, camera);
+
+        const svg = svgRef.current;
+        if (svg) {
+          for (const def of calloutDefsRef.current) {
+            const part = model.parts.find((x) => x.id === def.id);
+            if (!part) continue;
+            part.group.getWorldPosition(tmpVec);
+            tmpVec.project(camera);
+            const px = Math.max(10, Math.min(90, (tmpVec.x * 0.5 + 0.5) * 100));
+            const py = Math.max(10, Math.min(90, (-tmpVec.y * 0.5 + 0.5) * 100));
+            const elbowX = def.side === "right" ? 72 : 28;
+            const endX = def.side === "right" ? 84 : 16;
+            const poly = svg.querySelector(`[data-bp-line="${def.id}"]`);
+            const dot = svg.querySelector(`[data-bp-dot="${def.id}"]`);
+            if (poly) {
+              poly.setAttribute(
+                "points",
+                `${px.toFixed(1)},${py.toFixed(1)} ${elbowX},${def.y} ${endX},${def.y}`
+              );
+            }
+            if (dot) {
+              dot.setAttribute("cx", px.toFixed(1));
+              dot.setAttribute("cy", py.toFixed(1));
+            }
           }
         }
       }
@@ -610,9 +737,12 @@ export function BlueprintWorkspace({
     ro.observe(container);
 
     return () => {
+      pickPartFnRef.current = null;
       cancelAnimationFrame(raf);
       ro.disconnect();
       dom.removeEventListener("pointerdown", onDown);
+      dom.removeEventListener("dblclick", onDoubleClick);
+      dom.removeEventListener("contextmenu", onContextMenu);
       dom.removeEventListener("wheel", onWheel);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -621,6 +751,7 @@ export function BlueprintWorkspace({
     };
   }, [compsSignature]);
 
+  const activeOverride = activeComp ? hubOverrides[activeComp.id] ?? null : null;
   const highRiskCount = activeComp
     ? activeComp.rawMaterials.filter((m) => m.riskLevel === "high").length
     : 0;
@@ -641,17 +772,44 @@ export function BlueprintWorkspace({
   const altTariff = activeComp
     ? activeComp.alternateTariffPct ?? 6
     : 0;
-  const tariffPct = activeHubMode === "alternate" ? altTariff : primaryTariff;
-  const activeOriginId = activeComp
+  const tariffPct = activeOverride
+    ? activeOverride.tariffPct
+    : activeHubMode === "alternate"
+    ? altTariff
+    : primaryTariff;
+  const activeOriginId = activeOverride
+    ? activeOverride.hubId
+    : activeComp
     ? activeHubMode === "alternate"
       ? activeComp.alternateOriginId ?? activeComp.primaryOriginId
       : activeComp.primaryOriginId
     : "cn";
-  const activeOriginLabel = activeComp
+  const activeOriginLabel = activeOverride
+    ? activeOverride.hubName
+    : activeComp
     ? activeHubMode === "alternate"
       ? activeComp.alternateOriginName
       : activeComp.primaryOriginName
     : "";
+
+  const hoveredComp = hoveredPartId
+    ? components.find((c) => c.id === hoveredPartId) ?? null
+    : null;
+  const hoveredOverride = hoveredComp ? hubOverrides[hoveredComp.id] ?? null : null;
+
+  const applyDroppedHub = (partId: string, hubId: string) => {
+    const part = components.find((c) => c.id === partId);
+    if (!part) return;
+    const ov = buildHubOverride(hubId);
+    onOverridePartHub?.(partId, hubId);
+    setSelectedId(partId);
+    setDropToast({
+      partName: part.component,
+      hubId: ov.hubId,
+      hubName: ov.hubName,
+      tariffPct: ov.tariffPct,
+    });
+  };
   const tariffDelta = altTariff - primaryTariff;
   const transitDelta = activeComp
     ? (activeComp.alternateTransitDays ?? 18) -
@@ -674,7 +832,33 @@ export function BlueprintWorkspace({
     <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
       {/* Full-Screen 3D Blueprint Stage — Smoothly Pushes Aside When Floating Panel Opens */}
       <div
-        className={`relative h-full bg-[#06111B] overflow-hidden transition-all duration-300 ease-out ${
+        onDragOver={(e) => {
+          if (!activeDragHub && !e.dataTransfer.types.includes(SPATIAL_HUB_MIME)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          const hit = pickPartFnRef.current?.(e.clientX, e.clientY) ?? null;
+          if (hit !== dropTargetPartId) setDropTargetPartId(hit);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDropTargetPartId(null);
+        }}
+        onDrop={(e) => {
+          const hubId =
+            e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+            activeDragHub?.id ||
+            "";
+          if (!hubId) return;
+          e.preventDefault();
+          const hit =
+            pickPartFnRef.current?.(e.clientX, e.clientY) ??
+            dropTargetPartId ??
+            activeComp?.id ??
+            components[0]?.id ??
+            null;
+          setDropTargetPartId(null);
+          if (hit) applyDroppedHub(hit, hubId);
+        }}
+        className={`relative h-full bg-[#06111B]/85 overflow-hidden transition-all duration-300 ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
         } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
@@ -745,13 +929,37 @@ export function BlueprintWorkspace({
           })}
         </svg>
 
-        {/* Clickable Un-Truncated Callout Annotations */}
+        {/* Clickable & Drop-Target Callout Annotations (Hover to Preview Without Clicking) */}
         {calloutDefs.map((c) => {
           const isSel = inspectorOpen && activeComp?.id === c.id;
+          const isDrop = dropTargetPartId === c.id;
+          const isHov = hoveredPartId === c.id;
           return (
             <button
               key={c.id}
               type="button"
+              onMouseEnter={() => setHoveredPartId(c.id)}
+              onMouseLeave={() =>
+                setHoveredPartId((prev) => (prev === c.id ? null : prev))
+              }
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDropTargetPartId(c.id);
+              }}
+              onDragLeave={() =>
+                setDropTargetPartId((prev) => (prev === c.id ? null : prev))
+              }
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const hubId =
+                  e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+                  activeDragHub?.id ||
+                  "";
+                setDropTargetPartId(null);
+                if (hubId) applyDroppedHub(c.id, hubId);
+              }}
               onClick={() => {
                 setSelectedId(c.id);
                 setInspectorTab("parts");
@@ -759,17 +967,86 @@ export function BlueprintWorkspace({
               }}
               style={{ top: `${c.y - 3}%` }}
               className={`absolute ${
-                c.side === "right" ? "right-4" : "left-4"
-              } max-w-[260px] truncate px-3 py-1.5 rounded-[8px] border font-mono-code text-xs font-semibold cursor-pointer transition-colors backdrop-blur-md ${
-                isSel
+                c.side === "right"
+                  ? "right-4 lg:right-[148px]"
+                  : "left-4 lg:left-[148px]"
+              } max-w-[300px] truncate px-3 py-1.5 rounded-[8px] border font-mono-code text-xs font-semibold cursor-pointer transition-all backdrop-blur-md ${
+                isDrop
+                  ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] scale-105 shadow-[0_0_24px_rgba(0,245,155,0.35)]"
+                  : isSel || isHov
                   ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                  : "border-[#38BDF8]/40 bg-[#081118]/88 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#EBF4FA]"
+                  : c.overridden
+                  ? "border-[#F59E0B]/60 bg-[#3B2609]/80 text-[#FDE68A]"
+                  : "border-[#38BDF8]/40 bg-[#081118]/84 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#EBF4FA]"
               }`}
             >
               {c.label} [{c.code}]
             </button>
           );
         })}
+
+        {/* Hover-First Holographic Micro-Telemetry Card (Instant Glance Without Clicking) */}
+        {hoveredComp && !inspectorOpen && !dropTargetPartId && (
+          <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
+                {hoveredComp.component}
+              </div>
+              <div className="font-mono-code text-[10px] text-[#7DD3FC]">
+                {hoveredOverride
+                  ? `${hoveredOverride.hubName} (Live)`
+                  : hoveredComp.primaryOriginName}
+              </div>
+            </div>
+            <div className="h-6 w-px bg-[#94C5E8]/20" />
+            <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
+              ~
+              {hoveredOverride
+                ? hoveredOverride.tariffPct
+                : hoveredComp.primaryTariffPct ?? 12}
+              %
+            </div>
+            <div className="font-mono-code text-[11px] text-[#90A8BC]">
+              ~
+              {hoveredOverride
+                ? hoveredOverride.transitDays
+                : hoveredComp.primaryTransitDays ?? 22}
+              d
+            </div>
+          </div>
+        )}
+
+        {/* Live Drop Confirmation Chip */}
+        {dropToast && (
+          <div className="absolute top-[62px] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#00F59B]/55 bg-[#081118]/92 backdrop-blur-md px-3.5 py-2 flex items-center gap-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.7)] fade-slide-in">
+            <span className="text-xs font-semibold text-[#EBF4FA]">
+              {dropToast.partName} →{" "}
+              <span className="text-[#00F59B]">{dropToast.hubName}</span>
+            </span>
+            <span className="font-mono-code text-[11px] text-[#7DD3FC]">
+              ~{dropToast.tariffPct}%
+            </span>
+            {onPreviewAlternateOrigin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPreviewAlternateOrigin(dropToast.hubId);
+                  setDropToast(null);
+                }}
+                className="px-2 py-0.5 rounded-[6px] border border-[#F59E0B]/55 bg-[#3B2609]/85 text-[#FDE68A] text-[10px] font-semibold cursor-pointer hover:border-[#F59E0B]"
+              >
+                Preview Globe
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDropToast(null)}
+              className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Product Title Tag */}
         <div className="pointer-events-none absolute top-3.5 left-4 rounded-[8px] spatial-glass px-3 py-1.5 flex items-center gap-2">
@@ -783,32 +1060,20 @@ export function BlueprintWorkspace({
           )}
         </div>
 
-        {/* Bottom Floating Explode Scrubber + Assembly Trigger */}
-        <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
-          <div className="pointer-events-auto spatial-glass rounded-[9px] px-3 py-2 flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setExplodeFactor((v) => (v > 0.2 ? 0 : 1))}
-              className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                explodeFactor > 0.2
-                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
-                  : "border-[#94C5E8]/25 bg-[#0D1924] text-[#EBF4FA]"
-              }`}
-            >
-              <Expand size={12} />
-              <span>{explodeFactor > 0.2 ? "Exploded" : "Assembled"}</span>
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1.2}
-              step={0.05}
-              value={explodeFactor}
-              onChange={(e) => setExplodeFactor(Number(e.target.value))}
-              aria-label="Assembly separation"
-              className="w-24 sm:w-36 accent-[#00F59B] cursor-pointer"
-            />
-          </div>
+        {/* Minimal Quiet Bottom Controls (Explode via Ctrl+Scroll or Compact Toggle + Assembly) */}
+        <div className="absolute bottom-14 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
+          <button
+            type="button"
+            onClick={() => setExplodeFactor((v) => (v > 0.2 ? 0 : 1))}
+            className={`pointer-events-auto h-8 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
+              explodeFactor > 0.2
+                ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
+                : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
+            }`}
+          >
+            <Expand size={12} />
+            <span>{explodeFactor > 0.2 ? "Exploded" : "Assembled"}</span>
+          </button>
 
           <button
             type="button"
@@ -820,13 +1085,13 @@ export function BlueprintWorkspace({
                 setInspectorOpen(true);
               }
             }}
-            className={`pointer-events-auto h-9 px-3 rounded-[9px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors backdrop-blur-md ${
+            className={`pointer-events-auto h-8 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
               inspectorOpen && inspectorTab === "assembly"
                 ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                : "border-[#94C5E8]/25 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]"
+                : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
             }`}
           >
-            <Wrench size={13} className="text-[#00F59B]" />
+            <Wrench size={12} className="text-[#00F59B]" />
             <span>Assembly ({assemblySteps.length})</span>
           </button>
         </div>
@@ -953,7 +1218,9 @@ export function BlueprintWorkspace({
                     </button>
                   </div>
                   <div className="text-xs font-medium text-[#EBF4FA]">
-                    {activeComp.whereToSource}
+                    {activeOverride
+                      ? `${activeOverride.hubName} — ${activeOverride.note}`
+                      : activeComp.whereToSource}
                   </div>
                 </div>
 

@@ -12,8 +12,10 @@ import {
 import { feature } from "topojson-client";
 import worldAtlas from "world-atlas/countries-110m.json";
 import { Minus, Orbit, Plus, RotateCcw } from "lucide-react";
-import type { JurisdictionSummary, RouteStop } from "../../server/types.js";
+import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../server/types.js";
 import type { LocationAnalyticsItem } from "./FullScreenGlobe.js";
+import type { GyroState } from "./spatial/useGyroscope.js";
+import { SPATIAL_HUB_MIME, type SpatialHubPreset } from "./spatial/hubCatalog.js";
 
 export interface GlobeCanvasProps {
   atlas: JurisdictionSummary[];
@@ -23,6 +25,11 @@ export interface GlobeCanvasProps {
   metricsById?: Map<string, LocationAnalyticsItem>;
   shift?: "none" | "left" | "right";
   paused?: boolean;
+  gyroRef?: React.MutableRefObject<GyroState>;
+  gyroEnabled?: boolean;
+  onToggleGyro?: () => void;
+  activeDragHub?: SpatialHubPreset | null;
+  onDropHubWithRole?: (hubId: string, role: RouteStopRole) => void;
   onSelectLocation: (loc: JurisdictionSummary) => void;
 }
 
@@ -358,11 +365,20 @@ export function GlobeCanvas({
   metricsById,
   shift = "none",
   paused = false,
+  gyroRef,
+  gyroEnabled: externalGyroEnabled,
+  onToggleGyro,
+  activeDragHub = null,
+  onDropHubWithRole,
   onSelectLocation,
 }: GlobeCanvasProps) {
   const exploded = false;
   const [viewMode, setViewMode] = useState<ViewMode>("3d");
-  const [gyroEnabled, setGyroEnabled] = useState(true);
+  const [localGyroEnabled, setLocalGyroEnabled] = useState(true);
+  const gyroEnabled = externalGyroEnabled ?? localGyroEnabled;
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [hoveredLoc, setHoveredLoc] = useState<JurisdictionSummary | null>(null);
+  const [hoverDropRole, setHoverDropRole] = useState<RouteStopRole | null>(null);
   const [webglReady, setWebglReady] = useState(true);
 
   const [flatZoom, setFlatZoom] = useState(1);
@@ -522,6 +538,10 @@ export function GlobeCanvas({
           const loc = (pt as { loc?: JurisdictionSummary }).loc;
           if (loc) onSelectRef.current(loc);
         })
+        .onPointHover((pt) => {
+          const loc = (pt as { loc?: JurisdictionSummary } | null)?.loc ?? null;
+          setHoveredLoc(loc);
+        })
         .arcStartLat((d) => (d as { startLat: number }).startLat)
         .arcStartLng((d) => (d as { startLng: number }).startLng)
         .arcEndLat((d) => (d as { endLat: number }).endLat)
@@ -556,6 +576,10 @@ export function GlobeCanvas({
           const loc = (lbl as { loc?: JurisdictionSummary }).loc;
           if (loc) onSelectRef.current(loc);
         })
+        .onLabelHover((lbl) => {
+          const loc = (lbl as { loc?: JurisdictionSummary } | null)?.loc ?? null;
+          setHoveredLoc(loc);
+        })
         .showPointerCursor((objType) => objType === "point" || objType === "label");
 
       const controls = instance.controls();
@@ -579,7 +603,7 @@ export function GlobeCanvas({
       const manualTilt = { rx: 0, ry: 0, rz: 0 };
 
       const animateGyro = () => {
-        if (!pausedRef.current && gyroRigRef.current) {
+        if (!pausedRef.current && !document.hidden && gyroRigRef.current) {
           const r = gyroRigRef.current;
           r.innerRing.rotation.z += 0.0022;
           r.middleRing.rotation.z -= 0.0017;
@@ -587,8 +611,11 @@ export function GlobeCanvas({
           r.outerRing.rotation.z += 0.0009;
           r.particles.rotation.y += 0.00035;
 
+          const shared = gyroRef?.current;
           const baseTarget = gyroEnabledRef.current
-            ? gyroTargetRef.current
+            ? shared
+              ? { rx: shared.y * 0.3, ry: shared.x * 0.36 }
+              : gyroTargetRef.current
             : { rx: 0, ry: 0 };
           const targetRx = baseTarget.rx + manualTilt.rx;
           const targetRy = baseTarget.ry + manualTilt.ry;
@@ -650,9 +677,25 @@ export function GlobeCanvas({
       };
 
       const onWheelExpand = (e: WheelEvent) => {
+        // Let horizontal Ctrl+swipe bubble up to SpatialCockpit view switching
+        if (e.ctrlKey && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
+          return;
+        }
+        if (e.ctrlKey && e.altKey) return;
         if (e.ctrlKey || e.altKey) {
           e.preventDefault();
           manualExpand = clamp(manualExpand - e.deltaY * 0.0012, 0.82, 1.65);
+        }
+      };
+
+      const onDblClickReset = () => {
+        manualTilt.rx = 0;
+        manualTilt.ry = 0;
+        manualTilt.rz = 0;
+        manualExpand = 1.0;
+        if (globeRef.current) {
+          const mid = getRouteMidpoint(resolvedActive);
+          globeRef.current.pointOfView({ lat: mid.lat, lng: mid.lng, altitude: 2.05 }, 550);
         }
       };
 
@@ -667,6 +710,7 @@ export function GlobeCanvas({
       };
 
       container.addEventListener("pointerdown", onPointerDownMultiAxis);
+      container.addEventListener("dblclick", onDblClickReset);
       container.addEventListener("wheel", onWheelExpand, { passive: false });
       window.addEventListener("pointermove", onPointerMoveGyro, { passive: true });
       window.addEventListener("pointerup", onPointerUpMultiAxis, { passive: true });
@@ -681,6 +725,7 @@ export function GlobeCanvas({
       controlsCleanup = () => {
         cancelAnimationFrame(gyroRaf);
         container.removeEventListener("pointerdown", onPointerDownMultiAxis);
+        container.removeEventListener("dblclick", onDblClickReset);
         container.removeEventListener("wheel", onWheelExpand);
         window.removeEventListener("pointermove", onPointerMoveGyro);
         window.removeEventListener("pointerup", onPointerUpMultiAxis);
@@ -963,7 +1008,10 @@ export function GlobeCanvas({
       } else {
         const mid = getRouteMidpoint(resolvedActive);
         controls.autoRotate = !paused;
-        g.pointOfView({ lat: mid.lat, lng: mid.lng, altitude: 2.05 }, 800);
+        g.pointOfView(
+          { lat: clamp(mid.lat - 6, -38, 28), lng: mid.lng, altitude: 2.22 },
+          800
+        );
       }
     } else if (viewMode === "2d") {
       if (focused) {
@@ -1284,57 +1332,148 @@ export function GlobeCanvas({
         </div>
       </div>
 
-      {/* Bottom-Right Dark Spatial Controls */}
+      {/* Hover-First Floating Country Readout (No Click Needed Just to Peek) */}
+      {hoveredLoc && !activeDragHub && (
+        <div className="pointer-events-none fixed top-[102px] left-1/2 -translate-x-1/2 z-30 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[#EBF4FA]">
+              {hoveredLoc.name.split(",")[0]}
+            </div>
+            <div className="font-mono-code text-[10px] text-[#7DD3FC]">
+              {stopRoleById.get(hoveredLoc.id) === "origin"
+                ? "Made here"
+                : stopRoleById.get(hoveredLoc.id) === "transit"
+                ? "Transit hub"
+                : stopRoleById.get(hoveredLoc.id) === "sell"
+                ? "Sell market"
+                : hoveredLoc.code}
+            </div>
+          </div>
+          <div className="h-6 w-px bg-[#94C5E8]/20" />
+          <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
+            {metricsById?.get(hoveredLoc.id)?.totalRules ?? 0} rules
+          </div>
+          <div className="font-mono-code text-[11px] text-[#FDE68A]">
+            {(metricsById?.get(hoveredLoc.id)?.incidentsCount ?? 0) +
+              (metricsById?.get(hoveredLoc.id)?.upcomingCount ?? 0)}{" "}
+            alerts
+          </div>
+        </div>
+      )}
+
+      {/* Live Drag-and-Drop Role Zones (Appear ONLY while dragging a country hub) */}
+      {activeDragHub && onDropHubWithRole && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 grid grid-cols-3 gap-2 w-[min(92vw,460px)] fade-slide-in">
+          {(
+            [
+              {
+                role: "origin" as const,
+                label: "Made here",
+                cls: "border-[#38BDF8]/65 bg-[#0C2A3E]/90 text-[#BAE6FD]",
+              },
+              {
+                role: "transit" as const,
+                label: "Transit",
+                cls: "border-[#F59E0B]/65 bg-[#3B2609]/90 text-[#FDE68A]",
+              },
+              {
+                role: "sell" as const,
+                label: "Sell here",
+                cls: "border-[#00F59B]/65 bg-[#0B3328]/90 text-[#A7F3D0]",
+              },
+            ] as const
+          ).map((zone) => {
+            const active = hoverDropRole === zone.role;
+            return (
+              <div
+                key={zone.role}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "copy";
+                  setHoverDropRole(zone.role);
+                }}
+                onDragLeave={() =>
+                  setHoverDropRole((r) => (r === zone.role ? null : r))
+                }
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const hubId =
+                    e.dataTransfer.getData(SPATIAL_HUB_MIME) || activeDragHub.id;
+                  setHoverDropRole(null);
+                  if (hubId) onDropHubWithRole(hubId, zone.role);
+                }}
+                className={`rounded-[10px] border-2 border-dashed py-3 px-2 text-center backdrop-blur-md transition-all ${
+                  zone.cls
+                } ${active ? "scale-105 shadow-[0_0_24px_rgba(0,245,155,0.3)]" : "opacity-90"}`}
+              >
+                <div className="text-xs font-semibold">{zone.label}</div>
+                <div className="font-mono-code text-[10px] opacity-80 mt-0.5">
+                  + {activeDragHub.name}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Sleek Hover-Expanding Bottom-Right Spatial Capsule (Replaces 5 Stacked Buttons) */}
       <div
         data-globe-controls="true"
-        className="fixed right-3.5 bottom-4 z-30 flex flex-col gap-1.5"
+        onMouseEnter={() => setControlsOpen(true)}
+        onMouseLeave={() => setControlsOpen(false)}
+        className="fixed right-3.5 bottom-4 z-30 flex flex-col items-end gap-1.5"
       >
-        {viewMode === "3d" && (
-          <button
-            type="button"
-            aria-label={gyroEnabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
-            onClick={() => setGyroEnabled((v) => !v)}
-            className={`h-[38px] w-[38px] rounded-[8px] border flex items-center justify-center cursor-pointer transition-colors backdrop-blur-md ${
-              gyroEnabled
-                ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
-                : "border-[#94C5E8]/20 bg-[#081118]/85 text-[#90A8BC] hover:text-[#EBF4FA]"
-            }`}
-          >
-            <Orbit size={16} />
-          </button>
+        {controlsOpen && (
+          <div className="flex flex-col gap-1.5 fade-slide-in">
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => handleZoomStep(1)}
+              className="h-[36px] w-[36px] rounded-[8px] border border-[#94C5E8]/22 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]/55 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Plus size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => handleZoomStep(-1)}
+              className="h-[36px] w-[36px] rounded-[8px] border border-[#94C5E8]/22 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]/55 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Minus size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label={viewMode === "3d" ? "Switch to 2D map" : "Switch to 3D globe"}
+              disabled={viewMode === "2d" && !webglReady}
+              onClick={() => setViewMode((m) => (m === "3d" ? "2d" : "3d"))}
+              className="h-[36px] w-[36px] rounded-[8px] border border-[#94C5E8]/22 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]/55 backdrop-blur-md font-mono-code text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors disabled:opacity-45"
+            >
+              {viewMode === "3d" ? "2D" : "3D"}
+            </button>
+            <button
+              type="button"
+              aria-label="Reset globe view"
+              onClick={handleResetView}
+              className="h-[36px] w-[36px] rounded-[8px] border border-[#94C5E8]/22 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]/55 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
         )}
         <button
           type="button"
-          aria-label="Zoom in"
-          onClick={() => handleZoomStep(1)}
-          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
+          aria-label={gyroEnabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
+          onClick={() => {
+            if (onToggleGyro) onToggleGyro();
+            else setLocalGyroEnabled((v) => !v);
+          }}
+          className={`h-[38px] w-[38px] rounded-[9px] border flex items-center justify-center cursor-pointer transition-all backdrop-blur-md ${
+            gyroEnabled
+              ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
+              : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#90A8BC] hover:text-[#EBF4FA]"
+          }`}
         >
-          <Plus size={16} />
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom out"
-          onClick={() => handleZoomStep(-1)}
-          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
-        >
-          <Minus size={16} />
-        </button>
-        <button
-          type="button"
-          aria-label={viewMode === "3d" ? "Switch to 2D map" : "Switch to 3D globe"}
-          disabled={viewMode === "2d" && !webglReady}
-          onClick={() => setViewMode((m) => (m === "3d" ? "2d" : "3d"))}
-          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md font-mono-code text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors disabled:opacity-45"
-        >
-          {viewMode === "3d" ? "2D" : "3D"}
-        </button>
-        <button
-          type="button"
-          aria-label="Reset globe view"
-          onClick={handleResetView}
-          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
-        >
-          <RotateCcw size={15} />
+          <Orbit size={16} />
         </button>
       </div>
     </>

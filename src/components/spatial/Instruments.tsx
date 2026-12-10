@@ -1,9 +1,10 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   ArrowUpDown,
   ChevronDown,
   ChevronRight,
+  GripHorizontal,
   Maximize2,
   Minimize2,
   X,
@@ -246,6 +247,84 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   children: ReactNode;
 }) {
   const vertical = placement === "top" || placement === "bottom";
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [isDraggingPanel, setIsDraggingPanel] = useState(false);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    t: number;
+  } | null>(null);
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (fullscreen) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input")) return;
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      t: Date.now(),
+    };
+    setIsDraggingPanel(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+  };
+
+  const handleHeaderPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    setDragOffset(vertical ? { x: 0, y: dy } : { x: dx, y: dy * 0.12 });
+  };
+
+  const handleHeaderPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    dragStartRef.current = null;
+    setIsDraggingPanel(false);
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const dt = Math.max(16, Date.now() - start.t);
+    setDragOffset({ x: 0, y: 0 });
+
+    if (vertical) {
+      const outward = placement === "bottom" ? dy : -dy;
+      const inward = -outward;
+      if (outward > 85 || (outward > 45 && outward / dt > 0.45)) {
+        onClose();
+      } else if (inward > 120) {
+        onFlip();
+      }
+    } else {
+      const outward = placement === "left" ? -dx : dx;
+      const inward = -outward;
+      if (outward > 95 || (outward > 50 && outward / dt > 0.5)) {
+        onClose();
+      } else if (inward > 155) {
+        onFlip();
+      }
+    }
+  };
+
+  const dragStyle =
+    !fullscreen && (dragOffset.x !== 0 || dragOffset.y !== 0)
+      ? {
+          transform: `translate3d(${dragOffset.x.toFixed(1)}px, ${dragOffset.y.toFixed(1)}px, 0)`,
+          opacity: Math.max(
+            0.42,
+            1 - Math.abs(vertical ? dragOffset.y : dragOffset.x) / 360
+          ),
+          transition: "none",
+        }
+      : undefined;
 
   return (
     <>
@@ -259,14 +338,33 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
       <aside
         data-spatial-panel="true"
         aria-label={title}
+        style={dragStyle}
         className={
           fullscreen
             ? "fixed inset-3 sm:inset-6 z-50 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden fade-slide-in"
             : `fixed z-40 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
         }
       >
-      <header className="px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/90 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header
+        onPointerDown={handleHeaderPointerDown}
+        onPointerMove={handleHeaderPointerMove}
+        onPointerUp={handleHeaderPointerUp}
+        onPointerCancel={handleHeaderPointerUp}
+        className={`px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/90 flex items-center justify-between gap-2 select-none ${
+          fullscreen
+            ? ""
+            : isDraggingPanel
+            ? "cursor-grabbing"
+            : "cursor-grab"
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {!fullscreen && (
+            <GripHorizontal
+              size={13}
+              className="text-[#7C8E9E] shrink-0 opacity-65"
+            />
+          )}
           <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 text-[#00F59B] flex items-center justify-center shrink-0">
             {icon}
           </span>

@@ -13,6 +13,7 @@ export type AppOverlay = "none" | "examples" | "route" | "ontology";
 
 export interface AppMachineContext {
   workspace: SpatialWorkspace;
+  overviewOpen: boolean;
   activePanel: ActivePanel;
   panelSide: "left" | "right";
   mobileEdge: "bottom" | "top";
@@ -114,6 +115,8 @@ function nextRole(role: RouteStopRole): RouteStopRole {
 
 export type AppMachineEvent =
   | { type: "SWITCH_WORKSPACE"; workspace: SpatialWorkspace }
+  | { type: "TOGGLE_OVERVIEW" }
+  | { type: "SET_OVERVIEW"; open: boolean }
   | { type: "TOGGLE_PANEL"; panel: Exclude<ActivePanel, "none"> }
   | { type: "OPEN_CHAT"; fullscreen?: boolean }
   | { type: "TOGGLE_FULLSCREEN" }
@@ -130,6 +133,9 @@ export type AppMachineEvent =
   | { type: "ADD_STOP"; id: string }
   | { type: "TOGGLE_STOP"; id: string }
   | { type: "CYCLE_ROLE"; index: number }
+  | { type: "SET_STOP_ROLE"; index: number; role: RouteStopRole }
+  | { type: "REORDER_STOP"; fromIndex: number; toIndex: number }
+  | { type: "UPSERT_STOP_WITH_ROLE"; id: string; role: RouteStopRole }
   | { type: "REMOVE_STOP"; index: number }
   | { type: "SET_PREVIEW_ROUTE"; stops: RouteStop[] | null }
   | { type: "ADOPT_ROUTE"; stops: RouteStop[] }
@@ -158,6 +164,7 @@ export const appMachine = setup({
   id: "spatialResearchOS",
   context: {
     workspace: "globe",
+    overviewOpen: false,
     activePanel: "none",
     panelSide: "left",
     mobileEdge: "bottom",
@@ -184,10 +191,25 @@ export const appMachine = setup({
     SWITCH_WORKSPACE: {
       actions: assign(({ event }) => ({
         workspace: event.workspace,
+        overviewOpen: false,
         overlay: "none",
         chatFullscreen: false,
         walkActive: event.workspace === "globe" ? undefined : false,
         walkPlaying: event.workspace === "globe" ? undefined : false,
+      })),
+    },
+    TOGGLE_OVERVIEW: {
+      actions: assign(({ context }) => ({
+        overviewOpen: !context.overviewOpen,
+        overlay: "none",
+        chatFullscreen: false,
+      })),
+    },
+    SET_OVERVIEW: {
+      actions: assign(({ event }) => ({
+        overviewOpen: event.open,
+        overlay: "none",
+        chatFullscreen: false,
       })),
     },
     TOGGLE_PANEL: {
@@ -320,6 +342,56 @@ export const appMachine = setup({
         previewStops: null,
       })),
     },
+    SET_STOP_ROLE: {
+      actions: assign(({ context, event }) => ({
+        routeStops: context.routeStops.map((s, i) =>
+          i === event.index ? { ...s, role: event.role } : s
+        ),
+        previewStops: null,
+      })),
+    },
+    REORDER_STOP: {
+      actions: assign(({ context, event }) => {
+        const list = [...context.routeStops];
+        if (
+          event.fromIndex < 0 ||
+          event.fromIndex >= list.length ||
+          event.toIndex < 0 ||
+          event.toIndex >= list.length ||
+          event.fromIndex === event.toIndex
+        ) {
+          return {};
+        }
+        const [moved] = list.splice(event.fromIndex, 1);
+        list.splice(event.toIndex, 0, moved);
+        return { routeStops: list, previewStops: null };
+      }),
+    },
+    UPSERT_STOP_WITH_ROLE: {
+      actions: assign(({ context, event }) => {
+        const existsIdx = context.routeStops.findIndex(
+          (s) => s.id === event.id
+        );
+        if (existsIdx >= 0) {
+          return {
+            routeStops: context.routeStops.map((s, i) =>
+              i === existsIdx ? { ...s, role: event.role } : s
+            ),
+            previewStops: null,
+          };
+        }
+        const next = [...context.routeStops];
+        if (event.role === "origin") {
+          next.unshift({ id: event.id, role: "origin" });
+        } else if (event.role === "transit") {
+          const insertAt = Math.max(1, next.length - 1);
+          next.splice(insertAt, 0, { id: event.id, role: "transit" });
+        } else {
+          next.push({ id: event.id, role: "sell" });
+        }
+        return { routeStops: dedupeStops(next), previewStops: null };
+      }),
+    },
     REMOVE_STOP: {
       actions: assign(({ context, event }) => {
         if (context.routeStops.length <= 1) return {};
@@ -430,6 +502,7 @@ export const appMachine = setup({
     },
     ESC: {
       actions: assign(({ context }) => {
+        if (context.overviewOpen) return { overviewOpen: false };
         if (context.overlay !== "none") return { overlay: "none" };
         if (context.chatFullscreen) return { chatFullscreen: false };
         if (context.activePanel !== "none") return { activePanel: "none" };

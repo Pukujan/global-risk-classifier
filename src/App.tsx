@@ -12,9 +12,12 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  GripVertical,
+  LayoutGrid,
   MapPin,
   MessageSquare,
   Network,
+  Orbit,
   Play,
   Plus,
   Search,
@@ -54,6 +57,14 @@ import {
 import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
+import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
+import { useGyroscope } from "./components/spatial/useGyroscope.js";
+import {
+  buildHubOverride,
+  LiveHubDock,
+  type ComponentHubOverride,
+  type SpatialHubPreset,
+} from "./components/spatial/hubCatalog.js";
 import {
   MetricGauge,
   ORBIT_ACCENT,
@@ -333,6 +344,7 @@ export default function App() {
   const [machineState, send] = useMachine(appMachine);
   const {
     workspace,
+    overviewOpen,
     activePanel,
     panelSide,
     mobileEdge,
@@ -372,6 +384,16 @@ export default function App() {
   const [expandedLocRuleId, setExpandedLocRuleId] = useState<string | null>(
     null
   );
+  const [hubOverrides, setHubOverrides] = useState<
+    Record<string, ComponentHubOverride>
+  >({});
+  const [activeDragHub, setActiveDragHub] = useState<SpatialHubPreset | null>(
+    null
+  );
+  const [gestureCue, setGestureCue] = useState<string | null>(null);
+  const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
+
+  const gyro = useGyroscope(true);
 
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -419,7 +441,6 @@ export default function App() {
   const complianceAnalyticsQuery = useQuery<ComplianceAnalyticsData>({
     queryKey: ["compliance-analytics"],
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
-    enabled: workspace === "analytics",
   });
 
   const supplyChainQuery = useQuery<SupplyChainAnalysis>({
@@ -496,6 +517,9 @@ export default function App() {
       if (e.key === "2") send({ type: "SWITCH_WORKSPACE", workspace: "blueprint" });
       if (e.key === "3") send({ type: "SWITCH_WORKSPACE", workspace: "graph" });
       if (e.key === "4") send({ type: "SWITCH_WORKSPACE", workspace: "analytics" });
+      if (e.key === "g" || e.key === "G") {
+        gyro.setEnabled((v) => !v);
+      }
     };
 
     const onDocMouseDown = (e: MouseEvent) => {
@@ -520,6 +544,8 @@ export default function App() {
         el.closest('[data-spatial-panel="true"]') ||
         el.closest('[role="dialog"]') ||
         el.closest('[data-globe-controls="true"]') ||
+        el.closest('[data-spatial-dock="true"]') ||
+        el.closest('[data-vr-overview="true"]') ||
         (topBarRef.current && topBarRef.current.contains(el))
       ) {
         outsideDownRef.current = null;
@@ -572,6 +598,10 @@ export default function App() {
     setWalkStops([]);
     if (walkActive) send({ type: "STOP_WALK" });
   }, [routeKey, productsKey]);
+
+  useEffect(() => {
+    setHubOverrides({});
+  }, [productsKey]);
 
   const effectiveProducts = useMemo(
     () =>
@@ -1037,80 +1067,213 @@ export default function App() {
     ? routeStops.findIndex((s) => s.id === selectedLoc.id)
     : -1;
 
+  const handleOverridePartHub = (partId: string, hubId: string) => {
+    const ov = buildHubOverride(hubId);
+    setHubOverrides((prev) => ({ ...prev, [partId]: ov }));
+  };
+
+  const handleDropHubOnRoute = (hubId: string, role: RouteStopRole) => {
+    send({ type: "UPSERT_STOP_WITH_ROLE", id: hubId, role });
+    const name = byId.get(hubId)?.name.split(",")[0] ?? hubId.toUpperCase();
+    setGestureCue(`${name} → ${ROLE_TAG[role].label}`);
+    window.setTimeout(() => setGestureCue(null), 1600);
+  };
+
+  const handleToggleGyro = () => {
+    if (!gyro.enabled && gyro.hardwareSupported) {
+      void gyro.requestHardwarePermission();
+      return;
+    }
+    gyro.setEnabled((v) => !v);
+  };
+
+  const cockpitStats = useMemo(() => {
+    const comps = supplyChainQuery.data?.components ?? [];
+    const matCount = comps.reduce(
+      (sum, c) => sum + Math.min(2, c.rawMaterials.length),
+      0
+    );
+    const latest = followUps[followUps.length - 1];
+    return {
+      productName:
+        supplyChainQuery.data?.productCategory ??
+        effectiveProducts[0]?.name ??
+        "Product",
+      routeLabel: routeTriggerLabel,
+      stopCount: routeStops.length,
+      partCount: comps.length,
+      nodeCount: 1 + comps.length + matCount + routeStops.length,
+      activeRules: complianceAnalyticsQuery.data?.totals.activeRules ?? 0,
+      liveRecalls: complianceAnalyticsQuery.data?.totals.incidents ?? 0,
+      upcomingCount: complianceAnalyticsQuery.data?.totals.upcoming ?? 0,
+      latestChatLine:
+        latest?.userText || "Ask about any product, materials, or trade route",
+    };
+  }, [
+    supplyChainQuery.data,
+    effectiveProducts,
+    routeTriggerLabel,
+    routeStops.length,
+    complianceAnalyticsQuery.data,
+    followUps,
+  ]);
+
+  const leftOccupied = activePanel !== "none" && !isCompact && panelSide === "left";
+  const rightOccupied = activePanel !== "none" && !isCompact && panelSide === "right";
+
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#04080B] text-[#EBF4FA]">
-      {/* =====================================================================
-          4 WINDOWS-STYLE FULL-SCREEN VIRTUAL DESKTOPS
-         ===================================================================== */}
-      {workspace === "globe" && (
-        <GlobeCanvas
-          atlas={atlas}
-          routeStops={routeStops}
-          previewStops={previewStops}
-          focusLocationId={focusLocationId}
-          metricsById={metricsById}
-          shift={globeShift}
-          paused={chatFullscreen || (isCompact && activePanel !== "none")}
-          onSelectLocation={(loc) => {
-            lastPanelOpenAtRef.current = Date.now();
-            send({ type: "SELECT_LOCATION", locationId: loc.id });
-          }}
-        />
-      )}
+    <SpatialCockpit
+      workspace={workspace}
+      overviewOpen={overviewOpen}
+      chatOpen={activePanel === "chat"}
+      leftOccupied={leftOccupied}
+      rightOccupied={rightOccupied}
+      isCompact={isCompact}
+      gyroRootRef={gyro.rootRef}
+      gyroEnabled={gyro.enabled}
+      gestureCue={
+        activeDragHub
+          ? `Drop ${activeDragHub.name} onto a part or zone`
+          : gestureCue
+      }
+      stats={cockpitStats}
+      onSwitchWorkspace={(ws) =>
+        send({ type: "SWITCH_WORKSPACE", workspace: ws })
+      }
+      onOpenChat={() => send({ type: "OPEN_CHAT" })}
+      onSetOverview={(open) => send({ type: "SET_OVERVIEW", open })}
+      onEmitCue={setGestureCue}
+      stage={
+        <>
+          {/* =====================================================================
+              UNIFIED 3D WORKSPACES (Only Active Center Runs Live 60fps)
+             ===================================================================== */}
+          {workspace === "globe" && (
+            <GlobeCanvas
+              atlas={atlas}
+              routeStops={routeStops}
+              previewStops={previewStops}
+              focusLocationId={focusLocationId}
+              metricsById={metricsById}
+              shift={globeShift}
+              paused={
+                overviewOpen ||
+                chatFullscreen ||
+                (isCompact && activePanel !== "none")
+              }
+              gyroRef={gyro.gyroRef}
+              gyroEnabled={gyro.enabled}
+              onToggleGyro={handleToggleGyro}
+              activeDragHub={activeDragHub}
+              onDropHubWithRole={handleDropHubOnRoute}
+              onSelectLocation={(loc) => {
+                lastPanelOpenAtRef.current = Date.now();
+                send({ type: "SELECT_LOCATION", locationId: loc.id });
+              }}
+            />
+          )}
 
-      {workspace === "blueprint" && (
-        <BlueprintWorkspace
-          supplyChain={supplyChainQuery.data ?? null}
-          loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
-          isCompact={isCompact}
-          externalPanelOpen={activePanel !== "none" && !chatFullscreen}
-          externalPanelSide={panelSide}
-          onLocateOrigin={(id) =>
-            send({ type: "LOCATE_ON_GLOBE", locationId: id })
-          }
-          onPreviewAlternateOrigin={(altOriginId) => {
-            const nonOriginStops = routeStops.filter(
-              (s) => s.role !== "origin" && s.id !== altOriginId
-            );
-            const nextStops: RouteStop[] = [
-              { id: altOriginId, role: "origin" },
-              ...(nonOriginStops.length > 0
-                ? nonOriginStops
-                : [{ id: "nyc", role: "sell" as const }]),
-            ];
-            send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
-          }}
-          onAskAboutPart={(q) => handleAsk("llm", q)}
-        />
-      )}
+          {workspace === "blueprint" && (
+            <BlueprintWorkspace
+              supplyChain={supplyChainQuery.data ?? null}
+              loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
+              isCompact={isCompact}
+              paused={overviewOpen || chatFullscreen}
+              gyroRef={gyro.gyroRef}
+              gyroEnabled={gyro.enabled}
+              activeDragHub={activeDragHub}
+              hubOverrides={hubOverrides}
+              onOverridePartHub={handleOverridePartHub}
+              externalPanelOpen={activePanel !== "none" && !chatFullscreen}
+              externalPanelSide={panelSide}
+              onLocateOrigin={(id) =>
+                send({ type: "LOCATE_ON_GLOBE", locationId: id })
+              }
+              onPreviewAlternateOrigin={(altOriginId) => {
+                const nonOriginStops = routeStops.filter(
+                  (s) => s.role !== "origin" && s.id !== altOriginId
+                );
+                const nextStops: RouteStop[] = [
+                  { id: altOriginId, role: "origin" },
+                  ...(nonOriginStops.length > 0
+                    ? nonOriginStops
+                    : [{ id: "nyc", role: "sell" as const }]),
+                ];
+                send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
+              }}
+              onAskAboutPart={(q) => handleAsk("llm", q)}
+            />
+          )}
 
-      {workspace === "graph" && (
-        <GraphWorkspace
-          supplyChain={supplyChainQuery.data ?? null}
-          routeStops={routeStops}
-          previewStops={previewStops}
-          byId={byId}
-          isCompact={isCompact}
-          externalPanelOpen={activePanel !== "none" && !chatFullscreen}
-          externalPanelSide={panelSide}
-          onLocateOrigin={(id) =>
-            send({ type: "LOCATE_ON_GLOBE", locationId: id })
-          }
-          onAskAboutNode={(q) => handleAsk("llm", q)}
-        />
-      )}
+          {workspace === "graph" && (
+            <GraphWorkspace
+              supplyChain={supplyChainQuery.data ?? null}
+              routeStops={routeStops}
+              previewStops={previewStops}
+              byId={byId}
+              isCompact={isCompact}
+              paused={overviewOpen || chatFullscreen}
+              gyroRef={gyro.gyroRef}
+              gyroEnabled={gyro.enabled}
+              activeDragHub={activeDragHub}
+              hubOverrides={hubOverrides}
+              onOverridePartHub={handleOverridePartHub}
+              onDropHubOnRoute={handleDropHubOnRoute}
+              externalPanelOpen={activePanel !== "none" && !chatFullscreen}
+              externalPanelSide={panelSide}
+              onLocateOrigin={(id) =>
+                send({ type: "LOCATE_ON_GLOBE", locationId: id })
+              }
+              onAskAboutNode={(q) => handleAsk("llm", q)}
+            />
+          )}
 
-      {workspace === "analytics" && (
-        <AnalyticsWorkspace
-          analytics={complianceAnalyticsQuery.data ?? null}
-          supplyChain={supplyChainQuery.data ?? null}
-          locations={locationMetrics}
-          onLocateOrigin={(id) =>
-            send({ type: "LOCATE_ON_GLOBE", locationId: id })
-          }
-          onAskRule={(q) => handleAsk("llm", q)}
-        />
-      )}
+          {workspace === "analytics" && (
+            <AnalyticsWorkspace
+              analytics={complianceAnalyticsQuery.data ?? null}
+              supplyChain={supplyChainQuery.data ?? null}
+              locations={locationMetrics}
+              onLocateOrigin={(id) =>
+                send({ type: "LOCATE_ON_GLOBE", locationId: id })
+              }
+              onAskRule={(q) => handleAsk("llm", q)}
+            />
+          )}
+
+          {/* Live Draggable Country Hub Dock (Hover-Expandable, Drag Onto Parts/Nodes/Globe) */}
+          {!overviewOpen &&
+            !chatFullscreen &&
+            !walkActive &&
+            !walkLoading &&
+            (workspace === "blueprint" ||
+              workspace === "graph" ||
+              (workspace === "globe" && activePanel === "none")) && (
+              <LiveHubDock
+                activeDragHub={activeDragHub}
+                onStartHubDrag={setActiveDragHub}
+                onEndHubDrag={() => setActiveDragHub(null)}
+                onQuickPickHub={(hub) => {
+                  if (workspace === "globe") {
+                    handleDropHubOnRoute(hub.id, "origin");
+                  } else {
+                    const firstPart = supplyChainQuery.data?.components?.[0];
+                    if (firstPart) {
+                      handleOverridePartHub(firstPart.id, hub.id);
+                      setGestureCue(
+                        `${firstPart.component} → ${hub.name} (~${hub.tariffPct}%)`
+                      );
+                      window.setTimeout(() => setGestureCue(null), 1800);
+                    }
+                  }
+                }}
+                bottomOffsetClass={
+                  workspace === "globe" ? "bottom-[72px]" : "bottom-3"
+                }
+              />
+            )}
+        </>
+      }
+    >
 
       {/* =====================================================================
           UNIFIED DARK SPATIAL TOP COMMAND BAR + VIRTUAL DESKTOP SWITCHER
@@ -1170,14 +1333,14 @@ export default function App() {
             </button>
           </div>
 
-          {/* Center: Windows-style Virtual Desktop Switcher */}
+          {/* Center: Spatial VR Room Switcher + Overview Toggle */}
           <nav
             aria-label="Virtual workspaces"
             className="flex items-center gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-1 shrink-0"
           >
             {WORKSPACE_TABS.map((tab) => {
               const Icon = tab.icon;
-              const active = workspace === tab.id;
+              const active = !overviewOpen && workspace === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -1197,10 +1360,39 @@ export default function App() {
                 </button>
               );
             })}
+            <span className="h-4 w-px bg-[#94C5E8]/18 mx-0.5" />
+            <button
+              type="button"
+              aria-label="3D VR Room Overview"
+              aria-pressed={overviewOpen}
+              onClick={() => send({ type: "TOGGLE_OVERVIEW" })}
+              className={`h-8 px-2 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                overviewOpen
+                  ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/55"
+                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+              }`}
+            >
+              <LayoutGrid size={14} />
+              <span className="hidden xl:inline">3D Room</span>
+            </button>
           </nav>
 
-          {/* Right: Authoritative Chat + Walk + Share */}
+          {/* Right: Gyro + Authoritative Chat + Walk + Share */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              aria-label={gyro.enabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
+              aria-pressed={gyro.enabled}
+              onClick={handleToggleGyro}
+              className={`h-9 w-9 rounded-[8px] border hidden md:flex items-center justify-center cursor-pointer transition-colors ${
+                gyro.enabled
+                  ? "border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA]"
+              }`}
+            >
+              <Orbit size={14} />
+            </button>
+
             <button
               type="button"
               onClick={() => send({ type: "TOGGLE_PANEL", panel: "chat" })}
@@ -1268,8 +1460,37 @@ export default function App() {
                   return (
                     <div
                       key={`${stop.id}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/75 px-2.5 py-1.5"
+                      draggable
+                      onDragStart={(e) => {
+                        setDragRouteIdx(idx);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragRouteIdx !== null && dragRouteIdx !== idx) {
+                          send({
+                            type: "REORDER_STOP",
+                            fromIndex: dragRouteIdx,
+                            toIndex: idx,
+                          });
+                        }
+                        setDragRouteIdx(null);
+                      }}
+                      onDragEnd={() => setDragRouteIdx(null)}
+                      className={`flex items-center justify-between gap-2 rounded-[8px] border px-2.5 py-1.5 transition-colors cursor-grab active:cursor-grabbing ${
+                        dragRouteIdx === idx
+                          ? "border-[#00F59B]/65 bg-[#00F59B]/12"
+                          : "border-[#94C5E8]/15 bg-[#0D1924]/75"
+                      }`}
                     >
+                      <GripVertical
+                        size={13}
+                        className="text-[#7C8E9E] shrink-0"
+                      />
                       <button
                         type="button"
                         onClick={() => {
@@ -2248,8 +2469,8 @@ export default function App() {
       )}
 
       {/* Floating Preview Route Controls on Globe */}
-      {workspace === "globe" && previewStops && previewStops.length > 0 && !chatFullscreen && (
-        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+      {workspace === "globe" && !overviewOpen && previewStops && previewStops.length > 0 && !chatFullscreen && (
+        <div className="fixed top-[94px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
           <GitBranch size={13} className="text-[#F59E0B] shrink-0" />
           <span className="text-xs font-semibold text-[#FDE68A] truncate">
             Preview:{" "}
@@ -2275,7 +2496,7 @@ export default function App() {
       )}
 
       {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}
-      {workspace === "globe" && activePanel === "none" && !walkActive && !walkLoading && (
+      {workspace === "globe" && !overviewOpen && activePanel === "none" && !walkActive && !walkLoading && (
         <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30">
           <form
             onSubmit={handleSubmitAsk}
@@ -2311,7 +2532,7 @@ export default function App() {
       )}
 
       {/* Graph Walk Audio Narration Player (Visible while loading or actively walking on Globe) */}
-      {workspace === "globe" && (walkActive || walkLoading) && (
+      {workspace === "globe" && !overviewOpen && (walkActive || walkLoading) && (
         <GraphWalkBar
           stops={walkStops}
           activeIndex={walkIndex}
@@ -2389,6 +2610,6 @@ export default function App() {
           </Tabs>
         </DialogContent>
       </Dialog>
-    </div>
+    </SpatialCockpit>
   );
 }

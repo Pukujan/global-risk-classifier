@@ -28,6 +28,7 @@
     height: 100%;
     max-width: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
     background: var(--bg);
     color: var(--ink);
   }
@@ -161,13 +162,319 @@
   }
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* =====================================================================
+   VR 3D SPATIAL COCKPIT (GPU-composited via CSS vars from useGyroscope)
+   ===================================================================== */
+
+.vr-cockpit-root {
+  --gyro-rx: 0deg;
+  --gyro-ry: 0deg;
+  --gyro-tx: 0px;
+  --gyro-ty: 0px;
+}
+
+.vr-ambient-backdrop {
+  background:
+    radial-gradient(ellipse 68% 54% at 50% 42%, rgba(56, 189, 248, 0.09), transparent 72%),
+    radial-gradient(ellipse 52% 42% at 80% 18%, rgba(0, 245, 155, 0.06), transparent 68%),
+    linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+  will-change: transform;
+}
+
+.vr-gyro-ambient {
+  transform: translate3d(var(--gyro-tx), var(--gyro-ty), 0) scale(1.04);
+}
+
+.vr-perspective-layer {
+  perspective: 1200px;
+}
+
+.vr-wing {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(8, 17, 24, 0.72);
+  border: 1px solid rgba(148, 197, 232, 0.2);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: transform 280ms var(--ease), opacity 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  will-change: transform;
+}
+
+.vr-wing:hover {
+  opacity: 1;
+  border-color: rgba(0, 245, 155, 0.55);
+  box-shadow: 0 12px 34px rgba(0, 245, 155, 0.14);
+}
+
+.vr-wing-left {
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%) translate3d(calc(var(--gyro-tx) * 0.35), calc(var(--gyro-ty) * 0.35), 0) rotateY(28deg);
+  transform-origin: left center;
+}
+
+.vr-wing-left:hover {
+  transform: translateY(-50%) translateX(8px) rotateY(8deg) scale(1.04);
+}
+
+.vr-wing-right {
+  right: 6px;
+  top: 50%;
+  align-items: flex-end;
+  transform: translateY(-50%) translate3d(calc(var(--gyro-tx) * 0.35), calc(var(--gyro-ty) * 0.35), 0) rotateY(-28deg);
+  transform-origin: right center;
+}
+
+.vr-wing-right:hover {
+  transform: translateY(-50%) translateX(-8px) rotateY(-8deg) scale(1.04);
+}
+
+.vr-wing-top {
+  top: 58px;
+  left: 50%;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  transform: translateX(-50%) translate3d(calc(var(--gyro-tx) * 0.3), calc(var(--gyro-ty) * 0.25), 0) rotateX(-24deg);
+  transform-origin: center top;
+}
+
+.vr-wing-top:hover {
+  transform: translateX(-50%) translateY(4px) rotateX(-4deg) scale(1.04);
+}
+
+.vr-wing-diag {
+  top: 64px;
+  right: 12px;
+  align-items: flex-end;
+  transform: translate3d(calc(var(--gyro-tx) * 0.4), calc(var(--gyro-ty) * 0.4), 0) rotateY(-22deg) rotateX(-14deg);
+  transform-origin: right top;
+}
+
+.vr-wing-diag:hover {
+  transform: translate3d(-6px, 4px, 0) rotateY(-6deg) rotateX(-4deg) scale(1.05);
+}
+
+.vr-overview-backdrop {
+  background: radial-gradient(circle at 50% 45%, rgba(8, 22, 34, 0.84), rgba(4, 8, 11, 0.96));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.vr-overview-stage {
+  transform-style: preserve-3d;
+  transform: perspective(1350px) rotateX(var(--gyro-rx)) rotateY(var(--gyro-ry));
+  will-change: transform;
+}
+
+.vr-deck-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(8, 17, 24, 0.86);
+  border: 1px solid rgba(148, 197, 232, 0.24);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  transform: var(--deck-base);
+  transition: transform 300ms var(--ease), border-color 220ms ease, box-shadow 260ms ease, background 220ms ease;
+  will-change: transform;
+}
+
+.vr-deck-card:hover,
+.vr-deck-hover {
+  transform: var(--deck-base) translateZ(38px) scale(1.03);
+  border-color: rgba(0, 245, 155, 0.7);
+  background: rgba(11, 25, 36, 0.94);
+  box-shadow: 0 28px 75px rgba(0, 245, 155, 0.16), 0 0 0 1px rgba(0, 245, 155, 0.35);
+}
+
+.vr-deck-active {
+  border-color: rgba(0, 245, 155, 0.55);
+  box-shadow: 0 24px 68px rgba(0, 245, 155, 0.12);
+}
+
+.vr-deck-top {
+  top: 2%;
+  left: 50%;
+  width: min(330px, 34vw);
+  --deck-base: translateX(-50%) translateZ(18px) rotateX(-14deg);
+}
+
+.vr-deck-left {
+  top: 32%;
+  left: 2%;
+  width: min(290px, 28vw);
+  height: 220px;
+  --deck-base: translateZ(26px) rotateY(20deg);
+}
+
+.vr-deck-center {
+  top: 29%;
+  left: 50%;
+  width: min(350px, 34vw);
+  height: 270px;
+  --deck-base: translateX(-50%) translateZ(56px);
+}
+
+.vr-deck-right {
+  top: 34%;
+  right: 2%;
+  width: min(290px, 28vw);
+  height: 220px;
+  --deck-base: translateZ(26px) rotateY(-20deg);
+}
+
+.vr-deck-diag {
+  top: 3%;
+  right: 2.5%;
+  width: min(255px, 24vw);
+  height: 118px;
+  --deck-base: translateZ(8px) rotateY(-18deg) rotateX(-12deg);
+}
+
+@media (max-width: 820px) {
+  .vr-overview-stage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px;
+    align-content: center;
+    height: auto;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+    transform: perspective(1350px) scale(0.96) rotateX(calc(var(--gyro-rx) * 0.45)) rotateY(calc(var(--gyro-ry) * 0.45));
+  }
+
+  .vr-deck-card {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    width: 100%;
+    height: auto;
+    min-height: 120px;
+    --deck-base: translateZ(0);
+  }
+
+  .vr-deck-center {
+    grid-column: span 2 / span 2;
+  }
+}
+
+.cockpit-enter-from-right {
+  animation: cockpitFromRight 340ms var(--ease) both;
+}
+
+.cockpit-enter-from-left {
+  animation: cockpitFromLeft 340ms var(--ease) both;
+}
+
+.cockpit-enter-from-top {
+  animation: cockpitFromTop 340ms var(--ease) both;
+}
+
+.cockpit-enter-from-bottom {
+  animation: cockpitFromBottom 340ms var(--ease) both;
+}
+
+@keyframes cockpitFromRight {
+  from {
+    opacity: 0.4;
+    transform: perspective(1200px) translateX(44px) rotateY(-8deg) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateX(0) rotateY(0) scale(1);
+  }
+}
+
+@keyframes cockpitFromLeft {
+  from {
+    opacity: 0.4;
+    transform: perspective(1200px) translateX(-44px) rotateY(8deg) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateX(0) rotateY(0) scale(1);
+  }
+}
+
+@keyframes cockpitFromTop {
+  from {
+    opacity: 0.4;
+    transform: perspective(1200px) translateY(-38px) rotateX(8deg) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateY(0) rotateX(0) scale(1);
+  }
+}
+
+@keyframes cockpitFromBottom {
+  from {
+    opacity: 0.4;
+    transform: perspective(1200px) translateY(38px) rotateX(-8deg) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translateY(0) rotateX(0) scale(1);
+  }
+}
+
+.vr-slow-spin {
+  animation: vrSpin 14s linear infinite;
+}
+
+.vr-reverse-spin {
+  animation: vrSpin 9s linear infinite reverse;
+}
+
+@keyframes vrSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fade-slide-in,
   .slide-in-right,
   .slide-in-left,
   .slide-in-bottom,
   .slide-in-top,
-  .globe-arc-flow {
+  .globe-arc-flow,
+  .cockpit-enter-from-right,
+  .cockpit-enter-from-left,
+  .cockpit-enter-from-top,
+  .cockpit-enter-from-bottom,
+  .vr-slow-spin,
+  .vr-reverse-spin {
     animation: none !important;
+  }
+
+  .vr-gyro-ambient,
+  .vr-overview-stage {
+    transform: none !important;
   }
 }
