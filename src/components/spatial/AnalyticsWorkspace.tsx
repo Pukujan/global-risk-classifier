@@ -15,10 +15,12 @@ import {
 } from "recharts";
 import {
   AlertTriangle,
+  BookOpen,
   CalendarClock,
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  FileText,
   Globe,
   History,
   MapPin,
@@ -41,6 +43,24 @@ import {
 
 type DrillTab = "none" | "rules" | "incidents" | "upcoming" | "markets";
 type HistoryMode = "cumulative" | "sector" | "yearly";
+type OpenFeedKey = "fedreg" | "cpsc" | "legistar";
+
+interface FormattedFeedDoc {
+  id: string;
+  title: string;
+  docType: string;
+  publishedDate: string;
+  agency: string;
+  summary: string;
+  webUrl: string;
+  pdfUrl: string | null;
+}
+
+interface FormattedFeedResponse {
+  feedTitle: string;
+  portalUrl: string;
+  items: FormattedFeedDoc[];
+}
 
 export function AnalyticsWorkspace({
   analytics,
@@ -63,6 +83,35 @@ export function AnalyticsWorkspace({
   >("none");
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [readerLoading, setReaderLoading] = useState(false);
+  const [readerData, setReaderData] = useState<FormattedFeedResponse | null>(
+    null
+  );
+
+  const handleOpenFeedReader = async (feedKey: OpenFeedKey) => {
+    setReaderOpen(true);
+    setReaderLoading(true);
+    setReaderData(null);
+    try {
+      const res = await fetch(`/api/sources/feed?key=${feedKey}`);
+      const json = (await res.json()) as FormattedFeedResponse;
+      setReaderData(json);
+    } catch {
+      setReaderData({
+        feedTitle: "Official Source Feed",
+        portalUrl:
+          feedKey === "fedreg"
+            ? "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery"
+            : feedKey === "cpsc"
+            ? "https://www.cpsc.gov/Recalls"
+            : "https://legistar.council.nyc.gov/Legislation.aspx",
+        items: [],
+      });
+    } finally {
+      setReaderLoading(false);
+    }
+  };
 
   const totals = analytics?.totals ?? {
     activeRules: 0,
@@ -271,33 +320,60 @@ export function AnalyticsWorkspace({
                 {(analytics?.incidents ?? []).length === 0 ? (
                   <div className="text-xs text-[#90A8BC]">None active</div>
                 ) : (
-                  (analytics?.incidents ?? []).map((inc) => (
-                    <a
-                      key={inc.id}
-                      href={inc.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#FECACA]">
-                          {inc.title}
+                  (analytics?.incidents ?? []).map((inc) =>
+                    inc.feedKey ? (
+                      <button
+                        key={inc.id}
+                        type="button"
+                        onClick={() => handleOpenFeedReader(inc.feedKey!)}
+                        className="text-left rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#FECACA]">
+                            {inc.title}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FECACA]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FECACA] shrink-0">
+                            <BookOpen size={10} />
+                            <span>Read</span>
+                          </span>
+                        </div>
+                        <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
+                          {inc.jurisdictionName} ({inc.date})
                         </span>
-                        <ExternalLink
-                          size={12}
-                          className="text-[#FECACA] shrink-0 mt-0.5"
-                        />
-                      </div>
-                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                        {inc.jurisdictionName} ({inc.date})
-                      </span>
-                      {inc.summary && (
-                        <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
-                          {inc.summary}
+                        {inc.summary && (
+                          <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
+                            {inc.summary}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <a
+                        key={inc.id}
+                        href={inc.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#FECACA]">
+                            {inc.title}
+                          </span>
+                          <ExternalLink
+                            size={12}
+                            className="text-[#FECACA] shrink-0 mt-0.5"
+                          />
+                        </div>
+                        <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
+                          {inc.jurisdictionName} ({inc.date})
                         </span>
-                      )}
-                    </a>
-                  ))
+                        {inc.summary && (
+                          <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
+                            {inc.summary}
+                          </span>
+                        )}
+                      </a>
+                    )
+                  )
                 )}
               </div>
             )}
@@ -307,33 +383,60 @@ export function AnalyticsWorkspace({
                 {(analytics?.futureOutlook ?? []).length === 0 ? (
                   <div className="text-xs text-[#90A8BC]">None tracked</div>
                 ) : (
-                  (analytics?.futureOutlook ?? []).map((f) => (
-                    <a
-                      key={f.id}
-                      href={f.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#FDE68A]">
-                          {f.title}
+                  (analytics?.futureOutlook ?? []).map((f) =>
+                    f.feedKey ? (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => handleOpenFeedReader(f.feedKey!)}
+                        className="text-left rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#FDE68A]">
+                            {f.title}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FDE68A]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FDE68A] shrink-0">
+                            <BookOpen size={10} />
+                            <span>Read</span>
+                          </span>
+                        </div>
+                        <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
+                          {f.jurisdictionName} — {f.timeline}
                         </span>
-                        <ExternalLink
-                          size={12}
-                          className="text-[#FDE68A] shrink-0 mt-0.5"
-                        />
-                      </div>
-                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                        {f.jurisdictionName} — {f.timeline}
-                      </span>
-                      {f.impact && (
-                        <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
-                          {f.impact}
+                        {f.impact && (
+                          <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
+                            {f.impact}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <a
+                        key={f.id}
+                        href={f.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#FDE68A]">
+                            {f.title}
+                          </span>
+                          <ExternalLink
+                            size={12}
+                            className="text-[#FDE68A] shrink-0 mt-0.5"
+                          />
+                        </div>
+                        <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
+                          {f.jurisdictionName} — {f.timeline}
                         </span>
-                      )}
-                    </a>
-                  ))
+                        {f.impact && (
+                          <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
+                            {f.impact}
+                          </span>
+                        )}
+                      </a>
+                    )
+                  )
                 )}
               </div>
             )}
@@ -1085,28 +1188,50 @@ export function AnalyticsWorkspace({
                     {(analytics?.incidents ?? []).length === 0 ? (
                       <div className="text-xs text-[#90A8BC]">None active</div>
                     ) : (
-                      (analytics?.incidents ?? []).map((inc) => (
-                        <a
-                          key={inc.id}
-                          href={inc.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
-                        >
-                          <div className="min-w-0 grid gap-0.5">
-                            <span className="text-xs font-semibold text-[#FECACA] leading-snug">
-                              {inc.title}
-                            </span>
-                            <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
-                              {inc.jurisdictionName} ({inc.date})
-                            </span>
-                          </div>
-                          <ExternalLink
-                            size={11}
-                            className="text-[#FECACA] shrink-0 mt-0.5"
-                          />
-                        </a>
-                      ))
+                      (analytics?.incidents ?? []).map((inc) =>
+                        inc.feedKey ? (
+                          <button
+                            key={inc.id}
+                            type="button"
+                            onClick={() => handleOpenFeedReader(inc.feedKey!)}
+                            className="text-left rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0 grid gap-0.5">
+                              <span className="text-xs font-semibold text-[#FECACA] leading-snug">
+                                {inc.title}
+                              </span>
+                              <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                                {inc.jurisdictionName} ({inc.date})
+                              </span>
+                            </div>
+                            <BookOpen
+                              size={12}
+                              className="text-[#FECACA] shrink-0 mt-0.5"
+                            />
+                          </button>
+                        ) : (
+                          <a
+                            key={inc.id}
+                            href={inc.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
+                          >
+                            <div className="min-w-0 grid gap-0.5">
+                              <span className="text-xs font-semibold text-[#FECACA] leading-snug">
+                                {inc.title}
+                              </span>
+                              <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                                {inc.jurisdictionName} ({inc.date})
+                              </span>
+                            </div>
+                            <ExternalLink
+                              size={11}
+                              className="text-[#FECACA] shrink-0 mt-0.5"
+                            />
+                          </a>
+                        )
+                      )
                     )}
                   </div>
                 )}
@@ -1116,28 +1241,50 @@ export function AnalyticsWorkspace({
                     {(analytics?.futureOutlook ?? []).length === 0 ? (
                       <div className="text-xs text-[#90A8BC]">None tracked</div>
                     ) : (
-                      (analytics?.futureOutlook ?? []).map((f) => (
-                        <a
-                          key={f.id}
-                          href={f.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
-                        >
-                          <div className="min-w-0 grid gap-0.5">
-                            <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
-                              {f.title}
-                            </span>
-                            <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
-                              {f.jurisdictionName} — {f.timeline}
-                            </span>
-                          </div>
-                          <ExternalLink
-                            size={11}
-                            className="text-[#FDE68A] shrink-0 mt-0.5"
-                          />
-                        </a>
-                      ))
+                      (analytics?.futureOutlook ?? []).map((f) =>
+                        f.feedKey ? (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => handleOpenFeedReader(f.feedKey!)}
+                            className="text-left rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0 grid gap-0.5">
+                              <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
+                                {f.title}
+                              </span>
+                              <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                                {f.jurisdictionName} — {f.timeline}
+                              </span>
+                            </div>
+                            <BookOpen
+                              size={12}
+                              className="text-[#FDE68A] shrink-0 mt-0.5"
+                            />
+                          </button>
+                        ) : (
+                          <a
+                            key={f.id}
+                            href={f.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
+                          >
+                            <div className="min-w-0 grid gap-0.5">
+                              <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
+                                {f.title}
+                              </span>
+                              <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                                {f.jurisdictionName} — {f.timeline}
+                              </span>
+                            </div>
+                            <ExternalLink
+                              size={11}
+                              className="text-[#FDE68A] shrink-0 mt-0.5"
+                            />
+                          </a>
+                        )
+                      )
                     )}
                   </div>
                 )}
@@ -1214,28 +1361,50 @@ export function AnalyticsWorkspace({
             {(analytics?.incidents ?? []).length === 0 ? (
               <div className="text-xs text-[#90A8BC]">None active</div>
             ) : (
-              (analytics?.incidents ?? []).slice(0, 6).map((inc) => (
-                <a
-                  key={inc.id}
-                  href={inc.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-[8px] border border-[#F87171]/25 bg-[#3F1215]/45 hover:bg-[#3F1215]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
-                >
-                  <div className="min-w-0 grid gap-0.5">
-                    <span className="text-xs font-semibold text-[#FECACA]">
-                      {inc.title}
+              (analytics?.incidents ?? []).slice(0, 6).map((inc) =>
+                inc.feedKey ? (
+                  <button
+                    key={inc.id}
+                    type="button"
+                    onClick={() => handleOpenFeedReader(inc.feedKey!)}
+                    className="text-left rounded-[8px] border border-[#F87171]/25 bg-[#3F1215]/45 hover:bg-[#3F1215]/75 px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0 grid gap-0.5">
+                      <span className="text-xs font-semibold text-[#FECACA]">
+                        {inc.title}
+                      </span>
+                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
+                        {inc.jurisdictionName} ({inc.date})
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FECACA]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FECACA] shrink-0">
+                      <BookOpen size={10} />
+                      <span>Read</span>
                     </span>
-                    <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                      {inc.jurisdictionName} ({inc.date})
-                    </span>
-                  </div>
-                  <ExternalLink
-                    size={12}
-                    className="text-[#FECACA] shrink-0 mt-0.5"
-                  />
-                </a>
-              ))
+                  </button>
+                ) : (
+                  <a
+                    key={inc.id}
+                    href={inc.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-[8px] border border-[#F87171]/25 bg-[#3F1215]/45 hover:bg-[#3F1215]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
+                  >
+                    <div className="min-w-0 grid gap-0.5">
+                      <span className="text-xs font-semibold text-[#FECACA]">
+                        {inc.title}
+                      </span>
+                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
+                        {inc.jurisdictionName} ({inc.date})
+                      </span>
+                    </div>
+                    <ExternalLink
+                      size={12}
+                      className="text-[#FECACA] shrink-0 mt-0.5"
+                    />
+                  </a>
+                )
+              )
             )}
           </section>
 
@@ -1247,32 +1416,190 @@ export function AnalyticsWorkspace({
             {(analytics?.futureOutlook ?? []).length === 0 ? (
               <div className="text-xs text-[#90A8BC]">None tracked</div>
             ) : (
-              (analytics?.futureOutlook ?? []).slice(0, 6).map((f) => (
-                <a
-                  key={f.id}
-                  href={f.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-[8px] border border-[#F59E0B]/25 bg-[#3B2609]/45 hover:bg-[#3B2609]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
-                >
-                  <div className="min-w-0 grid gap-0.5">
-                    <span className="text-xs font-semibold text-[#FDE68A]">
-                      {f.title}
+              (analytics?.futureOutlook ?? []).slice(0, 6).map((f) =>
+                f.feedKey ? (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => handleOpenFeedReader(f.feedKey!)}
+                    className="text-left rounded-[8px] border border-[#F59E0B]/25 bg-[#3B2609]/45 hover:bg-[#3B2609]/75 px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0 grid gap-0.5">
+                      <span className="text-xs font-semibold text-[#FDE68A]">
+                        {f.title}
+                      </span>
+                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
+                        {f.jurisdictionName} — {f.timeline}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FDE68A]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FDE68A] shrink-0">
+                      <BookOpen size={10} />
+                      <span>Read</span>
                     </span>
-                    <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                      {f.jurisdictionName} — {f.timeline}
-                    </span>
-                  </div>
-                  <ExternalLink
-                    size={12}
-                    className="text-[#FDE68A] shrink-0 mt-0.5"
-                  />
-                </a>
-              ))
+                  </button>
+                ) : (
+                  <a
+                    key={f.id}
+                    href={f.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-[8px] border border-[#F59E0B]/25 bg-[#3B2609]/45 hover:bg-[#3B2609]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
+                  >
+                    <div className="min-w-0 grid gap-0.5">
+                      <span className="text-xs font-semibold text-[#FDE68A]">
+                        {f.title}
+                      </span>
+                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
+                        {f.jurisdictionName} — {f.timeline}
+                      </span>
+                    </div>
+                    <ExternalLink
+                      size={12}
+                      className="text-[#FDE68A] shrink-0 mt-0.5"
+                    />
+                  </a>
+                )
+              )
             )}
           </section>
         </div>
       </div>
+
+      {/* Cleanly Printed Official Open-Data Source Reader Modal */}
+      {readerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Official Source Reader"
+          onClick={() => setReaderOpen(false)}
+          className="fixed inset-0 z-50 bg-[#04080B]/78 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center fade-slide-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[84vh] rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
+          >
+            <header className="px-4 py-3 border-b border-[#94C5E8]/16 bg-[#081118]/95 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/35 bg-[#00F59B]/12 text-[#00F59B] flex items-center justify-center shrink-0">
+                  <BookOpen size={15} />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
+                    {readerData?.feedTitle ?? "Official Source Feed"}
+                  </h2>
+                  <span className="text-[11px] text-[#90A8BC]">
+                    Live formatted official notices
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {readerData?.portalUrl && (
+                  <a
+                    href={readerData.portalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="h-8 px-2.5 rounded-[7px] border border-[#38BDF8]/40 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <span>Official portal</span>
+                    <ExternalLink size={11} />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setReaderOpen(false)}
+                  className="h-8 px-2.5 rounded-[7px] border border-[#94C5E8]/24 bg-[#0D1924] text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/50 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X size={13} />
+                  <span>Close</span>
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto p-4 grid gap-3 content-start">
+              {readerLoading ? (
+                <div className="py-10 grid place-items-center gap-2.5">
+                  <div className="h-1.5 w-48 rounded-full bg-[#0D1924] border border-[#94C5E8]/18 overflow-hidden">
+                    <div className="h-full w-2/3 rounded-full bg-[#00F59B] animate-pulse" />
+                  </div>
+                  <span className="text-xs text-[#90A8BC]">Loading...</span>
+                </div>
+              ) : (readerData?.items ?? []).length === 0 ? (
+                <div className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/70 p-4 text-xs text-[#90A8BC]">
+                  Feed unavailable
+                </div>
+              ) : (
+                (readerData?.items ?? []).map((doc) => (
+                  <article
+                    key={doc.id}
+                    className="rounded-[10px] border border-[#94C5E8]/18 bg-[#0D1924]/80 p-4 grid gap-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-code text-[10px] font-semibold px-2 py-0.5 rounded-[5px] border border-[#00F59B]/40 bg-[#00F59B]/12 text-[#00F59B]">
+                          {doc.docType}
+                        </span>
+                        <span className="font-mono-code text-[11px] text-[#90A8BC]">
+                          {doc.publishedDate}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-[#7DD3FC]">
+                        {doc.agency}
+                      </span>
+                    </div>
+
+                    <h3 className="text-sm font-semibold text-[#EBF4FA] leading-snug m-0">
+                      {doc.title}
+                    </h3>
+
+                    {doc.summary && (
+                      <p className="m-0 text-xs text-[#C2D6E6] leading-relaxed">
+                        {doc.summary}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <a
+                        href={doc.webUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1.5 rounded-[7px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>Official page</span>
+                        <ExternalLink size={11} />
+                      </a>
+                      {doc.pdfUrl && (
+                        <a
+                          href={doc.pdfUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1.5 rounded-[7px] border border-[#94C5E8]/25 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <FileText size={11} />
+                          <span>Official PDF</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReaderOpen(false);
+                          onAskRule(
+                            `Explain "${doc.title}" (${doc.agency}, ${doc.publishedDate}) in plain English and how it affects my products.`
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <MessageSquare size={11} />
+                        <span>Explain in Chat</span>
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

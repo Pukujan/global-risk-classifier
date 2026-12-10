@@ -18,10 +18,22 @@ export interface OfficialSourceTarget {
   parentJurisdictionId: string | null;
   title: string;
   url: string;
+  webUrl?: string;
   feedType: SourceFeedType;
   publisher: string;
   kind: RawRegulatoryRecord["kind"];
   productTypes: string[];
+}
+
+export interface FormattedFeedEntry {
+  id: string;
+  title: string;
+  docType: string;
+  publishedDate: string;
+  agency: string;
+  summary: string;
+  webUrl: string;
+  pdfUrl: string | null;
 }
 
 export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
@@ -31,10 +43,11 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     jurisdictionName: "United States (Federal)",
     jurisdictionLevel: "country",
     parentJurisdictionId: null,
-    title: "U.S. CPSC Recalls Open Data Feed · Lithium-Ion & Battery Notices",
+    title: "U.S. CPSC · Lithium-Ion & Battery Safety Recalls",
     url: "https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=battery",
+    webUrl: "https://www.cpsc.gov/Recalls",
     feedType: "open_api",
-    publisher: "U.S. CPSC Open Data API",
+    publisher: "U.S. Consumer Product Safety Commission",
     kind: "agency_guidance",
     productTypes: ["ebike", "replacement_battery", "charger"],
   },
@@ -44,10 +57,12 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     jurisdictionName: "United States (Federal)",
     jurisdictionLevel: "country",
     parentJurisdictionId: null,
-    title: "U.S. Federal Register Open API · Lithium-Ion Micromobility Rules",
+    title: "U.S. Federal Register · Lithium-Ion Micromobility Rules",
     url: "https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=lithium-ion+bicycle+battery&per_page=5",
+    webUrl:
+      "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery",
     feedType: "open_api",
-    publisher: "U.S. Federal Register API",
+    publisher: "U.S. Federal Register",
     kind: "agency_guidance",
     productTypes: ["ebike", "replacement_battery", "charger"],
   },
@@ -57,10 +72,11 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     jurisdictionName: "New York City, NY, USA",
     jurisdictionLevel: "city_municipal",
     parentJurisdictionId: "nys",
-    title: "NYC Council Legistar Open API · Battery & Micromobility Legislation",
+    title: "NYC Council Legistar · Battery & Micromobility Legislation",
     url: "https://webapi.legistar.com/v1/nyc/matters?$filter=substringof('battery',MatterTitle)&$top=5&$orderby=MatterLastModifiedUtc%20desc",
+    webUrl: "https://legistar.council.nyc.gov/Legislation.aspx",
     feedType: "open_api",
-    publisher: "NYC Council Legistar API",
+    publisher: "New York City Council",
     kind: "pending_bill",
     productTypes: ["ebike", "replacement_battery", "charger"],
   },
@@ -144,6 +160,125 @@ function summarizeOpenApiJson(rawJson: string): string {
     // Fall back to plain text
   }
   return rawJson.slice(0, 12000);
+}
+
+const feedReaderCache = new Map<
+  string,
+  { fetchedAt: number; payload: { feedTitle: string; portalUrl: string; items: FormattedFeedEntry[] } }
+>();
+
+export async function fetchFormattedOpenFeed(
+  feedKey: "fedreg" | "cpsc" | "legistar"
+): Promise<{
+  feedTitle: string;
+  portalUrl: string;
+  items: FormattedFeedEntry[];
+}> {
+  const cached = feedReaderCache.get(feedKey);
+  if (cached && Date.now() - cached.fetchedAt < 10 * 60_000) {
+    return cached.payload;
+  }
+
+  const targetId =
+    feedKey === "fedreg"
+      ? "src-us-fedreg-api"
+      : feedKey === "cpsc"
+      ? "src-us-cpsc-api"
+      : "src-nyc-legistar-api";
+  const target = OFFICIAL_SOURCE_REGISTRY.find((s) => s.id === targetId);
+  const portalUrl =
+    target?.webUrl ??
+    (feedKey === "fedreg"
+      ? "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery"
+      : feedKey === "cpsc"
+      ? "https://www.cpsc.gov/Recalls"
+      : "https://legistar.council.nyc.gov/Legislation.aspx");
+  const feedTitle = target?.title ?? "Official Public Feed";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(target?.url ?? portalUrl, {
+      headers: {
+        "User-Agent": POLITE_BOT_USER_AGENT,
+        Accept: "application/json",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { feedTitle, portalUrl, items: [] };
+    }
+    const raw = (await res.json()) as unknown;
+    const items: FormattedFeedEntry[] = [];
+
+    if (feedKey === "fedreg" && raw && typeof raw === "object") {
+      const results = (raw as { results?: unknown[] }).results ?? [];
+      for (const entry of results.slice(0, 8)) {
+        const doc = (entry ?? {}) as Record<string, unknown>;
+        const agencies = Array.isArray(doc.agencies)
+          ? (doc.agencies as Array<Record<string, unknown>>)
+              .map((a) => String(a.name ?? a.raw_name ?? "").trim())
+              .filter(Boolean)
+              .join(", ")
+          : "U.S. Federal Register";
+        items.push({
+          id: String(doc.document_number ?? items.length),
+          title: String(doc.title ?? "Federal Register Notice").trim(),
+          docType: String(doc.type ?? "Notice").trim(),
+          publishedDate: String(doc.publication_date ?? "").trim() || "Recent",
+          agency: agencies || "U.S. Federal Register",
+          summary: stripHtmlToText(String(doc.abstract ?? doc.excerpts ?? "")),
+          webUrl: String(doc.html_url ?? portalUrl).trim() || portalUrl,
+          pdfUrl: doc.pdf_url ? String(doc.pdf_url).trim() : null,
+        });
+      }
+    } else if (feedKey === "cpsc" && Array.isArray(raw)) {
+      for (const entry of raw.slice(0, 8)) {
+        const rec = (entry ?? {}) as Record<string, unknown>;
+        const rawDate = String(rec.RecallDate ?? "").slice(0, 10);
+        const hazards = Array.isArray(rec.Hazards)
+          ? (rec.Hazards as Array<Record<string, unknown>>)
+              .map((h) => String(h.Name ?? "").trim())
+              .filter(Boolean)
+              .join(" ")
+          : "";
+        const desc = String(rec.Description ?? "").trim();
+        items.push({
+          id: String(rec.RecallID ?? rec.RecallNumber ?? items.length),
+          title: String(rec.Title ?? "CPSC Safety Recall").trim(),
+          docType: "Safety Recall",
+          publishedDate: rawDate || "Recent",
+          agency: "U.S. Consumer Product Safety Commission",
+          summary: [hazards, desc].filter(Boolean).join(" ").trim(),
+          webUrl: String(rec.URL ?? portalUrl).trim() || portalUrl,
+          pdfUrl: null,
+        });
+      }
+    } else if (feedKey === "legistar" && Array.isArray(raw)) {
+      for (const entry of raw.slice(0, 8)) {
+        const m = (entry ?? {}) as Record<string, unknown>;
+        const rawDate = String(m.MatterLastModifiedUtc ?? "").slice(0, 10);
+        items.push({
+          id: String(m.MatterId ?? items.length),
+          title: String(m.MatterName ?? m.MatterTitle ?? "NYC Council Bill").trim(),
+          docType: String(m.MatterStatusName ?? "Legislation").trim(),
+          publishedDate: rawDate || "Recent",
+          agency: "New York City Council",
+          summary: String(m.MatterTitle ?? "").trim(),
+          webUrl: portalUrl,
+          pdfUrl: null,
+        });
+      }
+    }
+
+    const payload = { feedTitle, portalUrl, items };
+    feedReaderCache.set(feedKey, { fetchedAt: Date.now(), payload });
+    return payload;
+  } catch {
+    return { feedTitle, portalUrl, items: [] };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function computeContentHash(text: string): string {
@@ -414,7 +549,7 @@ export async function runPrefetchPipeline(
       summary: extracted.excerpt,
       nextAction: "Review freshly fetched regulatory snapshot against approved policy.",
       sourceTitle: target.title,
-      sourceUrl: target.url,
+      sourceUrl: target.webUrl ?? target.url,
       publisher: target.publisher,
       quote: extracted.excerpt,
       perspective: "ai_research",

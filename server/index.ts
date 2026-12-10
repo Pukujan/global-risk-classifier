@@ -28,6 +28,7 @@ import {
   analyzeSupplyChainDynamic,
 } from "./supplyChainEngine.js";
 import {
+  fetchFormattedOpenFeed,
   OFFICIAL_SOURCE_REGISTRY,
   runPrefetchPipeline,
   startPrefetchScheduler,
@@ -251,9 +252,76 @@ interface AnalyticsRecordItem {
   summary: string;
   sourceTitle: string;
   sourceUrl: string;
+  feedKey?: "fedreg" | "cpsc" | "legistar";
   requiredStandardCode: string | null;
   appliesToProductTypes: string[];
   liveSynced: boolean;
+}
+
+function sanitizeLiveSource(params: {
+  id: string;
+  title: string;
+  summary: string;
+  sourceTitle: string;
+  sourceUrl: string;
+}): {
+  title: string;
+  summary: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  feedKey?: "fedreg" | "cpsc" | "legistar";
+} {
+  let { title, summary, sourceTitle, sourceUrl } = params;
+  let feedKey: "fedreg" | "cpsc" | "legistar" | undefined;
+  const lowerUrl = sourceUrl.toLowerCase();
+  const lowerId = params.id.toLowerCase();
+
+  if (lowerUrl.includes("federalregister.gov/api/") || lowerId.includes("fedreg")) {
+    feedKey = "fedreg";
+    sourceUrl =
+      "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery";
+    sourceTitle = "U.S. Federal Register";
+  } else if (
+    lowerUrl.includes("saferproducts.gov/restwebservices") ||
+    lowerId.includes("cpsc-api")
+  ) {
+    feedKey = "cpsc";
+    sourceUrl = "https://www.cpsc.gov/Recalls";
+    sourceTitle = "U.S. CPSC Recalls";
+  } else if (
+    lowerUrl.includes("webapi.legistar.com") ||
+    lowerId.includes("legistar-api")
+  ) {
+    feedKey = "legistar";
+    sourceUrl = "https://legistar.council.nyc.gov/Legislation.aspx";
+    sourceTitle = "NYC Council Legistar";
+  }
+
+  // Replace raw API / "(Live Snapshot)" titles with the real human headline from the feed
+  if (/open api|open data feed|\(live snapshot\)/i.test(title)) {
+    const firstChunk = summary.split(" · ")[0]?.trim() ?? "";
+    if (firstChunk.length >= 20 && firstChunk.length <= 150) {
+      title = firstChunk;
+    } else {
+      title = title
+        .replace(/\s*\(Live Snapshot\)/gi, "")
+        .replace(/\s*Open (Data Feed|API)/gi, "")
+        .trim();
+    }
+  }
+
+  // Avoid chopping sentences mid-word on stored excerpts
+  const cleanSummary = summary.trim();
+  if (cleanSummary.length >= 300 && !/[.!?]$/.test(cleanSummary)) {
+    const lastPeriod = cleanSummary.lastIndexOf(".");
+    if (lastPeriod > 140) {
+      summary = cleanSummary.slice(0, lastPeriod + 1);
+    } else {
+      summary = `${cleanSummary.replace(/\s+\S*$/, "")}...`;
+    }
+  }
+
+  return { title, summary, sourceTitle, sourceUrl, feedKey };
 }
 
 function classifyLiveRecordKind(row: {
@@ -404,18 +472,27 @@ async function loadComplianceCatalogWithLive(): Promise<{
           summary,
         });
 
-        records.push({
+        const cleaned = sanitizeLiveSource({
           id,
           title,
+          summary: summary || title,
+          sourceTitle: String(row.sourceTitle ?? title).trim(),
+          sourceUrl: String(row.sourceUrl ?? "").trim(),
+        });
+
+        records.push({
+          id,
+          title: cleaned.title,
           kind: normalizedKind,
           jurisdictionId: String(row.jurisdictionId ?? "us").trim() || "us",
           jurisdictionName: String(row.jurisdictionName ?? "United States (Federal)").trim(),
           introducedDate: row.introducedDate ? String(row.introducedDate).trim() || null : null,
           effectiveDate: row.effectiveDate ? String(row.effectiveDate).trim() || null : null,
-          statusText: statusText || "Live OctoDB sync",
-          summary: summary || title,
-          sourceTitle: String(row.sourceTitle ?? title).trim(),
-          sourceUrl: String(row.sourceUrl ?? "").trim(),
+          statusText: statusText || "Live regulatory feed",
+          summary: cleaned.summary,
+          sourceTitle: cleaned.sourceTitle,
+          sourceUrl: cleaned.sourceUrl,
+          feedKey: cleaned.feedKey,
           requiredStandardCode: row.requiredStandardCode ? String(row.requiredStandardCode).trim() || null : null,
           appliesToProductTypes: parseProductTypesJson(row.appliesToProductTypesJson),
           liveSynced: true,
@@ -497,6 +574,7 @@ app.get("/api/analytics/compliance", async (_req, res) => {
     summary: r.summary,
     sourceTitle: r.sourceTitle,
     sourceUrl: r.sourceUrl,
+    feedKey: r.feedKey,
     liveSynced: r.liveSynced,
   }));
 
@@ -513,11 +591,12 @@ app.get("/api/analytics/compliance", async (_req, res) => {
         jurisdictionName: r.jurisdictionName,
         timeline:
           r.liveSynced && dateHint !== "Live"
-            ? `Live feed · ${dateHint}`
+            ? `Published ${dateHint}`
             : r.statusText || "Pending legislation",
         impact: r.summary,
         sourceTitle: r.sourceTitle,
         sourceUrl: r.sourceUrl,
+        feedKey: r.feedKey,
         liveSynced: r.liveSynced,
       };
     }),
@@ -834,6 +913,15 @@ app.get("/api/analytics/locations", async (_req, res) => {
   });
 
   res.json({ locations: byLocation, liveSynced, liveCount });
+});
+
+app.get("/api/sources/feed", async (req, res) => {
+  const key = String(req.query.key ?? "").trim().toLowerCase();
+  if (key !== "fedreg" && key !== "cpsc" && key !== "legistar") {
+    return res.status(400).json({ error: "Unknown source feed key" });
+  }
+  const payload = await fetchFormattedOpenFeed(key);
+  res.json(payload);
 });
 
 app.get("/api/ontology", async (_req, res) => {

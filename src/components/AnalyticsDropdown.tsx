@@ -49,6 +49,7 @@ export interface ComplianceAnalyticsData {
     summary: string;
     sourceTitle: string;
     sourceUrl: string;
+    feedKey?: "fedreg" | "cpsc" | "legistar";
   }>;
   futureOutlook: Array<{
     id: string;
@@ -58,6 +59,7 @@ export interface ComplianceAnalyticsData {
     impact: string;
     sourceTitle: string;
     sourceUrl: string;
+    feedKey?: "fedreg" | "cpsc" | "legistar";
   }>;
   activeRulesList: Array<{
     id: string;
