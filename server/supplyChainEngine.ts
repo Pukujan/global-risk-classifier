@@ -37,6 +37,10 @@ export interface AssemblyStepItem {
   locationId: string;
   locationName: string;
   detail: string;
+  partId?: string;
+  typicalLeadTime?: string;
+  keyChecks?: string[];
+  whyThisHub?: string;
 }
 
 export interface AssemblyHubScore {
@@ -178,21 +182,51 @@ const EBIKE_ASSEMBLY: AssemblyStepItem[] = [
     title: "Cell welding, BMS integration & UN 38.3 pack testing",
     locationId: "cn",
     locationName: "China / South Korea",
-    detail: "Cells are matched, spot-welded into battery modules with a BMS, sealed into packs, and certified for international transport.",
+    partId: "comp-cells",
+    typicalLeadTime: "2–3 weeks",
+    detail:
+      "Individual lithium-ion cells are voltage-matched, spot-welded with nickel busbars into modules, wired to a Battery Management System (BMS), potted inside a flame-retardant enclosure, and tested before shipping.",
+    keyChecks: [
+      "Cell internal-resistance and capacity matching to prevent imbalance",
+      "BMS overcharge, over-discharge, and thermal cut-off calibration",
+      "Mandatory UN 38.3 shock, vibration, altitude, and thermal transport tests",
+    ],
+    whyThisHub:
+      "Over 80% of global lithium-ion cell lines and pack integrators cluster in China and South Korea, keeping cell matching tight and transport certification fast.",
   },
   {
     step: 2,
     title: "Hydroforming, frame welding & wheel sub-assembly",
     locationId: "vn",
     locationName: "Vietnam / Taiwan",
-    detail: "Aluminum frames are TIG-welded, heat-treated, painted, and pre-kitted with forks, brakes, and drivetrain mounts.",
+    partId: "comp-frame",
+    typicalLeadTime: "2–4 weeks",
+    detail:
+      "6061 aluminum tubes are hydroformed, TIG-welded on precision jigs, T6 heat-treated for strength, powder-coated, and pre-kitted with forks, wheels, and hydraulic brake mounts.",
+    keyChecks: [
+      "Weld alignment and fatigue load testing (ISO 4210 frame safety)",
+      "Heat-treatment hardness verification and corrosion salt-spray check",
+      "Fork steering-tube torque and hydraulic brake pressure leak tests",
+    ],
+    whyThisHub:
+      "Taiwan holds the deepest precision frame engineering expertise, while Vietnam pairs mature OEM welding lines with lower labor costs and avoidance of China Section 301 tariffs.",
   },
   {
     step: 3,
     title: "Final mechanical & electrical assembly + UL 2849 system sign-off",
     locationId: "mx",
     locationName: "Mexico / Vietnam",
-    detail: "Motor, controller, charger, and battery pack are mated onto the frame, tested as one complete UL 2849 system, and packed for U.S. shipment.",
+    partId: "comp-motor",
+    typicalLeadTime: "5–10 days",
+    detail:
+      "The hub motor, controller, wiring harness, charger, and battery pack are mated onto the painted frame, flashed with firmware, tested together as one complete electrical system, and boxed for retail delivery.",
+    keyChecks: [
+      "Complete electrical system UL 2849 certification covering bike, pack, and charger together",
+      "Dynamometer torque, speed-class limiter, and braking cut-off verification",
+      "Retail safety labeling, serial tracking, and Class 9 hazmat outer packaging",
+    ],
+    whyThisHub:
+      "Running final assembly in Mexico (for USMCA) or Vietnam establishes clean country-of-origin outside China tariffs and cuts final trucking to U.S. warehouses to under a week from Mexico.",
   },
 ];
 
@@ -333,21 +367,51 @@ const SEMI_ASSEMBLY: AssemblyStepItem[] = [
     title: "Wafer fabrication & die singulation",
     locationId: "tw",
     locationName: "Taiwan (Hsinchu / Tainan)",
-    detail: "Silicon wafers undergo lithography, etching, and wafer probe testing under Taiwan MOEA export controls.",
+    partId: "comp-wafer",
+    typicalLeadTime: "8–12 weeks",
+    detail:
+      "Ultra-pure 300mm silicon wafers run through EUV lithography, deposition, and etching across hundreds of cleanroom steps before wafer probing and laser dicing into individual logic dies.",
+    keyChecks: [
+      "Wafer-level electrical probe yield and defect-density metrology",
+      "Taiwan MOEA Strategic High-Tech Commodity (SHTC) export screening",
+      "U.S. BIS performance-density threshold classification (ECCN 3A090)",
+    ],
+    whyThisHub:
+      "Taiwan's leading-edge foundries combine the highest sub-5nm logic yields with mature EUV cleanroom supply chains.",
   },
   {
     step: 2,
     title: "OSAT packaging, HBM stacking & burn-in test",
     locationId: "my",
     locationName: "Malaysia (Penang) / Singapore",
-    detail: "Logic dies and memory stacks are bonded onto ABF substrates, encapsulated, and thermally tested outside mainland China.",
+    partId: "comp-osat",
+    typicalLeadTime: "2–4 weeks",
+    detail:
+      "Known-good logic dies and High-Bandwidth Memory (HBM) stacks are bonded onto ABF substrates, underfilled, lidded with heat spreaders, and stressed under elevated heat and voltage.",
+    keyChecks: [
+      "X-ray solder-bump inspection and high-speed signal-integrity validation",
+      "Thermal burn-in stress testing to catch early infant-mortality failures",
+      "Clean substantial-transformation origin records outside China export bottlenecks",
+    ],
+    whyThisHub:
+      "Penang and Singapore provide world-class OSAT packaging and test capacity while avoiding mainland China dual-use bottlenecks and U.S. Section 301 tariffs.",
   },
   {
     step: 3,
     title: "SMT board assembly & final enclosure integration",
     locationId: "mx",
     locationName: "Mexico (Guadalajara) / Vietnam",
-    detail: "Packaged chips are mounted onto multi-layer PCBs with power and thermal hardware, then shipped into U.S. markets under clean origin rules.",
+    partId: "comp-pcb",
+    typicalLeadTime: "1–2 weeks",
+    detail:
+      "Packaged chips, voltage regulators, connectors, and heatsinks are surface-mounted onto multi-layer PCBs, flashed with signed firmware, and validated inside server or device enclosures.",
+    keyChecks: [
+      "Automated optical inspection (AOI), flying-probe, and full load thermal testing",
+      "FCC / CE electromagnetic compatibility and RoHS material compliance",
+      "End-user compliance screening and USMCA origin documentation",
+    ],
+    whyThisHub:
+      "Guadalajara sits right next to U.S. data-center corridors with 3–6 day land transit and low USMCA duties for final electronics integration.",
   },
 ];
 
@@ -517,21 +581,42 @@ export function analyzeSupplyChain(params: {
           title: `Component fabrication & SMT board testing for ${label}`,
           locationId: "tw",
           locationName: "Taiwan / Malaysia",
+          partId: "part-electronics",
+          typicalLeadTime: "2–3 weeks",
           detail: "Control boards, sensors, and power modules undergo functional test and firmware burn-in prior to kitting.",
+          keyChecks: [
+            "Automated optical inspection and in-circuit electrical testing",
+            "Firmware flashing and wireless/sensor calibration checks",
+          ],
+          whyThisHub: "Taiwan and Malaysia pair dense electronics suppliers with clean U.S. tariff treatment.",
         },
         {
           step: 2,
           title: "Structural housing & sub-assembly integration",
           locationId: "vn",
           locationName: "Vietnam / Mexico",
+          partId: "part-chassis",
+          typicalLeadTime: "1–2 weeks",
           detail: "Mechanical chassis, actuators, and wiring harnesses are assembled and sealed to IP environmental ratings.",
+          keyChecks: [
+            "Mechanical fit, fastener torque, and vibration durability verification",
+            "Ingress protection (dust/water sealing) and thermal dissipation check",
+          ],
+          whyThisHub: "Vietnam and Mexico offer competitive enclosure tooling and sub-assembly outside China Section 301 duties.",
         },
         {
           step: 3,
           title: "Final QA, compliance labeling & export packing",
           locationId: "vn",
           locationName: "Vietnam / Mexico",
+          partId: "part-power",
+          typicalLeadTime: "5–7 days",
           detail: "Finished units pass electrical safety, RF/FCC, and shipping safety sign-off before entering target markets.",
+          keyChecks: [
+            "End-of-line functional burn-in and safety certification marking check",
+            "Battery transport paperwork (UN 38.3) and destination customs packing",
+          ],
+          whyThisHub: "Finalizing assembly in Vietnam or Mexico keeps country-of-origin clean and trims shipping time into North America.",
         },
       ],
       hubComparisons: EBIKE_HUBS,
@@ -606,7 +691,11 @@ export async function analyzeSupplyChainDynamic(params: {
           title: "Step title",
           locationId: "cn",
           locationName: "China / Taiwan",
+          partId: "part-1",
+          typicalLeadTime: "1–2 weeks",
           detail: "One crisp sentence on what happens in this stage.",
+          keyChecks: ["Key safety or QA check 1", "Key check 2"],
+          whyThisHub: "Short sentence explaining why this hub is chosen.",
         },
       ],
       hubComparisons: [
@@ -719,12 +808,31 @@ export async function analyzeSupplyChainDynamic(params: {
     const rawSteps = Array.isArray(parsed.assemblySteps) ? parsed.assemblySteps : [];
     const assemblySteps: AssemblyStepItem[] = rawSteps.slice(0, 4).map((s, idx) => {
       const so = (s ?? {}) as Record<string, unknown>;
+      const checks = Array.isArray(so.keyChecks)
+        ? so.keyChecks.map((x) => String(x).trim()).filter(Boolean).slice(0, 3)
+        : [];
+      const linkedPart =
+        typeof so.partId === "string" && components.some((c) => c.id === so.partId)
+          ? so.partId
+          : components[idx % Math.max(1, components.length)]?.id;
       return {
         step: idx + 1,
         title: String(so.title ?? `Stage ${idx + 1}`),
         locationId: safeOriginId(so.locationId, "vn"),
         locationName: String(so.locationName ?? "Regional hub"),
         detail: String(so.detail ?? ""),
+        partId: linkedPart,
+        typicalLeadTime: String(so.typicalLeadTime ?? "1–2 weeks"),
+        keyChecks:
+          checks.length > 0
+            ? checks
+            : [
+                "Incoming component tolerances and material verification",
+                "End-of-stage functional and safety quality check",
+              ],
+        whyThisHub:
+          String(so.whyThisHub ?? "").trim() ||
+          `${String(so.locationName ?? "This hub")} offers an established supplier cluster for this manufacturing stage.`,
       };
     });
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { ArrowLeftRight, Expand, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
 import type {
   ComponentOriginItem,
   HoloPartShape,
@@ -373,6 +373,7 @@ export function BlueprintWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"parts" | "assembly">("parts");
+  const [expandedStep, setExpandedStep] = useState<number | null>(null);
   const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
   const [mobileEdge, setMobileEdge] = useState<"bottom" | "top">("bottom");
   const [hubModeByPart, setHubModeByPart] = useState<
@@ -1214,33 +1215,156 @@ export function BlueprintWorkspace({
             )}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-3.5 grid gap-3 content-start">
-            {assemblySteps.map((st) => (
-              <div
-                key={st.step}
-                className="rounded-[10px] border border-[#94C5E8]/18 bg-[#0D1924]/75 p-3 grid gap-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-code text-[11px] font-semibold text-[#00F59B]">
-                    Step {st.step}
-                  </span>
+          <div className="flex-1 overflow-y-auto p-3.5 grid gap-2.5 content-start">
+            {assemblySteps.map((st, idx) => {
+              const isOpen = expandedStep === st.step;
+              const linkedPart = st.partId
+                ? components.find((c) => c.id === st.partId) ?? null
+                : null;
+              return (
+                <div
+                  key={st.step}
+                  className={`rounded-[10px] border transition-colors ${
+                    isOpen
+                      ? "border-[#00F59B]/60 bg-[#0A1D28]"
+                      : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
+                  }`}
+                >
                   <button
                     type="button"
-                    onClick={() => onLocateOrigin(st.locationId)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/40 bg-[#0C2A3E] text-[#BAE6FD] text-[11px] font-semibold cursor-pointer hover:border-[#00F59B]"
+                    aria-expanded={isOpen}
+                    onClick={() => {
+                      const nextOpen = isOpen ? null : st.step;
+                      setExpandedStep(nextOpen);
+                      if (nextOpen !== null) {
+                        if (st.partId) setSelectedId(st.partId);
+                        // Visually animate the 3D hologram to mirror the assembly stage
+                        if (idx === assemblySteps.length - 1) {
+                          setExplodeFactor(0.08);
+                        } else if (idx === 0) {
+                          setExplodeFactor(1.0);
+                        } else {
+                          setExplodeFactor(0.55);
+                        }
+                      }
+                    }}
+                    className="w-full text-left p-3 grid gap-1.5 cursor-pointer"
                   >
-                    <MapPin size={10} />
-                    <span>{st.locationName}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-code text-[11px] font-semibold text-[#00F59B]">
+                          Step {st.step}
+                        </span>
+                        {st.typicalLeadTime && (
+                          <span className="inline-flex items-center gap-1 font-mono-code text-[10px] text-[#90A8BC]">
+                            <Clock size={10} />
+                            <span>{st.typicalLeadTime}</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/85 text-[#BAE6FD] text-[10px] font-semibold">
+                          <MapPin size={10} />
+                          <span>{st.locationName}</span>
+                        </span>
+                        <span className="text-[#90A8BC]">
+                          {isOpen ? (
+                            <ChevronDown size={14} className="text-[#00F59B]" />
+                          ) : (
+                            <ChevronRight size={14} />
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                      {st.title}
+                    </div>
+                    {!isOpen && (
+                      <div className="text-xs text-[#90A8BC] leading-relaxed line-clamp-2">
+                        {st.detail}
+                      </div>
+                    )}
                   </button>
+
+                  {isOpen && (
+                    <div className="px-3 pb-3 pt-2 border-t border-[#94C5E8]/14 grid gap-3 fade-slide-in">
+                      <p className="m-0 text-xs text-[#D3E3F0] leading-relaxed">
+                        {st.detail}
+                      </p>
+
+                      {st.keyChecks && st.keyChecks.length > 0 && (
+                        <div className="grid gap-1.5">
+                          <span className="text-[11px] font-semibold text-[#38BDF8]">
+                            Key tests &amp; checks
+                          </span>
+                          <div className="grid gap-1">
+                            {st.keyChecks.map((chk, cIdx) => (
+                              <div
+                                key={cIdx}
+                                className="flex items-start gap-1.5 text-xs text-[#C2D6E6] leading-snug"
+                              >
+                                <CheckCircle2
+                                  size={12}
+                                  className="text-[#00F59B] shrink-0 mt-0.5"
+                                />
+                                <span>{chk}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {st.whyThisHub && (
+                        <div className="rounded-[7px] border border-[#94C5E8]/16 bg-[#04080B]/70 px-2.5 py-2 grid gap-0.5">
+                          <span className="text-[10px] font-semibold text-[#90A8BC]">
+                            Why {st.locationName}
+                          </span>
+                          <span className="text-xs text-[#C2D6E6] leading-relaxed">
+                            {st.whyThisHub}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {linkedPart && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedId(linkedPart.id);
+                              setInspectorTab("parts");
+                            }}
+                            className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Layers size={11} />
+                            <span>Inspect {linkedPart.component.split("&")[0].trim()}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onLocateOrigin(st.locationId)}
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MapPin size={11} />
+                          <span>Show on Globe</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskAboutPart(
+                              `Explain Step ${st.step} ("${st.title}") for manufacturing ${supplyChain?.productCategory ?? "this product"} in ${st.locationName}: walk through the factory process, required safety tests, typical lead times, common failure points, and cost tradeoffs in plain English.`
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MessageSquare size={11} />
+                          <span>Learn more in Chat</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="text-xs font-semibold text-[#EBF4FA]">
-                  {st.title}
-                </div>
-                <div className="text-xs text-[#90A8BC] leading-relaxed">
-                  {st.detail}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         </SpatialPanelHost>
