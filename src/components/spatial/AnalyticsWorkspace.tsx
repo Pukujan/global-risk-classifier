@@ -105,7 +105,7 @@ export function AnalyticsWorkspace({
             ? "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery"
             : feedKey === "cpsc"
             ? "https://www.cpsc.gov/Recalls"
-            : "https://legistar.council.nyc.gov/Legislation.aspx",
+            : "https://council.nyc.gov/legislation/",
         items: [],
       });
     } finally {

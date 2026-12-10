@@ -115,9 +115,8 @@ export const SEED_REGULATORY_RECORDS: RawRegulatoryRecord[] = [
     summary:
       "Proposed NYC bill expanding restrictions on uncertified micromobility batteries and increasing civil penalties; tracked separately for supplier planning.",
     nextAction: "Monitor committee vote; audit exposed SKUs and supplier certification lead times.",
-    sourceTitle: "NYC Council Legistar · Int. 1189-2026",
-    sourceUrl:
-      "https://nyc.csv.legistar.com/LegislationDetail.aspx?GUID=4C899EDE-4218-4EB2-B5C5-91F3CA85D99F&ID=8320350",
+    sourceTitle: "New York City Council · Legislation Portal (Int. 1189-2026)",
+    sourceUrl: "https://council.nyc.gov/legislation/",
     publisher: "New York City Council",
     quote:
       "Int. 1189-2026 proposes broader restrictions on unsafe lithium-ion devices and increased enforcement penalties.",
@@ -351,7 +350,7 @@ export const SEED_REGULATORY_RECORDS: RawRegulatoryRecord[] = [
       "Texas has no state-specific UL 2271/UL 2849 retail mandate, so federal DOT/PHMSA UN 38.3 lithium-ion transport testing governs shipping into the state.",
     nextAction: "Attach UN 38.3 lithium-ion transport test summary for shipping compliance.",
     sourceTitle: "U.S. DOT PHMSA · Lithium Battery Transport (49 CFR / UN 38.3)",
-    sourceUrl: "https://www.phmsa.dot.gov/lithium-batteries",
+    sourceUrl: "https://www.phmsa.dot.gov/lithiumbatteries",
     publisher: "U.S. DOT PHMSA",
     quote:
       "Lithium-ion cells and batteries offered for transport must pass UN 38.3 test criteria and maintain test summaries.",
@@ -525,7 +524,7 @@ export const SEED_REGULATORY_RECORDS: RawRegulatoryRecord[] = [
       "Advanced compute integrated circuits above EAR performance thresholds require ECCN classification (3A090/4A090), end-user screening, and BIS export authorization for covered destinations.",
     nextAction: "Confirm ECCN classification, run denied-party screening, and attach BIS license or License Exception (e.g., NAC/ACA).",
     sourceTitle: "U.S. Bureau of Industry & Security · Advanced Computing Rules",
-    sourceUrl: "https://www.bis.gov/regulations",
+    sourceUrl: "https://www.bis.gov/",
     publisher: "U.S. Department of Commerce BIS",
     quote:
       "Advanced computing items and semiconductor manufacturing equipment require export licenses or verified exceptions depending on destination and end-user.",
@@ -728,7 +727,8 @@ export const SEED_REGULATORY_RECORDS: RawRegulatoryRecord[] = [
       "Singapore requires a Strategic Goods Control (STGC) permit for export, transshipment, or transit of controlled high-performance integrated circuits and encryption chips.",
     nextAction: "File TradeNet Strategic Goods permit and confirm end-user compliance.",
     sourceTitle: "Singapore Customs · Strategic Goods Control",
-    sourceUrl: "https://www.customs.gov.sg/businesses/strategic-goods-control/",
+    sourceUrl:
+      "https://www.customs.gov.sg/permits-and-licences/trade-controls-and-prohibitions/strategic-goods-control/strategic-goods-control-overview/",
     publisher: "Singapore Customs",
     quote:
       "Any export, transshipment, or transit of listed strategic semiconductor goods requires a valid Strategic Goods permit.",

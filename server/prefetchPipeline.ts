@@ -74,7 +74,7 @@ export const OFFICIAL_SOURCE_REGISTRY: OfficialSourceTarget[] = [
     parentJurisdictionId: "nys",
     title: "NYC Council Legistar · Battery & Micromobility Legislation",
     url: "https://webapi.legistar.com/v1/nyc/matters?$filter=substringof('battery',MatterTitle)&$top=5&$orderby=MatterLastModifiedUtc%20desc",
-    webUrl: "https://legistar.council.nyc.gov/Legislation.aspx",
+    webUrl: "https://council.nyc.gov/legislation/",
     feedType: "open_api",
     publisher: "New York City Council",
     kind: "pending_bill",
@@ -192,7 +192,7 @@ export async function fetchFormattedOpenFeed(
       ? "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery"
       : feedKey === "cpsc"
       ? "https://www.cpsc.gov/Recalls"
-      : "https://legistar.council.nyc.gov/Legislation.aspx");
+      : "https://council.nyc.gov/legislation/");
   const feedTitle = target?.title ?? "Official Public Feed";
 
   const controller = new AbortController();

@@ -289,12 +289,13 @@ function sanitizeLiveSource(params: {
     sourceUrl = "https://www.cpsc.gov/Recalls";
     sourceTitle = "U.S. CPSC Recalls";
   } else if (
-    lowerUrl.includes("webapi.legistar.com") ||
+    lowerUrl.includes("legistar.com") ||
+    lowerUrl.includes("legistar.council.nyc.gov") ||
     lowerId.includes("legistar-api")
   ) {
     feedKey = "legistar";
-    sourceUrl = "https://legistar.council.nyc.gov/Legislation.aspx";
-    sourceTitle = "NYC Council Legistar";
+    sourceUrl = "https://council.nyc.gov/legislation/";
+    sourceTitle = "New York City Council Legislation";
   }
 
   // Replace raw API / "(Live Snapshot)" titles with the real human headline from the feed
