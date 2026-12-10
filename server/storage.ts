@@ -176,6 +176,21 @@ export class OctoStorageAdapter {
     ]);
   }
 
+  async deleteSession(sessionId: string): Promise<void> {
+    const mode = await this.init();
+    if (mode === "octo-postgres") {
+      await this.client.querySql("DELETE FROM chat_messages WHERE session_id = $1", [sessionId]);
+      await this.client.querySql("DELETE FROM chat_sessions WHERE id = $1", [sessionId]);
+      return;
+    }
+    await this.client.queryGraph(
+      `DELETE VERTEX AppMessage WHERE sessionId = '${sqlEscape(sessionId)}'`
+    );
+    await this.client.queryGraph(
+      `DELETE VERTEX AppSession WHERE key = '${sqlEscape(sessionId)}'`
+    );
+  }
+
   // ---------- Messages ----------
 
   async listMessages(sessionId: string): Promise<ChatMessage[]> {

@@ -16,6 +16,7 @@ export type AppView =
 
 export type AppOverlay =
   | "none"
+  | "examples"
   | "product"
   | "route"
   | "analytics"
@@ -140,6 +141,7 @@ export type AppMachineEvent =
   | {
       type: "APPLY_CHAT_ACTIONS";
       setStops?: RouteStop[];
+      setProducts?: ProductSpec[];
       focusLocationId?: string | null;
       openView?: "panel_chat" | "fullscreen_chat";
     }
@@ -351,6 +353,10 @@ export const appMachine = setup({
         routeStops: event.setStops
           ? dedupeStops(event.setStops)
           : context.routeStops,
+        selectedProducts:
+          event.setProducts && event.setProducts.length > 0
+            ? event.setProducts
+            : context.selectedProducts,
         previewStops: event.setStops ? null : context.previewStops,
         focusLocationId:
           event.focusLocationId !== undefined

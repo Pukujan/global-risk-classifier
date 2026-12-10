@@ -6,9 +6,7 @@ import {
   AlertTriangle,
   ArrowUp,
   CalendarClock,
-  Check,
   ChevronDown,
-  ChevronRight,
   ExternalLink,
   GitBranch,
   Globe,
@@ -19,6 +17,7 @@ import {
   Play,
   Plus,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -44,8 +43,9 @@ import {
   UpcomingLawsCard,
 } from "./components/DynamicGuideCards.js";
 import type { LocationAnalyticsItem } from "./components/FullScreenGlobe.js";
-import { ProductSvgIcon } from "./components/ProductIcons.js";
+import { ProjectChatDrawer } from "./components/ProjectChatDrawer.js";
 import { RichAnswerText } from "./components/RichAnswerText.js";
+import { SpatialHarnessOverlay } from "./components/SpatialHarnessOverlay.js";
 import { VisualBlockView } from "./components/VisualBlocks.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
@@ -112,6 +112,37 @@ interface FollowUpTurn {
   alternativesLoading?: boolean;
   alternativesError?: string;
 }
+
+const EXAMPLE_PROMPTS: Array<{
+  id: string;
+  label: string;
+  prompt: string;
+}> = [
+  {
+    id: "ex-silicon-usa",
+    label: "Taiwan silicon chips + China hardware → USA assembly",
+    prompt:
+      "I want to start a company that sources silicon chips from Taiwan, combines them with hardware from China, and sells in the USA. Where is the most cost-efficient mass assembly hub and what rules apply?",
+  },
+  {
+    id: "ex-ebike-us-states",
+    label: "Build & sell e-bikes across multiple US states",
+    prompt:
+      "Best pipeline if I want to build and sell e-bikes in the USA across multiple states?",
+  },
+  {
+    id: "ex-battery-eu",
+    label: "Compare battery packs in Germany vs France",
+    prompt:
+      "Compare selling standalone lithium-ion battery packs in Germany vs France.",
+  },
+  {
+    id: "ex-chips-uae",
+    label: "AI compute chips: Taiwan → Japan → UAE",
+    prompt:
+      "Walk through export and transit rules for shipping AI compute chips from Taiwan through Japan to the UAE.",
+  },
+];
 
 const ROUTE_PRESETS: Array<{
   id: string;
@@ -366,8 +397,8 @@ export default function App() {
   const [locationQuestion, setLocationQuestion] = useState("");
   const [omniboxInput, setOmniboxInput] = useState("");
   const [omniboxFocused, setOmniboxFocused] = useState(false);
-  const [customItemInput, setCustomItemInput] = useState("");
   const [placeSearchInput, setPlaceSearchInput] = useState("");
+  const [shareCopied, setShareCopied] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
   const [busyQuery, setBusyQuery] = useState(false);
   const [walkStops, setWalkStops] = useState<GraphWalkStopItem[]>([]);
@@ -467,7 +498,8 @@ export default function App() {
     const onDocMouseDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (
-        (overlay === "product" ||
+        (overlay === "examples" ||
+          overlay === "product" ||
           overlay === "route" ||
           overlay === "analytics") &&
         topClusterRef.current &&
@@ -511,12 +543,6 @@ export default function App() {
         : [buildProductSpec(STARTER_PRODUCTS[0], facts.salesChannel)],
     [selectedProducts, facts.salesChannel]
   );
-
-  const productTriggerLabel = useMemo(() => {
-    if (selectedProducts.length === 0) return "Product";
-    if (selectedProducts.length === 1) return selectedProducts[0].name;
-    return `${selectedProducts[0].name} +${selectedProducts.length - 1}`;
-  }, [selectedProducts]);
 
   const routeTriggerLabel = useMemo(() => {
     if (routeStops.length === 0) return "Route";
@@ -671,12 +697,37 @@ export default function App() {
     }
   };
 
-  const handleAddCustomProduct = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = customItemInput.trim();
-    if (!name) return;
-    send({ type: "ADD_CUSTOM_PRODUCT", name });
-    setCustomItemInput("");
+  const handleDeleteSession = async (sessionId: string) => {
+    await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    if (activeSessionId === sessionId) {
+      setActiveSessionId(null);
+      setFollowUps([]);
+    }
+    queryClient.invalidateQueries({ queryKey: ["sessions"] });
+  };
+
+  const handleCopyShareBrief = async () => {
+    const latest = [...followUps].reverse().find((t) => t.answer);
+    const routeLine = routeStops
+      .map((s) => `${byId.get(s.id)?.name.split(",")[0] ?? s.id} (${ROLE_SLAB[s.role].label})`)
+      .join(" -> ");
+    const brief = [
+      `Spatial Research Brief — ${effectiveProducts.map((p) => p.name).join(", ")}`,
+      `Route: ${routeLine}`,
+      latest?.answer ? `\n${latest.answer}` : "",
+      latest?.sources?.length
+        ? `\nSources:\n${latest.sources.map((s) => `- ${s.title}: ${s.url}`).join("\n")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(brief);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
   };
 
   const handleAsk = async (
@@ -741,26 +792,36 @@ export default function App() {
         reports?: MarketAssessmentReport[];
         normalizedStops?: RouteStop[];
         stopsInferred?: boolean;
+        productsInferred?: boolean;
+        effectiveProducts?: ProductSpec[];
         uiActions?: {
           setStops?: RouteStop[];
+          setProducts?: ProductSpec[];
           focusLocationId?: string | null;
         };
       };
 
-      // Chat engine drives XState live for globe route & camera visual feedback
+      // Chat engine drives XState live for globe route, product & camera visual feedback
       const nextStops =
         json.uiActions?.setStops ??
         (json.stopsInferred && json.normalizedStops
           ? json.normalizedStops
           : undefined);
+      const nextProducts =
+        json.uiActions?.setProducts ??
+        (json.productsInferred && json.effectiveProducts
+          ? json.effectiveProducts
+          : undefined);
       const nextFocus = json.uiActions?.focusLocationId;
-      if (nextStops || nextFocus !== undefined) {
+      if (nextStops || nextProducts || nextFocus !== undefined) {
         send({
           type: "APPLY_CHAT_ACTIONS",
           setStops: nextStops,
+          setProducts: nextProducts,
           focusLocationId: nextFocus,
         });
       }
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
 
       setFollowUps((prev) => [
         ...prev.map((turn) => ({ ...turn, folded: true })),
@@ -1004,7 +1065,7 @@ export default function App() {
         onSelectLocation={handleSelectLocationOnGlobe}
       />
 
-      {/* ONE Consolidated Top-Left Floating Control Bar (No 4-Corner Scatter) */}
+      {/* ONE Consolidated Top-Left Floating Control Bar (Chat is Authoritative) */}
       {!isFullscreen && (
         <div
           ref={topClusterRef}
@@ -1027,17 +1088,18 @@ export default function App() {
 
             <button
               type="button"
-              aria-expanded={overlay === "product"}
+              aria-expanded={overlay === "examples"}
               onClick={() =>
-                send({ type: "TOGGLE_OVERLAY", overlay: "product" })
+                send({ type: "TOGGLE_OVERLAY", overlay: "examples" })
               }
-              className={`h-[40px] px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-[2px_2px_0_rgba(17,17,16,0.16)] transition-colors max-w-[160px] sm:max-w-[200px] ${
-                overlay === "product"
+              className={`h-[40px] px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-[2px_2px_0_rgba(17,17,16,0.16)] transition-colors ${
+                overlay === "examples"
                   ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
                   : "bg-[#FAF9F6] text-[#111110] border-[#111110]/22 hover:bg-[#F1EFE9]"
               }`}
             >
-              <span className="truncate">{productTriggerLabel}</span>
+              <Sparkles size={14} />
+              <span>Examples</span>
               <ChevronDown size={14} className="shrink-0" />
             </button>
 
@@ -1075,94 +1137,22 @@ export default function App() {
             </button>
           </div>
 
-          {/* Product Dropdown */}
-          {overlay === "product" && (
-            <div className="mt-2 w-[390px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.16)] p-3 grid gap-2.5 fade-slide-in">
-              <div className="grid grid-cols-2 gap-2">
-                {STARTER_PRODUCTS.map((tpl) => {
-                  const active = selectedProducts.some(
-                    (p) => p.type === tpl.type
-                  );
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() =>
-                        send({ type: "TOGGLE_PRODUCT", template: tpl })
-                      }
-                      className={`p-2.5 rounded-[8px] border-[1.5px] text-left flex items-center gap-2 cursor-pointer transition-colors relative ${
-                        active
-                          ? "border-[#0B4F3A] bg-[#D7ECE2] text-[#083D2C]"
-                          : "border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9]"
-                      }`}
-                    >
-                      <span className="shrink-0">
-                        <ProductSvgIcon type={tpl.type} />
-                      </span>
-                      <span className="text-xs font-semibold leading-tight flex-1">
-                        {tpl.name}
-                      </span>
-                      {active && <Check size={13} strokeWidth={2.5} />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {selectedProducts.some((p) => p.type === "custom") && (
-                <div className="flex flex-wrap gap-1.5">
-                  {selectedProducts
-                    .filter((p) => p.type === "custom")
-                    .map((p) => (
-                      <span
-                        key={p.id}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border border-[#083D2C]/25 bg-[#D7ECE2] text-xs font-semibold text-[#083D2C]"
-                      >
-                        <span>{p.name}</span>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${p.name}`}
-                          onClick={() =>
-                            send({ type: "REMOVE_PRODUCT", id: p.id })
-                          }
-                          className="cursor-pointer hover:opacity-70"
-                        >
-                          <X size={12} />
-                        </button>
-                      </span>
-                    ))}
-                </div>
-              )}
-
-              <form
-                onSubmit={handleAddCustomProduct}
-                className="flex items-center gap-1.5 pt-1 border-t border-[#111110]/12"
-              >
-                <div className="relative flex-1 min-w-0">
-                  <input
-                    id="custom-product-input"
-                    value={customItemInput}
-                    onChange={(e) => setCustomItemInput(e.target.value)}
-                    placeholder=" "
-                    aria-label="Custom item"
-                    className="peer w-full h-9 rounded-[8px] border-[1.5px] border-[#111110]/20 bg-[#FAF9F6] px-2.5 text-xs text-[#111110] outline-none focus:border-[#0B4F3A]"
-                  />
-                  <label
-                    htmlFor="custom-product-input"
-                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
-                  >
-                    Custom item
-                  </label>
-                </div>
-                <Button
-                  type="submit"
-                  variant="brand"
-                  size="sm"
-                  disabled={!customItemInput.trim()}
+          {/* Examples Dropdown (Cached starter research prompts) */}
+          {overlay === "examples" && (
+            <div className="mt-2 w-[390px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.16)] p-2 grid gap-1.5 fade-slide-in">
+              {EXAMPLE_PROMPTS.map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => {
+                    send({ type: "CLOSE_OVERLAY" });
+                    handleAsk("llm", ex.prompt);
+                  }}
+                  className="w-full px-3 py-2.5 rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] hover:bg-[#D7ECE2] hover:border-[#083D2C]/30 text-left text-xs font-medium text-[#111110] cursor-pointer transition-colors"
                 >
-                  <Plus size={13} />
-                  <span>Add</span>
-                </Button>
-              </form>
+                  {ex.label}
+                </button>
+              ))}
             </div>
           )}
 
@@ -2043,80 +2033,39 @@ export default function App() {
         />
       )}
 
-      {/* Slide-Over Saved Guides Drawer (Anchored Left beside Top-Left Bar) */}
+      {/* Draggable Iron Man Holographic Spatial Nodes & Live Charts */}
+      {!isFullscreen && (
+        <SpatialHarnessOverlay
+          routeStops={routeStops}
+          products={effectiveProducts}
+          byId={byId}
+          metricsById={metricsById}
+          focusLocationId={focusLocationId}
+          onFocusLocation={(id) =>
+            send({ type: "FOCUS_LOCATION", locationId: id })
+          }
+          onSelectLocation={handleSelectLocationOnGlobe}
+          onCopyShareBrief={handleCopyShareBrief}
+          shareCopied={shareCopied}
+        />
+      )}
+
+      {/* Project-Grouped Chat Drawer with Cleanup & Shareable Brief */}
       {overlay === "guides" && (
-        <>
-          <div
-            onClick={() => send({ type: "CLOSE_OVERLAY" })}
-            className="fixed inset-0 bg-[#111110]/35 z-40"
-          />
-          <aside className="fixed inset-y-0 left-0 w-80 max-w-[88vw] bg-[#FFFFFF] border-r-[1.5px] border-[#111110]/22 z-50 flex flex-col p-4 gap-3 shadow-xl fade-slide-in">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif-display text-2xl text-[#111110] m-0">
-                Saved guides
-              </h2>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => send({ type: "CLOSE_OVERLAY" })}
-                className="h-9 w-9 rounded-[8px] border border-[#111110]/18 bg-[#FAF9F6] flex items-center justify-center text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <Button
-              type="button"
-              variant="brand"
-              className="w-full justify-start"
-              onClick={handleStartNewGuide}
-            >
-              <Plus size={15} />
-              <span>New guide</span>
-            </Button>
-
-            <div className="flex-1 overflow-y-auto grid gap-1.5 content-start">
-              {sessions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => handleOpenSavedSession(s)}
-                  className={`w-full text-left px-3 py-2.5 rounded-[8px] text-xs font-medium truncate cursor-pointer border transition-colors ${
-                    s.id === activeSessionId
-                      ? "bg-[#D7ECE2] text-[#083D2C] border-[#083D2C]/25"
-                      : "bg-[#FAF9F6] text-[#111110] border-[#111110]/14 hover:bg-[#F1EFE9]"
-                  }`}
-                >
-                  {s.title}
-                </button>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-[#111110]/14 grid gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSourcesTab("sources");
-                  send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
-                }}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] border border-[#111110]/16 bg-[#FAF9F6] text-xs font-semibold text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
-              >
-                <span>Sources &amp; Ontology</span>
-                <ChevronRight size={14} className="text-[#3D3C38]" />
-              </button>
-              <a
-                href="/moodboard.html"
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => send({ type: "CLOSE_OVERLAY" })}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] border border-[#111110]/16 bg-[#FAF9F6] text-xs font-semibold text-[#0B4F3A] hover:bg-[#F1EFE9]"
-              >
-                <span>Brand Board</span>
-                <ExternalLink size={14} />
-              </a>
-            </div>
-          </aside>
-        </>
+        <ProjectChatDrawer
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          shareCopied={shareCopied}
+          onClose={() => send({ type: "CLOSE_OVERLAY" })}
+          onStartNew={handleStartNewGuide}
+          onOpenSession={handleOpenSavedSession}
+          onDeleteSession={handleDeleteSession}
+          onCopyShareBrief={handleCopyShareBrief}
+          onOpenOntology={() => {
+            setSourcesTab("sources");
+            send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
+          }}
+        />
       )}
 
       {/* Sources & Ontology Dialog */}

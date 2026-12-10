@@ -143,6 +143,97 @@ export function roleLabelFor(role: RouteStopRole): string {
   return "Sell here";
 }
 
+export function inferProductsFromQuestion(
+  question: string,
+  fallbackProducts: ProductSpec[],
+  salesChannel: ClarifyingFacts["salesChannel"] = "online"
+): { products: ProductSpec[]; inferred: boolean } {
+  const q = question.toLowerCase();
+
+  const mentionsChip =
+    /\b(silicon|chip|chips|semiconductor|semiconductors|gpu|gpus|processor|processors|asic|fpga|wafer|ai compute|compute chip)\b/.test(
+      q
+    );
+  const mentionsEbike =
+    /\b(e-?bike|e-?bikes|electric bike|electric bikes|micromobility|scooter)\b/.test(
+      q
+    );
+  const mentionsBattery =
+    /\b(battery|batteries|lithium|li-ion|battery pack|cells)\b/.test(q);
+  const mentionsCharger = /\b(charger|chargers|charging adapter)\b/.test(q);
+
+  const inferred: ProductSpec[] = [];
+  if (mentionsChip) {
+    inferred.push({
+      id: "prod-semiconductor",
+      name: /\bhardware\b/.test(q)
+        ? "Silicon Chips & Hardware"
+        : "AI / Compute Chip",
+      type: "semiconductor",
+      modelNumber: "CHIP-H200-ADV",
+      isStandalone: true,
+      salesChannel,
+    });
+  }
+  if (mentionsEbike) {
+    inferred.push({
+      id: "prod-ebike",
+      name: "Complete E-bike",
+      type: "ebike",
+      modelNumber: "EBK-2026",
+      isStandalone: false,
+      salesChannel,
+    });
+  }
+  if (mentionsBattery && !mentionsEbike) {
+    inferred.push({
+      id: "prod-battery",
+      name: "Battery Pack",
+      type: "replacement_battery",
+      modelNumber: "BAT-X100",
+      isStandalone: true,
+      salesChannel,
+    });
+  }
+  if (mentionsCharger) {
+    inferred.push({
+      id: "prod-charger",
+      name: "E-bike Charger",
+      type: "charger",
+      modelNumber: "CHG-42V",
+      isStandalone: true,
+      salesChannel,
+    });
+  }
+
+  if (inferred.length > 0) {
+    return { products: inferred, inferred: true };
+  }
+
+  // Detect common non-ebike hardware / electronics categories so a stale e-bike selection never hijacks them
+  const customMatch = q.match(
+    /\b(drones?|robotics?|robots?|solar panels?|smartwatch(?:es)?|wearables?|medical devices?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?)\b/
+  );
+  if (customMatch) {
+    const label =
+      customMatch[1].charAt(0).toUpperCase() + customMatch[1].slice(1);
+    return {
+      products: [
+        {
+          id: `prod-custom-${customMatch[1].replace(/\s+/g, "-")}`,
+          name: label,
+          type: "custom",
+          isStandalone: true,
+          salesChannel,
+        },
+      ],
+      inferred: true,
+    };
+  }
+
+  return { products: fallbackProducts, inferred: false };
+}
+
 export function inferStopsFromQuestion(
   question: string,
   fallbackStops: RouteStop[]
@@ -223,6 +314,16 @@ export function inferStopsFromQuestion(
       found.push({ id, pos: m.index });
     }
   }
+
+  // Catch generic USA / United States mentions if no specific US state/city was already matched
+  const hasUsStop = found.some((f) => ["nyc", "nj", "ca", "tx"].includes(f.id));
+  if (!hasUsStop) {
+    const usMatch = /\b(usa|u\.s\.a\.|u\.s\.|united states|america)\b/.exec(q);
+    if (usMatch) {
+      found.push({ id: "nyc", pos: usMatch.index });
+    }
+  }
+
   found.sort((a, b) => a.pos - b.pos);
 
   if (found.length >= 2) {
@@ -233,6 +334,10 @@ export function inferStopsFromQuestion(
         inferred: true,
       };
     }
+    const hasSupplyChainWords =
+      /\b(through|via|transit|combine|combines|hardware|assembl|factory|manufactur|route|pipeline|supply chain)\b/.test(
+        q
+      );
     return {
       stops: found.map((f, idx) => ({
         id: f.id,
@@ -241,7 +346,7 @@ export function inferStopsFromQuestion(
             ? "origin"
             : idx === found.length - 1
             ? "sell"
-            : /\b(through|via|transit)\b/.test(q)
+            : hasSupplyChainWords
             ? "transit"
             : "sell",
       })),

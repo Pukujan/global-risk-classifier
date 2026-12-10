@@ -17,6 +17,7 @@ import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
   buildVisualKnowledgeResponse,
+  inferProductsFromQuestion,
   inferStopsFromQuestion,
   normalizeRouteStops,
   orderStopsForGraphWalk,
@@ -822,6 +823,11 @@ app.patch("/api/sessions/:id", async (req, res) => {
   res.json({ session: updated });
 });
 
+app.delete("/api/sessions/:id", async (req, res) => {
+  await storage.deleteSession(req.params.id);
+  res.json({ ok: true, id: req.params.id });
+});
+
 app.post("/api/chat/intake", async (req, res) => {
   const sessionId = String(req.body?.sessionId ?? "");
   const messageText = String(req.body?.text ?? "").trim();
@@ -1110,7 +1116,9 @@ app.post("/api/chat/ask", async (req, res) => {
     return;
   }
 
-  const effectiveProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const { products: effectiveProducts, inferred: productsInferred } =
+    inferProductsFromQuestion(question, baseProducts, facts.salesChannel);
   const reports = await ensureAssessedReports({
     sessionId,
     products: effectiveProducts,
@@ -1182,7 +1190,8 @@ app.post("/api/chat/ask", async (req, res) => {
     "3. Pure knowledge only: NEVER check or ask whether the user already has certificates or licenses, NEVER say 'No verified certificate attached', '0 of X checks verified', or 'Blocking item', and NEVER add unsolicited 'Next steps' or action advice unless the user explicitly asks what to do next.",
     "4. Respect each stop's role strictly: 'Made here' only involves export controls and international shipping safety (not domestic store-shelf laws like China CCC unless they sell locally); 'Transit' only involves bonded transit or strategic-goods transshipment (not local retail rules); 'Sell here' involves local import and retail rules (and if a place isn't reviewed in our database yet, say so honestly while sharing helpful general context).",
     "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
-    "6. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
+    "6. If the user asks where to assemble, manufacture, or optimize cost/tariffs, compare concrete, realistic manufacturing hubs (such as Vietnam, Mexico, Malaysia, Taiwan, or China) and explain the tariff, export-control, and logistics trade-offs plainly.",
+    "7. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -1243,6 +1252,21 @@ app.post("/api/chat/ask", async (req, res) => {
       content: answer,
       createdAt: new Date().toISOString(),
     });
+    const existingSession = await storage.getSession(sessionId);
+    if (existingSession) {
+      const genericTitle = /^(new guide|complete e-bike|untitled session)$/i.test(
+        existingSession.title.trim()
+      );
+      const cleanTitle =
+        question.length > 54 ? `${question.slice(0, 51).trim()}...` : question;
+      await storage.saveSession({
+        ...existingSession,
+        title: genericTitle ? cleanTitle : existingSession.title,
+        selectedProduct: effectiveProducts[0] ?? existingSession.selectedProduct,
+        selectedLocations: normalizedStops.map((s) => s.id),
+        updatedAt: new Date().toISOString(),
+      });
+    }
   }
 
   let focusLocationId: string | null | undefined = undefined;
@@ -1268,10 +1292,14 @@ app.post("/api/chat/ask", async (req, res) => {
 
   const uiActions: {
     setStops?: RouteStop[];
+    setProducts?: ProductSpec[];
     focusLocationId?: string | null;
   } = {};
   if (stopsInferred) {
     uiActions.setStops = normalizedStops;
+  }
+  if (productsInferred) {
+    uiActions.setProducts = effectiveProducts;
   }
   if (focusLocationId !== undefined) {
     uiActions.focusLocationId = focusLocationId;
@@ -1288,6 +1316,8 @@ app.post("/api/chat/ask", async (req, res) => {
     reports,
     normalizedStops,
     stopsInferred,
+    productsInferred,
+    effectiveProducts,
     uiActions,
   });
 });
