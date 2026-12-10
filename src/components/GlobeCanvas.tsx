@@ -23,7 +23,7 @@ export interface GlobeCanvasProps {
   previewStops?: RouteStop[] | null;
   focusLocationId: string | null;
   metricsById?: Map<string, LocationAnalyticsItem>;
-  shift?: "none" | "left" | "right";
+  shift?: "none" | "left" | "right" | "up" | "down";
   paused?: boolean;
   gyroRef?: React.MutableRefObject<GyroState>;
   gyroEnabled?: boolean;
@@ -56,6 +56,10 @@ const ISO_TO_JURISDICTION: Record<string, string> = {
   "784": "ae",
   "682": "sa",
   "702": "sg",
+  "704": "vn",
+  "484": "mx",
+  "458": "my",
+  "356": "in",
   "826": "london",
   "124": "toronto",
 };
@@ -779,6 +783,11 @@ export function GlobeCanvas({
     const g = globeRef.current;
     if (!g) return;
     if (paused || viewMode !== "3d") {
+      try {
+        g.renderer().render(g.scene(), g.camera());
+      } catch {
+        // Ignore if renderer not yet ready
+      }
       g.pauseAnimation();
     } else {
       g.resumeAnimation();
@@ -1200,6 +1209,10 @@ export function GlobeCanvas({
             ? "lg:-translate-x-[190px]"
             : shift === "right"
             ? "lg:translate-x-[190px]"
+            : shift === "up"
+            ? "-translate-y-[22vh]"
+            : shift === "down"
+            ? "translate-y-[22vh]"
             : ""
         }`}
         style={{ touchAction: "none" }}

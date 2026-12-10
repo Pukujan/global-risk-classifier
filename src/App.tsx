@@ -430,9 +430,13 @@ export default function App() {
 
   const sourcesModalOpen = overlay === "ontology";
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
-  const globeShift: "none" | "left" | "right" =
-    isCompact || activePanel === "none" || chatFullscreen
+  const globeShift: "none" | "left" | "right" | "up" | "down" =
+    activePanel === "none" || chatFullscreen
       ? "none"
+      : isCompact
+      ? mobileEdge === "bottom"
+        ? "up"
+        : "down"
       : panelSide === "left"
       ? "right"
       : "left";
@@ -1398,11 +1402,7 @@ export default function App() {
               focusLocationId={focusLocationId}
               metricsById={metricsById}
               shift={globeShift}
-              paused={
-                overviewOpen ||
-                chatFullscreen ||
-                (isCompact && activePanel !== "none")
-              }
+              paused={overviewOpen || chatFullscreen}
               gyroRef={gyro.gyroRef}
               gyroEnabled={gyro.enabled}
               onToggleGyro={handleToggleGyro}
