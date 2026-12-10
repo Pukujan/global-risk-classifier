@@ -21,6 +21,7 @@ import {
   ExternalLink,
   Globe,
   History,
+  MapPin,
   MessageSquare,
   ShieldCheck,
   TrendingUp,
@@ -36,7 +37,6 @@ import {
   ORBIT_CYAN,
   ORBIT_DANGER,
   ORBIT_WARN,
-  Readout,
 } from "./Instruments.js";
 
 type DrillTab = "none" | "rules" | "incidents" | "upcoming" | "markets";
@@ -58,6 +58,11 @@ export function AnalyticsWorkspace({
   const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
   const [historyMode, setHistoryMode] = useState<HistoryMode>("cumulative");
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
+  const [densityView, setDensityView] = useState<
+    "none" | "rules" | "incidents" | "upcoming"
+  >("none");
+  const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
   const totals = analytics?.totals ?? {
     activeRules: 0,
@@ -78,6 +83,7 @@ export function AnalyticsWorkspace({
 
   const hubChart = (supplyChain?.hubComparisons ?? []).map((h) => ({
     name: h.name.split(" ")[0],
+    jurisdictionId: h.jurisdictionId,
     score: h.overallScore,
     tariff: h.estimatedTariffPct,
     days: h.transitDaysToUs,
@@ -85,6 +91,24 @@ export function AnalyticsWorkspace({
 
   const regionChart = analytics?.byRegion ?? [];
   const categoryChart = analytics?.byCategory ?? [];
+
+  const categoryTypeMap: Record<string, string> = {
+    "E-bike": "ebike",
+    Battery: "replacement_battery",
+    Charger: "charger",
+    Chip: "semiconductor",
+  };
+
+  const filteredDensityRules = (analytics?.activeRulesList ?? []).filter((r) => {
+    if (selectedRegion && r.region && r.region !== selectedRegion) return false;
+    if (selectedCategory) {
+      const targetType = categoryTypeMap[selectedCategory];
+      if (targetType && r.productTypes && !r.productTypes.includes(targetType)) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   const kpiCards: Array<{
     id: Exclude<DrillTab, "none">;
@@ -693,12 +717,26 @@ export function AnalyticsWorkspace({
                       name="Overall Score"
                       fill={ORBIT_ACCENT}
                       radius={[4, 4, 0, 0]}
+                      cursor="pointer"
+                      onClick={(barData) => {
+                        const jId = (
+                          barData as unknown as { jurisdictionId?: string }
+                        )?.jurisdictionId;
+                        if (jId) onLocateOrigin(jId);
+                      }}
                     />
                     <Bar
                       dataKey="tariff"
                       name="Est. Tariff %"
                       fill={ORBIT_WARN}
                       radius={[4, 4, 0, 0]}
+                      cursor="pointer"
+                      onClick={(barData) => {
+                        const jId = (
+                          barData as unknown as { jurisdictionId?: string }
+                        )?.jurisdictionId;
+                        if (jId) onLocateOrigin(jId);
+                      }}
                     />
                   </BarChart>
                 </ResponsiveContainer>
@@ -726,85 +764,383 @@ export function AnalyticsWorkspace({
           </section>
 
           <section className="rounded-[12px] spatial-glass p-4 grid gap-3 content-start">
-            <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
-              Global Regulatory Density
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
+                Global Regulatory Density
+              </h2>
+              {(selectedRegion || selectedCategory || densityView !== "none") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRegion(null);
+                    setSelectedCategory(null);
+                    setDensityView("none");
+                  }}
+                  className="text-[11px] font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                >
+                  Clear filter
+                </button>
+              )}
+            </div>
 
-            <div className="flex items-start justify-around py-1">
-              <MetricGauge
-                value={totals.activeRules}
-                max={Math.max(30, totals.activeRules)}
-                label="Active rules"
-                tone="accent"
-                size={90}
-              />
-              <MetricGauge
-                value={totals.incidents}
-                max={Math.max(10, totals.incidents)}
-                label="Live recalls"
-                tone="danger"
-                size={90}
-              />
-              <MetricGauge
-                value={totals.upcoming}
-                max={Math.max(10, totals.upcoming)}
-                label="Upcoming"
-                tone="warn"
-                size={90}
-              />
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                aria-pressed={densityView === "rules"}
+                onClick={() =>
+                  setDensityView((prev) =>
+                    prev === "rules" && !selectedRegion && !selectedCategory
+                      ? "none"
+                      : "rules"
+                  )
+                }
+                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                  densityView === "rules"
+                    ? "border-[#00F59B]/60 bg-[#00F59B]/10"
+                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                }`}
+              >
+                <MetricGauge
+                  value={totals.activeRules}
+                  max={Math.max(30, totals.activeRules)}
+                  label="Active rules"
+                  tone="accent"
+                  size={84}
+                />
+              </button>
+              <button
+                type="button"
+                aria-pressed={densityView === "incidents"}
+                onClick={() =>
+                  setDensityView((prev) =>
+                    prev === "incidents" ? "none" : "incidents"
+                  )
+                }
+                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                  densityView === "incidents"
+                    ? "border-[#F87171]/60 bg-[#3F1215]/45"
+                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                }`}
+              >
+                <MetricGauge
+                  value={totals.incidents}
+                  max={Math.max(10, totals.incidents)}
+                  label="Live recalls"
+                  tone="danger"
+                  size={84}
+                />
+              </button>
+              <button
+                type="button"
+                aria-pressed={densityView === "upcoming"}
+                onClick={() =>
+                  setDensityView((prev) =>
+                    prev === "upcoming" ? "none" : "upcoming"
+                  )
+                }
+                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                  densityView === "upcoming"
+                    ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
+                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                }`}
+              >
+                <MetricGauge
+                  value={totals.upcoming}
+                  max={Math.max(10, totals.upcoming)}
+                  label="Upcoming"
+                  tone="warn"
+                  size={84}
+                />
+              </button>
             </div>
 
             {regionChart.length > 0 && (
-              <div className="h-44 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={regionChart}
-                    margin={{ top: 8, right: 12, left: -20, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      stroke="#94C5E8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="region"
-                      tick={{ fill: "#90A8BC", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#081118",
-                        border: "1px solid rgba(56,189,248,0.35)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        color: "#EBF4FA",
-                      }}
-                    />
-                    <Bar dataKey="rules" name="Rules" radius={[4, 4, 0, 0]}>
-                      {regionChart.map((entry, idx) => (
-                        <Cell
-                          key={entry.region}
-                          fill={idx % 2 === 0 ? ORBIT_CYAN : ORBIT_ACCENT}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+              <div className="grid gap-2">
+                <div className="h-44 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={regionChart}
+                      margin={{ top: 8, right: 12, left: -20, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        stroke="#94C5E8"
+                        strokeOpacity={0.12}
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="region"
+                        tick={{ fill: "#90A8BC", fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                        allowDecimals={false}
+                      />
+                      <Tooltip
+                        cursor={{ fill: "rgba(56,189,248,0.08)" }}
+                        contentStyle={{
+                          backgroundColor: "#081118",
+                          border: "1px solid rgba(56,189,248,0.35)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                          color: "#EBF4FA",
+                        }}
+                      />
+                      <Bar
+                        dataKey="rules"
+                        name="Rules"
+                        radius={[4, 4, 0, 0]}
+                        cursor="pointer"
+                        onClick={(barData) => {
+                          const reg = (
+                            barData as unknown as { region?: string }
+                          )?.region;
+                          if (!reg) return;
+                          setSelectedRegion((prev) =>
+                            prev === reg ? null : reg
+                          );
+                          setDensityView("rules");
+                        }}
+                      >
+                        {regionChart.map((entry, idx) => {
+                          const active =
+                            !selectedRegion || selectedRegion === entry.region;
+                          return (
+                            <Cell
+                              key={entry.region}
+                              fill={idx % 2 === 0 ? ORBIT_CYAN : ORBIT_ACCENT}
+                              fillOpacity={active ? 1 : 0.28}
+                            />
+                          );
+                        })}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {regionChart.map((entry) => {
+                    const isSel = selectedRegion === entry.region;
+                    return (
+                      <button
+                        key={entry.region}
+                        type="button"
+                        aria-pressed={isSel}
+                        onClick={() => {
+                          setSelectedRegion((prev) =>
+                            prev === entry.region ? null : entry.region
+                          );
+                          setDensityView("rules");
+                        }}
+                        className={`px-2.5 py-1.5 rounded-[7px] border text-[11px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                          isSel
+                            ? "border-[#38BDF8] bg-[#38BDF8]/16 text-[#BAE6FD]"
+                            : "border-[#94C5E8]/16 bg-[#0D1924]/70 text-[#C2D6E6] hover:border-[#38BDF8]/45"
+                        }`}
+                      >
+                        <span className="truncate">{entry.region}</span>
+                        <span className="font-mono-code text-[10px] opacity-80">
+                          {entry.rules}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
             {categoryChart.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {categoryChart.map((c) => (
-                  <Readout key={c.category} label={c.category} value={c.count} />
-                ))}
+                {categoryChart.map((c) => {
+                  const isSel = selectedCategory === c.category;
+                  return (
+                    <button
+                      key={c.category}
+                      type="button"
+                      aria-pressed={isSel}
+                      onClick={() => {
+                        setSelectedCategory((prev) =>
+                          prev === c.category ? null : c.category
+                        );
+                        setDensityView("rules");
+                      }}
+                      className={`text-left rounded-[8px] border px-3 py-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? "border-[#00F59B] bg-[#00F59B]/14"
+                          : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
+                      }`}
+                    >
+                      <div className="text-[11px] text-[#90A8BC] truncate">
+                        {c.category}
+                      </div>
+                      <div
+                        className={`mt-0.5 font-mono-code text-sm font-semibold ${
+                          isSel ? "text-[#00F59B]" : "text-[#EBF4FA]"
+                        }`}
+                      >
+                        {c.count}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Inline Live Drill-Down Inside Global Regulatory Density */}
+            {densityView !== "none" && (
+              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2 fade-slide-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    {densityView === "rules"
+                      ? `${
+                          [selectedRegion, selectedCategory]
+                            .filter(Boolean)
+                            .join(" / ") || "All active"
+                        } rules (${filteredDensityRules.length})`
+                      : densityView === "incidents"
+                      ? `Live recalls (${analytics?.incidents.length ?? 0})`
+                      : `Upcoming outlook (${analytics?.futureOutlook.length ?? 0})`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDensityView("none")}
+                    className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                  >
+                    Hide
+                  </button>
+                </div>
+
+                {densityView === "rules" && (
+                  <div className="grid gap-1.5 max-h-[240px] overflow-y-auto pr-1">
+                    {filteredDensityRules.length === 0 ? (
+                      <div className="text-xs text-[#90A8BC]">None matching</div>
+                    ) : (
+                      filteredDensityRules.map((rule) => (
+                        <div
+                          key={rule.id}
+                          className="rounded-[7px] border border-[#94C5E8]/16 bg-[#0D1924]/80 px-2.5 py-2 grid gap-1"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                              {rule.title}
+                            </span>
+                            <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                              {rule.code}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                            <span className="truncate">
+                              {rule.jurisdictionName}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {rule.jurisdictionId &&
+                                !["us", "eu", "nys"].includes(
+                                  rule.jurisdictionId
+                                ) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onLocateOrigin(rule.jurisdictionId!)
+                                    }
+                                    className="inline-flex items-center gap-0.5 text-[#BAE6FD] hover:underline cursor-pointer"
+                                  >
+                                    <MapPin size={10} />
+                                    <span>Globe</span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAskRule(
+                                    `Explain ${rule.title} (${rule.code}) in ${rule.jurisdictionName} in plain English`
+                                  )
+                                }
+                                className="inline-flex items-center gap-0.5 text-[#00F59B] hover:underline font-medium cursor-pointer"
+                              >
+                                <MessageSquare size={10} />
+                                <span>Explain</span>
+                              </button>
+                              <a
+                                href={rule.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[#38BDF8] hover:underline"
+                              >
+                                <span>Source</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {densityView === "incidents" && (
+                  <div className="grid gap-1.5 max-h-[220px] overflow-y-auto pr-1">
+                    {(analytics?.incidents ?? []).length === 0 ? (
+                      <div className="text-xs text-[#90A8BC]">None active</div>
+                    ) : (
+                      (analytics?.incidents ?? []).map((inc) => (
+                        <a
+                          key={inc.id}
+                          href={inc.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0 grid gap-0.5">
+                            <span className="text-xs font-semibold text-[#FECACA] leading-snug">
+                              {inc.title}
+                            </span>
+                            <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                              {inc.jurisdictionName} ({inc.date})
+                            </span>
+                          </div>
+                          <ExternalLink
+                            size={11}
+                            className="text-[#FECACA] shrink-0 mt-0.5"
+                          />
+                        </a>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {densityView === "upcoming" && (
+                  <div className="grid gap-1.5 max-h-[220px] overflow-y-auto pr-1">
+                    {(analytics?.futureOutlook ?? []).length === 0 ? (
+                      <div className="text-xs text-[#90A8BC]">None tracked</div>
+                    ) : (
+                      (analytics?.futureOutlook ?? []).map((f) => (
+                        <a
+                          key={f.id}
+                          href={f.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0 grid gap-0.5">
+                            <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
+                              {f.title}
+                            </span>
+                            <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                              {f.jurisdictionName} — {f.timeline}
+                            </span>
+                          </div>
+                          <ExternalLink
+                            size={11}
+                            className="text-[#FDE68A] shrink-0 mt-0.5"
+                          />
+                        </a>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </section>

@@ -63,7 +63,10 @@ export interface ComplianceAnalyticsData {
     id: string;
     code: string;
     title: string;
+    jurisdictionId?: string;
     jurisdictionName: string;
+    region?: string;
+    productTypes?: string[];
     effectiveDate?: string;
     sourceTitle: string;
     sourceUrl: string;

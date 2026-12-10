@@ -549,11 +549,14 @@ app.get("/api/analytics/compliance", async (_req, res) => {
     ...activeRecords.filter((r) => r.liveSynced),
     ...activeRecords.filter((r) => !r.liveSynced),
   ];
-  const activeRulesList = orderedActive.slice(0, 26).map((r) => ({
+  const activeRulesList = orderedActive.slice(0, 100).map((r) => ({
     id: r.id,
     code: r.requiredStandardCode ?? (r.liveSynced ? "LIVE" : "LAW"),
     title: r.title,
+    jurisdictionId: r.jurisdictionId,
     jurisdictionName: r.jurisdictionName,
+    region: regionOf(r.jurisdictionId),
+    productTypes: r.appliesToProductTypes,
     effectiveDate: r.effectiveDate ?? r.introducedDate ?? "2026",
     sourceTitle: r.sourceTitle,
     sourceUrl: r.sourceUrl,
