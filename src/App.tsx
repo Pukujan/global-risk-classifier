@@ -998,9 +998,11 @@ export default function App() {
         <AnalyticsWorkspace
           analytics={complianceAnalyticsQuery.data ?? null}
           supplyChain={supplyChainQuery.data ?? null}
+          locations={locationMetrics}
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }
+          onAskRule={(q) => handleAsk("llm", q)}
         />
       )}
 

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Bar,
   BarChart,
@@ -8,8 +9,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AlertTriangle, CalendarClock, ExternalLink } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  MessageSquare,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
+import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import {
   MeterBar,
@@ -20,20 +32,32 @@ import {
   Readout,
 } from "./Instruments.js";
 
+type DrillTab = "none" | "rules" | "incidents" | "upcoming" | "markets";
+
 export function AnalyticsWorkspace({
   analytics,
   supplyChain,
+  locations,
   onLocateOrigin,
+  onAskRule,
 }: {
   analytics: ComplianceAnalyticsData | null;
   supplyChain: SupplyChainAnalysis | null;
+  locations: LocationAnalyticsItem[];
   onLocateOrigin: (jurisdictionId: string) => void;
+  onAskRule: (question: string) => void;
 }) {
+  const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
+
   const totals = analytics?.totals ?? {
     activeRules: 0,
     incidents: 0,
     upcoming: 0,
     reviewedMarkets: 0,
+  };
+
+  const toggleDrill = (tab: Exclude<DrillTab, "none">) => {
+    setActiveDrill((prev) => (prev === tab ? "none" : tab));
   };
 
   const hubChart = (supplyChain?.hubComparisons ?? []).map((h) => ({
@@ -46,16 +70,261 @@ export function AnalyticsWorkspace({
   const regionChart = analytics?.byRegion ?? [];
   const categoryChart = analytics?.byCategory ?? [];
 
+  const kpiCards: Array<{
+    id: Exclude<DrillTab, "none">;
+    label: string;
+    value: number;
+    accentCls: string;
+  }> = [
+    {
+      id: "rules",
+      label: "Active rules",
+      value: totals.activeRules,
+      accentCls: "text-[#00F59B]",
+    },
+    {
+      id: "incidents",
+      label: "Safety incidents",
+      value: totals.incidents,
+      accentCls: "text-[#F87171]",
+    },
+    {
+      id: "upcoming",
+      label: "Upcoming bills",
+      value: totals.upcoming,
+      accentCls: "text-[#F59E0B]",
+    },
+    {
+      id: "markets",
+      label: "Reviewed markets",
+      value: totals.reviewedMarkets,
+      accentCls: "text-[#38BDF8]",
+    },
+  ];
+
   return (
     <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-4 px-3 sm:px-5 overflow-y-auto">
       <div className="max-w-6xl mx-auto grid gap-4">
-        {/* Top Metric Readouts & Gauges */}
+        {/* Clickable Top KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <Readout label="Active rules" value={totals.activeRules} accent />
-          <Readout label="Safety incidents" value={totals.incidents} />
-          <Readout label="Upcoming bills" value={totals.upcoming} />
-          <Readout label="Reviewed markets" value={totals.reviewedMarkets} />
+          {kpiCards.map((card) => {
+            const isOpen = activeDrill === card.id;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => toggleDrill(card.id)}
+                className={`text-left rounded-[10px] border px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  isOpen
+                    ? "border-[#00F59B] bg-[#00F59B]/12"
+                    : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/55 hover:bg-[#0D1924]"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-[#90A8BC] truncate">
+                    {card.label}
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono-code text-lg font-semibold ${card.accentCls}`}
+                  >
+                    {card.value}
+                  </div>
+                </div>
+                <span className="text-[#90A8BC] shrink-0">
+                  {isOpen ? (
+                    <ChevronDown size={15} className="text-[#00F59B]" />
+                  ) : (
+                    <ChevronRight size={15} />
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>
+
+        {/* Interactive Drill-Down Panel for Clicked KPI Card */}
+        {activeDrill !== "none" && (
+          <section className="rounded-[12px] spatial-glass p-4 grid gap-3 fade-slide-in">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {activeDrill === "rules" && (
+                  <ShieldCheck size={15} className="text-[#00F59B]" />
+                )}
+                {activeDrill === "incidents" && (
+                  <AlertTriangle size={15} className="text-[#F87171]" />
+                )}
+                {activeDrill === "upcoming" && (
+                  <CalendarClock size={15} className="text-[#F59E0B]" />
+                )}
+                {activeDrill === "markets" && (
+                  <Globe size={15} className="text-[#38BDF8]" />
+                )}
+                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
+                  {activeDrill === "rules"
+                    ? `All Active Rules (${analytics?.activeRulesList.length ?? 0})`
+                    : activeDrill === "incidents"
+                    ? `Live Safety Incidents (${analytics?.incidents.length ?? 0})`
+                    : activeDrill === "upcoming"
+                    ? `Upcoming Bills & Outlook (${analytics?.futureOutlook.length ?? 0})`
+                    : `Reviewed Markets (${locations.length})`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close breakdown"
+                onClick={() => setActiveDrill("none")}
+                className="h-7 w-7 rounded-[6px] border border-[#94C5E8]/20 bg-[#0D1924] text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            {activeDrill === "rules" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-1">
+                {(analytics?.activeRulesList ?? []).map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/75 p-3 grid gap-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                        {rule.title}
+                      </span>
+                      <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[5px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                        {rule.code}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                      <span>{rule.jurisdictionName}</span>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskRule(
+                              `Explain ${rule.title} (${rule.code}) in ${rule.jurisdictionName} in plain English`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[#00F59B] hover:underline font-medium cursor-pointer"
+                        >
+                          <MessageSquare size={11} />
+                          <span>Explain</span>
+                        </button>
+                        <a
+                          href={rule.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                        >
+                          <span>Source</span>
+                          <ExternalLink size={10} />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeDrill === "incidents" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-1">
+                {(analytics?.incidents ?? []).length === 0 ? (
+                  <div className="text-xs text-[#90A8BC]">None active</div>
+                ) : (
+                  (analytics?.incidents ?? []).map((inc) => (
+                    <a
+                      key={inc.id}
+                      href={inc.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#FECACA]">
+                          {inc.title}
+                        </span>
+                        <ExternalLink
+                          size={12}
+                          className="text-[#FECACA] shrink-0 mt-0.5"
+                        />
+                      </div>
+                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
+                        {inc.jurisdictionName} ({inc.date})
+                      </span>
+                      {inc.summary && (
+                        <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
+                          {inc.summary}
+                        </span>
+                      )}
+                    </a>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeDrill === "upcoming" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-1">
+                {(analytics?.futureOutlook ?? []).length === 0 ? (
+                  <div className="text-xs text-[#90A8BC]">None tracked</div>
+                ) : (
+                  (analytics?.futureOutlook ?? []).map((f) => (
+                    <a
+                      key={f.id}
+                      href={f.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#FDE68A]">
+                          {f.title}
+                        </span>
+                        <ExternalLink
+                          size={12}
+                          className="text-[#FDE68A] shrink-0 mt-0.5"
+                        />
+                      </div>
+                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
+                        {f.jurisdictionName} — {f.timeline}
+                      </span>
+                      {f.impact && (
+                        <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
+                          {f.impact}
+                        </span>
+                      )}
+                    </a>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeDrill === "markets" && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[42vh] overflow-y-auto pr-1">
+                {locations.map((loc) => (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    onClick={() => onLocateOrigin(loc.id)}
+                    className="rounded-[8px] border border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#00F59B]/55 p-2.5 text-left grid gap-1 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-[#EBF4FA] truncate">
+                        {loc.name.split(",")[0]}
+                      </span>
+                      <span className="font-mono-code text-[10px] text-[#38BDF8] shrink-0">
+                        {loc.code}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono-code text-[10px] text-[#90A8BC]">
+                      <span>{loc.totalRules} rules</span>
+                      <span>{loc.incidentsCount} alerts</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Hub Scorecard + Rules by Region */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -102,8 +371,18 @@ export function AnalyticsWorkspace({
                         color: "#EBF4FA",
                       }}
                     />
-                    <Bar dataKey="score" name="Overall Score" fill={ORBIT_ACCENT} radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="tariff" name="Est. Tariff %" fill={ORBIT_WARN} radius={[4, 4, 0, 0]} />
+                    <Bar
+                      dataKey="score"
+                      name="Overall Score"
+                      fill={ORBIT_ACCENT}
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="tariff"
+                      name="Est. Tariff %"
+                      fill={ORBIT_WARN}
+                      radius={[4, 4, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -116,7 +395,13 @@ export function AnalyticsWorkspace({
                   label={h.name}
                   value={h.overallScore}
                   detail={`${h.overallScore}/100  ~${h.estimatedTariffPct}% duty  ~${h.transitDaysToUs}d`}
-                  tone={h.overallScore >= 80 ? "accent" : h.overallScore >= 65 ? "cyan" : "warn"}
+                  tone={
+                    h.overallScore >= 80
+                      ? "accent"
+                      : h.overallScore >= 65
+                      ? "cyan"
+                      : "warn"
+                  }
                   onClick={() => onLocateOrigin(h.jurisdictionId)}
                 />
               ))}
@@ -219,7 +504,7 @@ export function AnalyticsWorkspace({
               <span>Live Safety Incidents</span>
             </h3>
             {(analytics?.incidents ?? []).length === 0 ? (
-              <div className="text-xs text-[#90A8BC]">No active incidents synced</div>
+              <div className="text-xs text-[#90A8BC]">None active</div>
             ) : (
               (analytics?.incidents ?? []).slice(0, 6).map((inc) => (
                 <a
@@ -237,7 +522,10 @@ export function AnalyticsWorkspace({
                       {inc.jurisdictionName} ({inc.date})
                     </span>
                   </div>
-                  <ExternalLink size={12} className="text-[#FECACA] shrink-0 mt-0.5" />
+                  <ExternalLink
+                    size={12}
+                    className="text-[#FECACA] shrink-0 mt-0.5"
+                  />
                 </a>
               ))
             )}
@@ -249,7 +537,7 @@ export function AnalyticsWorkspace({
               <span>Upcoming Legislation &amp; Outlook</span>
             </h3>
             {(analytics?.futureOutlook ?? []).length === 0 ? (
-              <div className="text-xs text-[#90A8BC]">No pending proposals tracked</div>
+              <div className="text-xs text-[#90A8BC]">None tracked</div>
             ) : (
               (analytics?.futureOutlook ?? []).slice(0, 6).map((f) => (
                 <a
@@ -267,7 +555,10 @@ export function AnalyticsWorkspace({
                       {f.jurisdictionName} — {f.timeline}
                     </span>
                   </div>
-                  <ExternalLink size={12} className="text-[#FDE68A] shrink-0 mt-0.5" />
+                  <ExternalLink
+                    size={12}
+                    className="text-[#FDE68A] shrink-0 mt-0.5"
+                  />
                 </a>
               ))
             )}
