@@ -384,8 +384,8 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         style={dragStyle}
         className={
           isFullscreen
-            ? "fixed inset-3 sm:inset-5 z-[85] rounded-[14px] spatial-glass border-[#00F59B]/35 shadow-[0_36px_110px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden fade-slide-in"
-            : `fixed z-[60] rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
+            ? "fixed inset-3 sm:inset-5 z-[85] rounded-[14px] spatial-glass !bg-[#050D15]/98 border-[#00F59B]/35 shadow-[0_36px_110px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden fade-slide-in"
+            : `fixed z-[60] rounded-[12px] spatial-glass !bg-[#050D15]/97 shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
         }
       >
       <header
