@@ -423,7 +423,9 @@ export function VRGlobeDashboard({
                 onClick={() => {
                   callbacks.onFocusStation("chat");
                   callbacks.onAskQuestion(
-                    `Explain key rules for ${data.productName} in ${activeMetrics.name.split(",")[0]}`
+                    data.hasProduct
+                      ? `Explain key rules for ${data.productName} in ${activeMetrics.name.split(",")[0]}`
+                      : `Explain key import, export, and manufacturing compliance rules in ${activeMetrics.name.split(",")[0]}`
                   );
                 }}
                 className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
@@ -706,7 +708,9 @@ export function VRBlueprintDashboard({
                         onClick={() => {
                           callbacks.onFocusStation("chat");
                           callbacks.onAskQuestion(
-                            `Compare sourcing ${comp.component} for ${data.productName} across hubs and tariffs`
+                            `Compare sourcing ${comp.component} for ${
+                              data.hasProduct ? data.productName : "my product"
+                            } across hubs and tariffs`
                           );
                         }}
                         className="w-fit px-2 py-1 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
@@ -857,7 +861,9 @@ export function VRGraphDashboard({
               onClick={() => {
                 callbacks.onFocusStation("chat");
                 callbacks.onAskQuestion(
-                  `Explain regulations, tariffs, and risks for ${selectedGraphNode.label} in my ${data.productName} supply chain`
+                  `Explain regulations, tariffs, and risks for ${selectedGraphNode.label} in my ${
+                    data.hasProduct ? data.productName : "active"
+                  } supply chain`
                 );
               }}
               className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer shrink-0"
@@ -901,7 +907,9 @@ export function VRGraphDashboard({
               onClick={() => {
                 callbacks.onFocusStation("chat");
                 callbacks.onAskQuestion(
-                  `Compare ${h.name} as a manufacturing or assembly hub for ${data.productName}`
+                  `Compare ${h.name} as a manufacturing or assembly hub${
+                    data.hasProduct ? ` for ${data.productName}` : ""
+                  }`
                 );
               }}
             />
