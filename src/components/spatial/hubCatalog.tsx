@@ -117,6 +117,10 @@ export interface ComponentHubOverride {
   note: string;
 }
 
+export function findHubPreset(hubId: string): SpatialHubPreset | undefined {
+  return HUB_BY_ID.get(hubId);
+}
+
 export function buildHubOverride(hubId: string): ComponentHubOverride {
   const found = HUB_BY_ID.get(hubId);
   if (found) {

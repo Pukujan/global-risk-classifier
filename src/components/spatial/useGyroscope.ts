@@ -27,8 +27,8 @@ function clamp(v: number, min: number, max: number): number {
 
 /**
  * Shared VR Gyroscope Hook
- * - On phones/tablets: reads real DeviceOrientationEvent (beta/gamma).
- * - On laptops/desktops: smoothly simulates subtle head-tilt gyroscope from pointer position.
+ * - On phones/tablets: reads real physical DeviceOrientationEvent (beta/gamma).
+ * - On laptops/desktops: stays rock-steady (no mouse-drift auto-panning that interferes with clicking or dragging).
  * - Updates CSS variables on `rootRef` directly inside rAF for GPU-composited 60fps depth with 0 React re-renders.
  * - Auto-pauses when tab is hidden or prefers-reduced-motion is enabled.
  */
@@ -43,7 +43,6 @@ export function useGyroscope(initialEnabled = true): GyroController {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const targetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const gyroRef = useRef<GyroState>({ x: 0, y: 0, isHardware: false });
-  const lastHardwareAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -52,32 +51,9 @@ export function useGyroscope(initialEnabled = true): GyroController {
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (!enabledRef.current || reducedMotion.matches) return;
-      // Ignore simulated mouse tilt briefly after receiving live phone hardware tilt
-      if (Date.now() - lastHardwareAtRef.current < 1500) return;
-
-      // Soften tilt when typing inside an input/textarea for rock-steady reading
-      const activeTag = document.activeElement?.tagName;
-      const damp =
-        activeTag === "INPUT" || activeTag === "TEXTAREA" ? 0.25 : 1.0;
-
-      const nx = ((e.clientX / Math.max(1, window.innerWidth)) - 0.5) * 2;
-      const ny = ((e.clientY / Math.max(1, window.innerHeight)) - 0.5) * 2;
-      targetRef.current.x = clamp(nx * damp, -1, 1);
-      targetRef.current.y = clamp(ny * damp, -1, 1);
-      gyroRef.current.isHardware = false;
-    };
-
-    const onPointerLeave = () => {
-      targetRef.current.x = 0;
-      targetRef.current.y = 0;
-    };
-
     const onDeviceOrientation = (e: DeviceOrientationEvent) => {
       if (!enabledRef.current || reducedMotion.matches) return;
       if (typeof e.beta !== "number" || typeof e.gamma !== "number") return;
-      lastHardwareAtRef.current = Date.now();
       gyroRef.current.isHardware = true;
       setHardwareActive((prev) => (prev ? prev : true));
       // Natural handheld tilt resting around ~42deg beta
@@ -88,14 +64,12 @@ export function useGyroscope(initialEnabled = true): GyroController {
     let raf = 0;
     const tick = () => {
       if (!document.hidden) {
-        const tx =
-          enabledRef.current && !reducedMotion.matches
-            ? targetRef.current.x
-            : 0;
-        const ty =
-          enabledRef.current && !reducedMotion.matches
-            ? targetRef.current.y
-            : 0;
+        const useTilt =
+          enabledRef.current &&
+          gyroRef.current.isHardware &&
+          !reducedMotion.matches;
+        const tx = useTilt ? targetRef.current.x : 0;
+        const ty = useTilt ? targetRef.current.y : 0;
 
         const g = gyroRef.current;
         g.x += (tx - g.x) * 0.085;
@@ -103,7 +77,6 @@ export function useGyroscope(initialEnabled = true): GyroController {
 
         const el = rootRef.current;
         if (el) {
-          // Subtle, comfortable VR parallax angles and pixel offsets
           el.style.setProperty("--gyro-rx", `${(-g.y * 5.2).toFixed(3)}deg`);
           el.style.setProperty("--gyro-ry", `${(g.x * 6.4).toFixed(3)}deg`);
           el.style.setProperty("--gyro-tx", `${(-g.x * 16).toFixed(2)}px`);
@@ -116,16 +89,12 @@ export function useGyroscope(initialEnabled = true): GyroController {
     };
     raf = requestAnimationFrame(tick);
 
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("pointerleave", onPointerLeave, { passive: true });
     window.addEventListener("deviceorientation", onDeviceOrientation, {
       passive: true,
     });
 
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("deviceorientation", onDeviceOrientation);
     };
   }, []);

@@ -499,10 +499,13 @@ export function GraphWorkspace({
     pickNodeFnRef.current = pickNode;
 
     const onDown = (e: PointerEvent) => {
-      if (e.button === 2 || (e.shiftKey && !e.ctrlKey)) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.button === 2 || (e.shiftKey && !mod)) {
         dragMode = "pan";
-      } else if (e.ctrlKey && e.shiftKey) {
+      } else if (mod && e.shiftKey) {
         dragMode = "roll";
+      } else if (mod) {
+        dragMode = "pan";
       } else {
         dragMode = "orbit";
       }
@@ -571,14 +574,15 @@ export function GraphWorkspace({
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
     const onWheel = (e: WheelEvent) => {
-      // Allow horizontal Ctrl+swipe to bubble to SpatialCockpit view switcher
-      if (e.ctrlKey && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
+      const mod = e.ctrlKey || e.metaKey;
+      // Allow horizontal Cmd/Ctrl+swipe to bubble to SpatialCockpit view switcher
+      if (mod && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
         return;
       }
-      if (e.ctrlKey && e.altKey) return;
+      if (mod && e.altKey) return;
       e.preventDefault();
-      if (e.ctrlKey || e.altKey) {
-        // Ctrl+scroll / pinch expands or tightens the 3D orbital rings!
+      if (mod || e.altKey) {
+        // Cmd/Ctrl+scroll / pinch expands or tightens the 3D orbital rings!
         targetRingSpread = Math.max(
           0.72,
           Math.min(1.88, targetRingSpread - e.deltaY * 0.0024)
@@ -816,6 +820,8 @@ export function GraphWorkspace({
               hubOverrides={hubOverrides}
               onLocateOrigin={onLocateOrigin}
               onSelectNodeAsk={onAskAboutNode}
+              onOverridePartHub={onOverridePartHub}
+              onDropHubOnRoute={onDropHubOnRoute}
               onFocusNode={(picked) => {
                 const lowerLabel = picked.label.toLowerCase();
                 const matched =

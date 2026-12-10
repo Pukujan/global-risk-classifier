@@ -547,10 +547,13 @@ export function BlueprintWorkspace({
     pickPartFnRef.current = pickPart;
 
     const onDown = (e: PointerEvent) => {
-      if (e.button === 2 || (e.shiftKey && !e.ctrlKey)) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.button === 2 || (e.shiftKey && !mod)) {
         dragMode = "pan";
-      } else if (e.ctrlKey && e.shiftKey) {
+      } else if (mod && e.shiftKey) {
         dragMode = "roll";
+      } else if (mod) {
+        dragMode = "pan";
       } else {
         dragMode = "orbit";
       }
@@ -619,13 +622,14 @@ export function BlueprintWorkspace({
     };
 
     const onWheel = (e: WheelEvent) => {
-      // Allow horizontal Ctrl+swipe to bubble up to SpatialCockpit view switching
-      if (e.ctrlKey && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
+      const mod = e.ctrlKey || e.metaKey;
+      // Allow horizontal Cmd/Ctrl+swipe to bubble up to SpatialCockpit view switching
+      if (mod && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 0.72) {
         return;
       }
-      if (e.ctrlKey && e.altKey) return;
+      if (mod && e.altKey) return;
       e.preventDefault();
-      if (e.ctrlKey || e.altKey) {
+      if (mod || e.altKey) {
         setExplodeFactor((f) =>
           Math.max(0, Math.min(1.3, Number((f - e.deltaY * 0.0024).toFixed(2))))
         );

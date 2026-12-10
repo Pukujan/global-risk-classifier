@@ -9,9 +9,9 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  GripHorizontal,
   Maximize2,
   MessageSquare,
-  Minimize2,
   Network,
   Pause,
   Play,
@@ -33,6 +33,8 @@ import { RichAnswerText } from "../RichAnswerText.js";
 import { A2UIChoiceDeck } from "./A2UICards.js";
 import {
   DRAGGABLE_HUBS,
+  findHubPreset,
+  SPATIAL_HUB_MIME,
   type ComponentHubOverride,
 } from "./hubCatalog.js";
 import { MeterBar, MetricGauge } from "./Instruments.js";
@@ -61,6 +63,7 @@ export interface VRLiveDashboardData {
   byId: Map<string, JurisdictionSummary>;
   metricsById: Map<string, LocationAnalyticsItem>;
   supplyChain: SupplyChainAnalysis | null;
+  supplyChainLoading?: boolean;
   hubOverrides: Record<string, ComponentHubOverride>;
   analytics: ComplianceAnalyticsData | null;
   sessions: ChatSession[];
@@ -155,6 +158,12 @@ function useAutoScroll(
   };
 }
 
+export type VRHeaderDragHandler = (
+  dx: number,
+  dy: number,
+  depthMod: boolean
+) => void;
+
 function DashboardHeader({
   icon,
   title,
@@ -163,6 +172,7 @@ function DashboardHeader({
   onToggleAutoScroll,
   onCollapse,
   onFullScreen,
+  onDragMove,
 }: {
   icon: React.ReactNode;
   title: string;
@@ -171,10 +181,48 @@ function DashboardHeader({
   onToggleAutoScroll?: () => void;
   onCollapse: () => void;
   onFullScreen?: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+
   return (
-    <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#94C5E8]/16 shrink-0">
+    <div
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest("button, a, input")) return;
+        e.stopPropagation();
+        if (!onDragMove) return;
+        dragRef.current = { x: e.clientX, y: e.clientY };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture errors
+        }
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current || !onDragMove) return;
+        e.stopPropagation();
+        const dx = e.clientX - dragRef.current.x;
+        const dy = e.clientY - dragRef.current.y;
+        dragRef.current = { x: e.clientX, y: e.clientY };
+        onDragMove(dx, dy, e.shiftKey || e.ctrlKey || e.metaKey);
+      }}
+      onPointerUp={(e) => {
+        if (dragRef.current) {
+          e.stopPropagation();
+          dragRef.current = null;
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+      }}
+      className={`flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#94C5E8]/16 shrink-0 select-none ${
+        onDragMove ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
+    >
       <div className={`inline-flex items-center gap-1.5 text-xs font-semibold min-w-0 ${accentCls}`}>
+        {onDragMove && (
+          <GripHorizontal size={12} className="text-[#7C8E9E] shrink-0 opacity-75" />
+        )}
         {icon}
         <span className="truncate">{title}</span>
       </div>
@@ -234,13 +282,16 @@ export function VRGlobeDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(
     data.routeStops[0]?.id ?? null
   );
@@ -252,8 +303,31 @@ export function VRGlobeDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[460px] text-left"
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropActive(true);
+      }}
+      onDragLeave={() => setDropActive(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropActive(false);
+        const hubId =
+          e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+          e.dataTransfer.getData("text/plain") ||
+          "";
+        if (hubId && findHubPreset(hubId)) {
+          callbacks.onAddHubWithRole(hubId, "origin");
+          setSelectedStopId(hubId);
+        }
+      }}
+      className={`flex flex-col h-[460px] text-left rounded-[10px] transition-shadow ${
+        dropActive ? "ring-2 ring-[#00F59B]" : ""
+      }`}
     >
       <DashboardHeader
         icon={<Globe size={14} />}
@@ -263,6 +337,7 @@ export function VRGlobeDashboard({
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
         onFullScreen={() => callbacks.onEnterFullScreen("globe")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div className="pb-2 shrink-0">
@@ -401,14 +476,17 @@ export function VRBlueprintDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
   const [tab, setTab] = useState<"parts" | "assembly">("parts");
+  const [dropPartId, setDropPartId] = useState<string | null>(null);
   const [expandedPart, setExpandedPart] = useState<string | null>(
     data.supplyChain?.components[0]?.id ?? null
   );
@@ -419,7 +497,27 @@ export function VRBlueprintDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const hubId =
+          e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+          e.dataTransfer.getData("text/plain") ||
+          "";
+        const targetPart = dropPartId ?? expandedPart ?? components[0]?.id;
+        setDropPartId(null);
+        if (hubId && targetPart && findHubPreset(hubId)) {
+          callbacks.onOverridePartHub(targetPart, hubId);
+          setExpandedPart(targetPart);
+        }
+      }}
       className="flex flex-col h-[465px] text-left"
     >
       <DashboardHeader
@@ -430,11 +528,14 @@ export function VRBlueprintDashboard({
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
         onFullScreen={() => callbacks.onEnterFullScreen("blueprint")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div className="pb-2 shrink-0">
         <VRBlueprintHologram
+          productName={data.productName}
           supplyChain={data.supplyChain}
+          loading={Boolean(data.supplyChainLoading)}
           hubOverrides={data.hubOverrides}
           selectedPartId={expandedPart}
           onSelectPart={(id) => {
@@ -474,7 +575,19 @@ export function VRBlueprintDashboard({
         {...autoBind}
         className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
       >
-        {tab === "parts"
+        {(data.supplyChainLoading || (tab === "parts" ? components.length === 0 : steps.length === 0)) ? (
+          <div className="rounded-[9px] border border-[#38BDF8]/24 bg-[#04080B]/75 p-3 grid gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#7DD3FC]">
+              <span className="h-2 w-2 rounded-full bg-[#00F59B] animate-ping" />
+              <span>
+                Loading {tab === "parts" ? "parts & sourcing hubs" : "assembly steps"} for{" "}
+                {data.productName}...
+              </span>
+            </div>
+            <div className="h-7 rounded-[6px] bg-[#0D1924]/80 animate-pulse" />
+            <div className="h-7 rounded-[6px] bg-[#0D1924]/60 animate-pulse" />
+          </div>
+        ) : tab === "parts"
           ? components.map((comp) => {
               const ov = data.hubOverrides[comp.id];
               const isOpen = expandedPart === comp.id;
@@ -485,8 +598,31 @@ export function VRBlueprintDashboard({
               return (
                 <div
                   key={comp.id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDropPartId(comp.id);
+                  }}
+                  onDragLeave={() =>
+                    setDropPartId((prev) => (prev === comp.id ? null : prev))
+                  }
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const hubId =
+                      e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+                      e.dataTransfer.getData("text/plain") ||
+                      "";
+                    setDropPartId(null);
+                    if (hubId && findHubPreset(hubId)) {
+                      callbacks.onOverridePartHub(comp.id, hubId);
+                      setExpandedPart(comp.id);
+                    }
+                  }}
                   className={`rounded-[9px] border transition-colors ${
-                    isOpen
+                    dropPartId === comp.id
+                      ? "border-[#00F59B] bg-[#00F59B]/16 ring-1 ring-[#00F59B]"
+                      : isOpen
                       ? "border-[#00F59B]/55 bg-[#081A24]"
                       : "border-[#94C5E8]/18 bg-[#04080B]/75"
                   }`}
@@ -586,10 +722,12 @@ export function VRGraphDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -615,7 +753,9 @@ export function VRGraphDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
       className="flex flex-col h-[460px] text-left"
     >
       <DashboardHeader
@@ -626,6 +766,7 @@ export function VRGraphDashboard({
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
         onFullScreen={() => callbacks.onEnterFullScreen("graph", "3d")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div className="pb-2 shrink-0 grid gap-1.5">
@@ -740,10 +881,12 @@ export function VRAnalyticsDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -757,7 +900,9 @@ export function VRAnalyticsDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
       className="flex flex-col h-[475px] text-left"
     >
       <DashboardHeader
@@ -768,6 +913,7 @@ export function VRAnalyticsDashboard({
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
         onFullScreen={() => callbacks.onEnterFullScreen("analytics")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div className="grid grid-cols-3 gap-1.5 pb-2 shrink-0">
@@ -927,10 +1073,12 @@ export function VRChatDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState("");
@@ -946,7 +1094,9 @@ export function VRChatDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
       className="flex flex-col h-[420px] text-left"
     >
       <DashboardHeader
@@ -957,6 +1107,7 @@ export function VRChatDashboard({
         onToggleAutoScroll={() => setAutoFollow((v) => !v)}
         onFullScreen={() => callbacks.onEnterFocusPanel("chat")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div
@@ -1063,10 +1214,12 @@ export function VRProjectsDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -1074,7 +1227,9 @@ export function VRProjectsDashboard({
 
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
       className="flex flex-col h-[400px] text-left"
     >
       <DashboardHeader
@@ -1085,6 +1240,7 @@ export function VRProjectsDashboard({
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
         onFullScreen={() => callbacks.onEnterFocusPanel("projects")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
 
       <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
@@ -1164,15 +1320,19 @@ export function VRMultiChainDashboard({
   data,
   callbacks,
   onCollapse,
+  onDragMove,
 }: {
   data: VRLiveDashboardData;
   callbacks: VRLiveDashboardCallbacks;
   onCollapse: () => void;
+  onDragMove?: VRHeaderDragHandler;
 }) {
   return (
     <div
-      onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[410px] text-left"
+      onWheel={(e) => {
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      }}
+      className="flex flex-col h-[440px] text-left"
     >
       <DashboardHeader
         icon={<GitBranch size={14} />}
@@ -1180,6 +1340,7 @@ export function VRMultiChainDashboard({
         accentCls="text-[#00F59B]"
         onFullScreen={() => callbacks.onEnterFullScreen("graph", "2d")}
         onCollapse={onCollapse}
+        onDragMove={onDragMove}
       />
       <div className="flex-1 min-h-0">
         <MultiChain2DGraph
@@ -1194,6 +1355,8 @@ export function VRMultiChainDashboard({
             callbacks.onFocusStation("chat");
             callbacks.onAskQuestion(q);
           }}
+          onOverridePartHub={callbacks.onOverridePartHub}
+          onDropHubOnRoute={callbacks.onAddHubWithRole}
         />
       </div>
     </div>

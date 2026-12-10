@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, Pause, Play, RotateCcw } from "lucide-react";
-import type { JurisdictionSummary, RouteStop } from "../../../server/types.js";
+import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
-import type { ComponentHubOverride } from "./hubCatalog.js";
+import {
+  findHubPreset,
+  SPATIAL_HUB_MIME,
+  type ComponentHubOverride,
+} from "./hubCatalog.js";
 
 interface ChainNode {
   id: string;
@@ -80,6 +84,8 @@ export function MultiChain2DGraph({
   onSelectNodeAsk,
   onLocateOrigin,
   onFocusNode,
+  onOverridePartHub,
+  onDropHubOnRoute,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   routeStops: RouteStop[];
@@ -90,14 +96,46 @@ export function MultiChain2DGraph({
   onSelectNodeAsk?: (question: string) => void;
   onLocateOrigin?: (jurisdictionId: string) => void;
   onFocusNode?: (node: { id: string; label: string; originId?: string }) => void;
+  onOverridePartHub?: (partId: string, hubId: string) => void;
+  onDropHubOnRoute?: (hubId: string, role: RouteStopRole) => void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropCanvasActive, setDropCanvasActive] = useState(false);
+  const [dropBanner, setDropBanner] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(compact ? 0.62 : 0.92);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 18, y: 12 });
   const [autoPan, setAutoPan] = useState(false);
   const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const hoverPauseRef = useRef(false);
+
+  const showDropNotice = (msg: string) => {
+    setDropBanner(msg);
+    window.setTimeout(() => {
+      setDropBanner((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  };
+
+  const handleHubDropOnNode = (node: ChainNode | null, hubId: string) => {
+    const preset = findHubPreset(hubId);
+    if (!preset) return;
+    if (node && node.col === 1 && onOverridePartHub) {
+      onOverridePartHub(node.id, preset.id);
+      showDropNotice(`${node.label} → ${preset.name} (~${preset.tariffPct}%)`);
+      return;
+    }
+    if (onDropHubOnRoute) {
+      const role: RouteStopRole =
+        node?.col === 3 ? "transit" : node?.col === 4 ? "sell" : "origin";
+      onDropHubOnRoute(preset.id, role);
+      showDropNotice(`Added ${preset.name} (${role}) to chain`);
+    } else if (onOverridePartHub && supplyChain?.components?.[0]) {
+      const first = supplyChain.components[0];
+      onOverridePartHub(first.id, preset.id);
+      showDropNotice(`${first.component} → ${preset.name} (~${preset.tariffPct}%)`);
+    }
+  };
 
   const { nodes, edges, canvasW, canvasH } = useMemo(() => {
     const colItems: Array<Array<Omit<ChainNode, "x" | "y" | "w" | "h">>> = [
@@ -425,6 +463,8 @@ export function MultiChain2DGraph({
         hoverPauseRef.current = false;
       }}
       onWheel={(e) => {
+        // Inside 360° VR, let Cmd/Ctrl+scroll bubble to fly forward/backward through 3D depth!
+        if (compact && (e.ctrlKey || e.metaKey)) return;
         e.stopPropagation();
         if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
           const factor = Math.exp(-e.deltaY * 0.0014);
@@ -435,19 +475,52 @@ export function MultiChain2DGraph({
       }}
       onPointerDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
+        e.stopPropagation();
         dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture errors
+        }
       }}
       onPointerMove={(e) => {
         if (!dragRef.current) return;
+        e.stopPropagation();
         setPan({
           x: dragRef.current.px + (e.clientX - dragRef.current.x),
           y: dragRef.current.py + (e.clientY - dragRef.current.y),
         });
       }}
-      onPointerUp={() => {
-        dragRef.current = null;
+      onPointerUp={(e) => {
+        if (dragRef.current) {
+          e.stopPropagation();
+          dragRef.current = null;
+        }
       }}
-      className="relative w-full h-full overflow-hidden bg-[#040A11] select-none cursor-grab active:cursor-grabbing rounded-[10px]"
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropCanvasActive(true);
+      }}
+      onDragLeave={() => {
+        setDropCanvasActive(false);
+        setDropTargetId(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const hubId =
+          e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+          e.dataTransfer.getData("text/plain") ||
+          "";
+        const targetNode = dropTargetId ? nodeById.get(dropTargetId) ?? null : null;
+        setDropCanvasActive(false);
+        setDropTargetId(null);
+        if (hubId) handleHubDropOnNode(targetNode, hubId);
+      }}
+      className={`relative w-full h-full overflow-hidden bg-[#040A11] select-none cursor-grab active:cursor-grabbing rounded-[10px] transition-shadow ${
+        dropCanvasActive ? "ring-2 ring-[#00F59B]/75" : ""
+      }`}
     >
       {/* Subtle 2D Blueprint Grid */}
       <svg className="pointer-events-none absolute inset-0 w-full h-full opacity-25">
@@ -518,6 +591,7 @@ export function MultiChain2DGraph({
           {nodes.map((n) => {
             const st = TONE_STYLE[n.tone];
             const isSel = selectedId === n.id;
+            const isDrop = dropTargetId === n.id;
             const lit = !activeChainIds || activeChainIds.has(n.id);
             return (
               <g
@@ -529,6 +603,22 @@ export function MultiChain2DGraph({
                 onMouseLeave={() =>
                   setHoveredId((prev) => (prev === n.id ? null : prev))
                 }
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropTargetId(n.id);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const hubId =
+                    e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+                    e.dataTransfer.getData("text/plain") ||
+                    "";
+                  setDropCanvasActive(false);
+                  setDropTargetId(null);
+                  if (hubId) handleHubDropOnNode(n, hubId);
+                }}
                 onClick={(ev) => {
                   ev.stopPropagation();
                   setSelectedId(n.id);
@@ -538,9 +628,9 @@ export function MultiChain2DGraph({
                   width={n.w}
                   height={n.h}
                   rx={9}
-                  fill={st.bg}
-                  stroke={isSel ? "#00F59B" : st.border}
-                  strokeWidth={isSel ? 2.2 : 1.2}
+                  fill={isDrop ? "rgba(0, 245, 155, 0.22)" : st.bg}
+                  stroke={isDrop || isSel ? "#00F59B" : st.border}
+                  strokeWidth={isDrop || isSel ? 2.2 : 1.2}
                 />
                 <circle cx={14} cy={19} r={4} fill={st.dot} />
                 <text
@@ -566,6 +656,12 @@ export function MultiChain2DGraph({
           })}
         </g>
       </svg>
+
+      {dropBanner && (
+        <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-[8px] border border-[#00F59B]/60 bg-[#06181F]/95 px-3 py-1 text-[11px] font-semibold text-[#00F59B] shadow-lg fade-slide-in">
+          {dropBanner}
+        </div>
+      )}
 
       {/* Bottom Floating Mini Controls & Selected Node Action Strip */}
       <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">

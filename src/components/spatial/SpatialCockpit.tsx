@@ -151,12 +151,16 @@ export function SpatialCockpit({
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-spatial-panel="true"]')) return;
 
-      // Horizontal Ctrl+swipe switches screens in the 3D cockpit
-      if (e.ctrlKey && !e.altKey) {
+      // Let VRRoom360 own 3D flight & warp zoom whenever 360° VR is open
+      if (overviewOpen) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      // Horizontal Cmd/Ctrl+swipe switches screens in the 3D cockpit
+      if (mod && !e.altKey) {
         const ax = Math.abs(e.deltaX);
         const ay = Math.abs(e.deltaY);
-        // Only hijack predominantly horizontal or diagonal swipes when Ctrl is held;
-        // pure vertical Ctrl+scroll belongs to Blueprint explode / Graph ring expand / Globe altitude.
+        // Only hijack predominantly horizontal or diagonal swipes when Cmd/Ctrl is held;
+        // pure vertical Cmd/Ctrl+scroll belongs to Blueprint explode / Graph ring expand / Globe altitude.
         if (ax > 6 && ax >= ay * 0.72) {
           e.preventDefault();
           const now = Date.now();
@@ -180,9 +184,6 @@ export function SpatialCockpit({
             acc.dy = 0;
             acc.lockedUntil = now + 420;
 
-            if (overviewOpen) {
-              onSetOverview(false);
-            }
             const next = resolveDirectionalTarget(workspace, dir);
             if (next?.workspace) {
               onSwitchWorkspace(next.workspace);
@@ -199,8 +200,8 @@ export function SpatialCockpit({
         }
       }
 
-      // Ctrl + Alt + scroll pulls back into VR Room Overview or dives back in
-      if (e.ctrlKey && e.altKey && Math.abs(e.deltaY) > 10) {
+      // Cmd/Ctrl + Alt + scroll pulls back into VR Room Overview or dives back in
+      if (mod && e.altKey && Math.abs(e.deltaY) > 10) {
         e.preventDefault();
         const now = Date.now();
         if (now < swipeAccumRef.current.lockedUntil) return;
@@ -223,11 +224,21 @@ export function SpatialCockpit({
         return;
       }
 
-      if (e.ctrlKey && e.shiftKey) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (overviewOpen) {
+        if (mod) {
+          onEmitCue("Scroll = Fly in/out · Drag = Pan 3D");
+        } else if (e.shiftKey) {
+          onEmitCue("Pan 3D space");
+        }
+        return;
+      }
+
+      if (mod && e.shiftKey) {
         onEmitCue("Tilt 3D");
-      } else if (e.shiftKey && !e.metaKey) {
+      } else if (e.shiftKey && !mod) {
         onEmitCue("Pan 3D");
-      } else if (e.ctrlKey && !e.metaKey) {
+      } else if (mod) {
         onEmitCue(
           workspace === "blueprint"
             ? "Explode / Swipe view"
@@ -239,11 +250,14 @@ export function SpatialCockpit({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (!e.ctrlKey && !e.shiftKey) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod && !e.shiftKey) {
         onEmitCue(null);
-      } else if (e.shiftKey && !e.ctrlKey) {
+      } else if (overviewOpen) {
+        onEmitCue(mod ? "Scroll = Fly in/out · Drag = Pan 3D" : "Pan 3D space");
+      } else if (e.shiftKey && !mod) {
         onEmitCue("Pan 3D");
-      } else if (e.ctrlKey && !e.shiftKey) {
+      } else if (mod && !e.shiftKey) {
         onEmitCue(
           workspace === "blueprint"
             ? "Explode / Swipe view"

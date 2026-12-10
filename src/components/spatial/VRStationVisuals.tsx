@@ -327,22 +327,51 @@ export function VRGlobeRouteMap({
    2. LIVE INTERACTIVE EXPLODED HOLOGRAPHIC BLUEPRINT (Inside VR Blueprint)
    ============================================================================ */
 export function VRBlueprintHologram({
+  productName,
   supplyChain,
+  loading = false,
   hubOverrides,
   selectedPartId,
   onSelectPart,
 }: {
+  productName: string;
   supplyChain: SupplyChainAnalysis | null;
+  loading?: boolean;
   hubOverrides: Record<string, ComponentHubOverride>;
   selectedPartId: string | null;
   onSelectPart: (partId: string) => void;
 }) {
   const [explode, setExplode] = useState(0.65);
   const components = supplyChain?.components ?? [];
-  const preset = supplyChain?.modelPreset ?? "ebike";
+  const isLoadingBlueprint = loading && components.length === 0;
+  const inferredIsEbike = /\b(e-?bike|ebike|bicycle|scooter)\b/i.test(productName);
+  const isSolarAgri = /\b(solar|harvester|combine|tractor|agri|farm|irrigation|sprayer)\b/i.test(
+    productName
+  );
+  const preset =
+    supplyChain?.modelPreset ?? (inferredIsEbike ? "ebike" : "procedural");
 
   const activePart =
     components.find((c) => c.id === selectedPartId) ?? components[0] ?? null;
+
+  if (isLoadingBlueprint || components.length === 0) {
+    return (
+      <div className="relative rounded-[9px] border border-[#38BDF8]/30 bg-[#030A11] overflow-hidden shrink-0 h-[196px] flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <div className="relative h-14 w-14 flex items-center justify-center">
+          <div className="absolute inset-0 rounded-full border-2 border-[#38BDF8]/25 border-t-[#00F59B] animate-spin" />
+          <div className="h-7 w-7 rounded-md border border-[#00F59B]/55 bg-[#00F59B]/10 animate-pulse" />
+        </div>
+        <div className="grid gap-1">
+          <span className="text-xs font-semibold text-[#EBF4FA]">
+            Loading blueprint for {productName}...
+          </span>
+          <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+            Mapping sub-assemblies, sourcing hubs &amp; tariffs
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   const partOffset = (idx: number) => {
     const e = explode;
@@ -591,8 +620,125 @@ export function VRBlueprintHologram({
             );
           })}
 
-        {/* PRESET 3: PROCEDURAL CUSTOM PRODUCT / MACHINERY HOLOGRAM */}
-        {preset === "procedural" && (
+        {/* PRESET 3A: SOLAR / AGRICULTURAL HARVESTER HOLOGRAM */}
+        {preset === "procedural" && isSolarAgri && (() => {
+          const p0 = components[0];
+          const p1 = components[1];
+          const p2 = components[2];
+          const e = explode;
+          const s0 = activePart?.id === p0?.id;
+          const s1 = activePart?.id === p1?.id;
+          const s2 = activePart?.id === p2?.id;
+          return (
+            <g>
+              {/* Solar PV Canopy Array (lifts upward on explode) */}
+              <g
+                transform={`translate(0, ${(-26 * e).toFixed(1)})`}
+                onClick={() => p0 && onSelectPart(p0.id)}
+                style={{ cursor: "pointer" }}
+              >
+                <line
+                  x1={226}
+                  y1={70}
+                  x2={226}
+                  y2={70 + 26 * e}
+                  stroke="rgba(0,245,155,0.4)"
+                  strokeDasharray="2 3"
+                />
+                <polygon
+                  points="164,52 292,42 304,64 176,74"
+                  fill={s0 ? "rgba(0,245,155,0.22)" : "rgba(56,189,248,0.16)"}
+                  stroke={s0 ? ORBIT_ACCENT : ORBIT_CYAN}
+                  strokeWidth={s0 ? 2.2 : 1.5}
+                />
+                {[196, 228, 260].map((gx) => (
+                  <line
+                    key={gx}
+                    x1={gx}
+                    y1={49 - (gx - 164) * 0.075}
+                    x2={gx + 12}
+                    y2={71 - (gx - 164) * 0.075}
+                    stroke={s0 ? ORBIT_ACCENT : "rgba(125,211,252,0.45)"}
+                    strokeWidth={0.9}
+                  />
+                ))}
+              </g>
+
+              {/* Heavy Field Chassis, Wheels & Battery Bay */}
+              <g
+                onClick={() => p2 && onSelectPart(p2.id)}
+                style={{ cursor: "pointer" }}
+              >
+                <path
+                  d="M170,114 L182,82 L268,82 L286,114 Z"
+                  fill={s2 ? "rgba(0,245,155,0.18)" : "rgba(12,42,62,0.5)"}
+                  stroke={s2 ? ORBIT_ACCENT : "#7DD3FC"}
+                  strokeWidth={s2 ? 2.2 : 1.6}
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx={192}
+                  cy={124}
+                  r={18}
+                  fill="none"
+                  stroke={s2 ? ORBIT_ACCENT : ORBIT_CYAN}
+                  strokeWidth={1.8}
+                />
+                <circle
+                  cx={264}
+                  cy={128}
+                  r={14}
+                  fill="none"
+                  stroke={s2 ? ORBIT_ACCENT : ORBIT_CYAN}
+                  strokeWidth={1.6}
+                />
+                <rect
+                  x={208}
+                  y={94}
+                  width={44}
+                  height={16}
+                  rx={3}
+                  fill="rgba(0,245,155,0.14)"
+                  stroke={ORBIT_ACCENT}
+                  strokeWidth={1.2}
+                />
+              </g>
+
+              {/* Front Harvester Cutter / Header Bar (extends forward on explode) */}
+              <g
+                transform={`translate(${(34 * e).toFixed(1)}, ${(8 * e).toFixed(1)})`}
+                onClick={() => p1 && onSelectPart(p1.id)}
+                style={{ cursor: "pointer" }}
+              >
+                <line
+                  x1={284 - 34 * e}
+                  y1={110 - 8 * e}
+                  x2={284}
+                  y2={110}
+                  stroke="rgba(245,158,11,0.45)"
+                  strokeDasharray="2 3"
+                />
+                <polygon
+                  points="286,98 334,108 328,128 282,122"
+                  fill={s1 ? "rgba(0,245,155,0.22)" : "rgba(245,158,11,0.16)"}
+                  stroke={s1 ? ORBIT_ACCENT : ORBIT_WARN}
+                  strokeWidth={s1 ? 2.2 : 1.5}
+                />
+                <circle
+                  cx={314}
+                  cy={116}
+                  r={9}
+                  fill="none"
+                  stroke={s1 ? ORBIT_ACCENT : "#FDE68A"}
+                  strokeDasharray="3 2"
+                />
+              </g>
+            </g>
+          );
+        })()}
+
+        {/* PRESET 3B: GENERAL PROCEDURAL CUSTOM PRODUCT / MACHINERY HOLOGRAM */}
+        {preset === "procedural" && !isSolarAgri && (
           <g>
             {/* Central Chassis Frame */}
             <polygon

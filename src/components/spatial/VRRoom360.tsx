@@ -10,15 +10,20 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  GripVertical,
+  Layers,
   Maximize2,
   MessageSquare,
   Minimize2,
+  Navigation,
   Network,
+  RotateCcw,
   X,
 } from "lucide-react";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
 import type { GyroState } from "./useGyroscope.js";
 import type { CockpitPreviewStats } from "./SpatialCockpit.js";
+import { DRAGGABLE_HUBS, SPATIAL_HUB_MIME } from "./hubCatalog.js";
 import {
   VRAnalyticsDashboard,
   VRBlueprintDashboard,
@@ -27,6 +32,7 @@ import {
   VRGraphDashboard,
   VRMultiChainDashboard,
   VRProjectsDashboard,
+  type VRHeaderDragHandler,
   type VRLiveDashboardCallbacks,
   type VRLiveDashboardData,
 } from "./VRStationDashboards.js";
@@ -52,8 +58,8 @@ interface StationSpec {
   expandedWidthClass: string;
 }
 
-// Zero-overlap 360-degree VR Dome layout (60° symmetric separation around the horizon + 60° overhead)
-// At expandedRadius=10.6 and distanceFactor=5.2, every pair of stations has >3.8 world units of clean empty space even if all 7 are open at once.
+// True multi-depth 360-degree VR Space (staggered 10.4m – 14.2m layers + 60° symmetric separation)
+// Users can freely fly forward/backward past and behind screens, strafe around them, or drag panels anywhere in 3D space.
 const STATIONS: StationSpec[] = [
   {
     id: "globe",
@@ -61,8 +67,8 @@ const STATIONS: StationSpec[] = [
     shortLabel: "Globe",
     yawDeg: 0,
     pitchDeg: -4,
-    restRadius: 12.0,
-    expandedRadius: 10.6,
+    restRadius: 10.6,
+    expandedRadius: 9.6,
     accent: "#00F59B",
     expandedWidthClass: "w-[515px]",
   },
@@ -72,8 +78,8 @@ const STATIONS: StationSpec[] = [
     shortLabel: "Blueprint",
     yawDeg: 60,
     pitchDeg: 0,
-    restRadius: 12.0,
-    expandedRadius: 10.6,
+    restRadius: 12.2,
+    expandedRadius: 10.8,
     accent: "#38BDF8",
     expandedWidthClass: "w-[530px]",
   },
@@ -83,8 +89,8 @@ const STATIONS: StationSpec[] = [
     shortLabel: "2D Chain",
     yawDeg: 120,
     pitchDeg: 0,
-    restRadius: 12.0,
-    expandedRadius: 10.6,
+    restRadius: 13.6,
+    expandedRadius: 11.4,
     accent: "#00F59B",
     expandedWidthClass: "w-[580px]",
   },
@@ -94,8 +100,8 @@ const STATIONS: StationSpec[] = [
     shortLabel: "Projects 180°",
     yawDeg: 180,
     pitchDeg: 0,
-    restRadius: 12.0,
-    expandedRadius: 10.6,
+    restRadius: 14.2,
+    expandedRadius: 11.8,
     accent: "#38BDF8",
     expandedWidthClass: "w-[470px]",
   },
@@ -105,8 +111,8 @@ const STATIONS: StationSpec[] = [
     shortLabel: "3D Graph",
     yawDeg: -120,
     pitchDeg: 4,
-    restRadius: 12.0,
-    expandedRadius: 10.6,
+    restRadius: 13.4,
+    expandedRadius: 11.2,
     accent: "#7DD3FC",
     expandedWidthClass: "w-[515px]",
   },
@@ -127,12 +133,18 @@ const STATIONS: StationSpec[] = [
     shortLabel: "Analytics Up",
     yawDeg: 0,
     pitchDeg: 56,
-    restRadius: 11.8,
-    expandedRadius: 10.6,
+    restRadius: 12.6,
+    expandedRadius: 11.0,
     accent: "#F59E0B",
     expandedWidthClass: "w-[530px]",
   },
 ];
+
+interface StationOffset {
+  dYaw: number;
+  dPitch: number;
+  dRadius: number;
+}
 
 function sphericalToCartesian(
   yawDeg: number,
@@ -347,52 +359,84 @@ function DomeEnvironment() {
 }
 
 /**
- * Animated 3D station mount that smoothly glides closer in Z-space when expanded
+ * Animated 3D station mount supporting smooth expand depth glide + user drag-and-drop 3D repositioning
  */
 function AnimatedStationGroup({
   station,
   expanded,
   isFacing,
+  offset,
   children,
 }: {
   station: StationSpec;
   expanded: boolean;
   isFacing: boolean;
+  offset?: StationOffset;
   children: React.ReactNode;
 }) {
   const groupRef = useRef<THREE.Group>(null);
-  const currentRadiusRef = useRef(station.restRadius);
+  const currentRef = useRef({
+    yaw: station.yawDeg,
+    pitch: station.pitchDeg,
+    radius: station.restRadius,
+  });
 
   const initialPos = useMemo(
     () => sphericalToCartesian(station.yawDeg, station.pitchDeg, station.restRadius),
     [station.yawDeg, station.pitchDeg, station.restRadius]
   );
-  const rot = useMemo(() => lookAtOriginRotation(initialPos), [initialPos]);
+  const initialRot = useMemo(() => lookAtOriginRotation(initialPos), [initialPos]);
 
   useFrame(() => {
     const grp = groupRef.current;
     if (!grp) return;
-    const targetR = expanded ? station.expandedRadius : station.restRadius;
-    if (Math.abs(currentRadiusRef.current - targetR) > 0.004) {
-      currentRadiusRef.current += (targetR - currentRadiusRef.current) * 0.11;
-      const [x, y, z] = sphericalToCartesian(
-        station.yawDeg,
-        station.pitchDeg,
-        currentRadiusRef.current
-      );
-      grp.position.set(x, y, z);
+    const tYaw = station.yawDeg + (offset?.dYaw ?? 0);
+    const tPitch = THREE.MathUtils.clamp(
+      station.pitchDeg + (offset?.dPitch ?? 0),
+      -34,
+      74
+    );
+    const tRadius = THREE.MathUtils.clamp(
+      (expanded ? station.expandedRadius : station.restRadius) + (offset?.dRadius ?? 0),
+      4.5,
+      20.0
+    );
+
+    const c = currentRef.current;
+    if (
+      Math.abs(c.yaw - tYaw) > 0.02 ||
+      Math.abs(c.pitch - tPitch) > 0.02 ||
+      Math.abs(c.radius - tRadius) > 0.006
+    ) {
+      c.yaw += (tYaw - c.yaw) * 0.16;
+      c.pitch += (tPitch - c.pitch) * 0.16;
+      c.radius += (tRadius - c.radius) * 0.14;
+      const pos = sphericalToCartesian(c.yaw, c.pitch, c.radius);
+      grp.position.set(pos[0], pos[1], pos[2]);
+      grp.lookAt(0, 0, 0);
     }
   });
 
   return (
-    <group ref={groupRef} position={initialPos} rotation={rot}>
-      <mesh position={[0, 0, -0.08]}>
-        <planeGeometry args={expanded ? [5.0, 3.9] : [3.4, 2.25]} />
+    <group ref={groupRef} position={initialPos} rotation={initialRot}>
+      {/* Double-sided glowing holographic backplate visible when flying around & behind any panel */}
+      <mesh position={[0, 0, -0.14]}>
+        <planeGeometry args={expanded ? [6.4, 5.2] : [3.8, 2.5]} />
         <meshBasicMaterial
           color={station.accent}
           wireframe
+          side={THREE.DoubleSide}
           transparent
-          opacity={expanded ? 0.34 : isFacing ? 0.28 : 0.12}
+          opacity={expanded ? 0.34 : isFacing ? 0.28 : 0.14}
+        />
+      </mesh>
+      <mesh position={[0, 0, -0.18]}>
+        <planeGeometry args={expanded ? [6.2, 5.0] : [3.6, 2.3]} />
+        <meshBasicMaterial
+          color="#061622"
+          side={THREE.BackSide}
+          transparent
+          opacity={0.78}
         />
       </mesh>
       <MiniHologramProp kind={station.id} color={station.accent} expanded={expanded} />
@@ -401,26 +445,43 @@ function AnimatedStationGroup({
   );
 }
 
+interface FlightCommand {
+  yawDeg: number;
+  pitchDeg: number;
+  anchorPos: [number, number, number];
+}
+
 function VRFirstPersonRig({
   gyroRef,
   gyroEnabled,
-  lookTargetRef,
+  flightTargetRef,
   targetFovRef,
   headingElRef,
+  depthElRef,
   onFacingStationChange,
+  onTravelStateChange,
 }: {
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
-  lookTargetRef: React.MutableRefObject<{ yawDeg: number; pitchDeg: number } | null>;
+  flightTargetRef: React.MutableRefObject<FlightCommand | null>;
   targetFovRef: React.MutableRefObject<number>;
   headingElRef: React.RefObject<HTMLSpanElement>;
+  depthElRef: React.RefObject<HTMLSpanElement>;
   onFacingStationChange: (id: StationId) => void;
+  onTravelStateChange: (away: boolean) => void;
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera, gl } = useThree();
-  const desiredPosRef = useRef(new THREE.Vector3());
+  const anchorRef = useRef(new THREE.Vector3(0, 0, 0));
+  const velRef = useRef(new THREE.Vector3(0, 0, 0));
+  const desiredAnchorRef = useRef(new THREE.Vector3());
+  const desiredCamOffsetRef = useRef(new THREE.Vector3());
   const prevGyroRef = useRef({ x: 0, y: 0 });
   const lastFacingRef = useRef<StationId>("globe");
+  const lastAwayRef = useRef(false);
+  const keysHeldRef = useRef<Set<string>>(new Set());
+  const strafeDragRef = useRef<{ x: number; y: number } | null>(null);
+
   const stationUnitVecs = useMemo(
     () =>
       STATIONS.map((st) => ({
@@ -431,6 +492,7 @@ function VRFirstPersonRig({
   );
 
   useEffect(() => {
+    anchorRef.current.set(0, 0, 0);
     camera.position.set(0, 0, 0.08);
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.fov = targetFovRef.current;
@@ -443,27 +505,132 @@ function VRFirstPersonRig({
     }
   }, [camera, targetFovRef]);
 
-  // Wheel on open 360 dome zooms camera FOV; scrolling inside an expanded dashboard stops propagation
+  // Free 3D flight controls:
+  // - Scroll on open 3D space (or Cmd/Ctrl + Scroll ANYWHERE in VR) = physically fly forward/backward in depth!
+  // - Cmd/Ctrl + Drag, Shift + Drag, or Right-Click Drag = free 3D strafe/pan around & behind panels!
+  // - W/A/S/D / Arrows / Q/E = smooth 6-DOF keyboard flight, R = return to room center!
   useEffect(() => {
     const dom = gl.domElement;
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey && e.altKey) return;
-      e.preventDefault();
-      targetFovRef.current = THREE.MathUtils.clamp(
-        targetFovRef.current + e.deltaY * 0.035,
-        38,
-        86
-      );
-    };
-    dom.addEventListener("wheel", onWheel, { passive: false });
-    return () => dom.removeEventListener("wheel", onWheel);
-  }, [gl, targetFovRef]);
 
-  useFrame(() => {
+    const applyForwardImpulse = (deltaY: number, fast: boolean) => {
+      flightTargetRef.current = null;
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      const speed = fast ? 0.016 : 0.011;
+      velRef.current.addScaledVector(forward, -deltaY * speed);
+    };
+
+    const onWindowWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      const mod = e.ctrlKey || e.metaKey;
+      const onCard = Boolean(target?.closest('[data-vr-card="true"]'));
+      const onCompass = Boolean(target?.closest('[data-vr-compass="true"]'));
+      if (onCompass) return;
+      // Normal scroll inside a card scrolls the card's content; Cmd/Ctrl+scroll ALWAYS flies through 3D space!
+      if (onCard && !mod) return;
+      e.preventDefault();
+      applyForwardImpulse(e.deltaY, mod);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.button === 2 || mod || e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        flightTargetRef.current = null;
+        strafeDragRef.current = { x: e.clientX, y: e.clientY };
+        const ctrl = controlsRef.current;
+        if (ctrl) ctrl.enabled = false;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!strafeDragRef.current) return;
+      const dx = e.clientX - strafeDragRef.current.x;
+      const dy = e.clientY - strafeDragRef.current.y;
+      strafeDragRef.current = { x: e.clientX, y: e.clientY };
+
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+      const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+
+      const shiftVec = new THREE.Vector3()
+        .addScaledVector(right, -dx * 0.022)
+        .addScaledVector(up, dy * 0.022);
+      anchorRef.current.add(shiftVec);
+      if (anchorRef.current.length() > 22) {
+        anchorRef.current.setLength(22);
+      }
+      camera.position.add(shiftVec);
+      const ctrl = controlsRef.current;
+      if (ctrl) {
+        ctrl.target.add(shiftVec);
+        ctrl.update();
+      }
+    };
+
+    const onPointerUp = () => {
+      if (!strafeDragRef.current) return;
+      strafeDragRef.current = null;
+      const ctrl = controlsRef.current;
+      if (ctrl) ctrl.enabled = true;
+    };
+
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const k = e.key.toLowerCase();
+      if (["w", "a", "s", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+        flightTargetRef.current = null;
+        keysHeldRef.current.add(k);
+      } else if (k === "r" && !e.metaKey && !e.ctrlKey) {
+        flightTargetRef.current = {
+          yawDeg: 0,
+          pitchDeg: 0,
+          anchorPos: [0, 0, 0],
+        };
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysHeldRef.current.delete(e.key.toLowerCase());
+    };
+
+    const onBlur = () => {
+      keysHeldRef.current.clear();
+      onPointerUp();
+    };
+
+    window.addEventListener("wheel", onWindowWheel, { passive: false });
+    dom.addEventListener("pointerdown", onPointerDown, true);
+    dom.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+
+    return () => {
+      window.removeEventListener("wheel", onWindowWheel);
+      dom.removeEventListener("pointerdown", onPointerDown, true);
+      dom.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [camera, gl, flightTargetRef]);
+
+  useFrame((_, delta) => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
+    const dt = Math.min(0.05, delta);
 
-    // Smooth auto-zoom FOV interpolation (panoramic 72° <-> focused 46°)
+    // Smooth camera FOV glide
     if (camera instanceof THREE.PerspectiveCamera) {
       if (Math.abs(camera.fov - targetFovRef.current) > 0.05) {
         camera.fov += (targetFovRef.current - camera.fov) * 0.1;
@@ -471,16 +638,73 @@ function VRFirstPersonRig({
       }
     }
 
-    if (lookTargetRef.current) {
-      const { yawDeg, pitchDeg } = lookTargetRef.current;
-      const dir = sphericalToCartesian(yawDeg, pitchDeg, 1);
-      desiredPosRef.current.set(-dir[0] * 0.08, -dir[1] * 0.08, -dir[2] * 0.08);
-      camera.position.lerp(desiredPosRef.current, 0.12);
-      if (camera.position.distanceTo(desiredPosRef.current) < 0.0022) {
-        lookTargetRef.current = null;
+    // Keyboard 6-DOF flight velocity
+    if (keysHeldRef.current.size > 0) {
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+      const accel = 16 * dt;
+      if (keysHeldRef.current.has("w") || keysHeldRef.current.has("arrowup")) {
+        velRef.current.addScaledVector(forward, accel * 0.08);
+      }
+      if (keysHeldRef.current.has("s") || keysHeldRef.current.has("arrowdown")) {
+        velRef.current.addScaledVector(forward, -accel * 0.08);
+      }
+      if (keysHeldRef.current.has("d") || keysHeldRef.current.has("arrowright")) {
+        velRef.current.addScaledVector(right, accel * 0.08);
+      }
+      if (keysHeldRef.current.has("a") || keysHeldRef.current.has("arrowleft")) {
+        velRef.current.addScaledVector(right, -accel * 0.08);
+      }
+      if (keysHeldRef.current.has("e")) {
+        velRef.current.y += accel * 0.06;
+      }
+      if (keysHeldRef.current.has("q")) {
+        velRef.current.y -= accel * 0.06;
+      }
+    }
+
+    // Apply smooth flight inertia (lets user glide forward right past & behind screens or back out deep!)
+    if (velRef.current.lengthSq() > 0.00001) {
+      const step = velRef.current.clone();
+      const prevLen = anchorRef.current.length();
+      const nextAnchor = anchorRef.current.clone().add(step);
+      if (nextAnchor.length() > 22) {
+        nextAnchor.setLength(22);
+      }
+      const actualDelta = nextAnchor.clone().sub(anchorRef.current);
+      anchorRef.current.copy(nextAnchor);
+      camera.position.add(actualDelta);
+      ctrl.target.add(actualDelta);
+      velRef.current.multiplyScalar(0.84);
+      if (prevLen > 21.9 && actualDelta.lengthSq() < 0.00001) {
+        velRef.current.set(0, 0, 0);
       }
       ctrl.update();
-    } else if (gyroEnabled && gyroRef.current) {
+    }
+
+    if (flightTargetRef.current) {
+      const { yawDeg, pitchDeg, anchorPos } = flightTargetRef.current;
+      desiredAnchorRef.current.set(anchorPos[0], anchorPos[1], anchorPos[2]);
+      const dir = sphericalToCartesian(yawDeg, pitchDeg, 1);
+      desiredCamOffsetRef.current.set(-dir[0] * 0.08, -dir[1] * 0.08, -dir[2] * 0.08);
+
+      const currentOffset = camera.position.clone().sub(ctrl.target);
+      anchorRef.current.lerp(desiredAnchorRef.current, 0.11);
+      currentOffset.lerp(desiredCamOffsetRef.current, 0.13);
+
+      ctrl.target.copy(anchorRef.current);
+      camera.position.copy(anchorRef.current).add(currentOffset);
+
+      if (
+        anchorRef.current.distanceTo(desiredAnchorRef.current) < 0.03 &&
+        currentOffset.distanceTo(desiredCamOffsetRef.current) < 0.003
+      ) {
+        flightTargetRef.current = null;
+      }
+      ctrl.update();
+    } else if (gyroEnabled && gyroRef.current?.isHardware) {
+      // Strictly hardware phone/tablet gyro ONLY — zero desktop mouse auto-drift!
       const gx = gyroRef.current.x;
       const gy = gyroRef.current.y;
       const dx = gx - prevGyroRef.current.x;
@@ -491,14 +715,14 @@ function VRFirstPersonRig({
         const offset = camera.position.clone().sub(ctrl.target);
         const sph = new THREE.Spherical().setFromVector3(offset);
         sph.theta -= dx * 0.26;
-        sph.phi = THREE.MathUtils.clamp(sph.phi + dy * 0.16, 0.24, Math.PI - 0.34);
+        sph.phi = THREE.MathUtils.clamp(sph.phi + dy * 0.16, 0.22, Math.PI - 0.34);
         offset.setFromSpherical(sph);
         camera.position.copy(ctrl.target).add(offset);
         ctrl.update();
       }
     }
 
-    // Live 360 compass heading + auto-sync which station you are currently facing
+    // Live 360 compass heading + 3D travel depth readout
     const lookDir = new THREE.Vector3();
     camera.getWorldDirection(lookDir);
     if (headingElRef.current) {
@@ -508,6 +732,16 @@ function VRFirstPersonRig({
         360;
       headingElRef.current.textContent = `${deg}°`;
     }
+    const travelDist = anchorRef.current.length();
+    if (depthElRef.current) {
+      depthElRef.current.textContent = `${travelDist.toFixed(1)}m`;
+    }
+    const isAway = travelDist > 0.8;
+    if (isAway !== lastAwayRef.current) {
+      lastAwayRef.current = isAway;
+      onTravelStateChange(isAway);
+    }
+
     let bestId: StationId = lastFacingRef.current;
     let bestDot = -2;
     for (const s of stationUnitVecs) {
@@ -529,9 +763,9 @@ function VRFirstPersonRig({
       enableZoom={false}
       enablePan={false}
       enableDamping
-      dampingFactor={0.075}
+      dampingFactor={0.08}
       rotateSpeed={-0.6}
-      minPolarAngle={0.24}
+      minPolarAngle={0.22}
       maxPolarAngle={Math.PI - 0.34}
     />
   );
@@ -560,25 +794,68 @@ export function VRRoom360({
   const [expandedStations, setExpandedStations] = useState<Set<StationId>>(
     () => new Set()
   );
+  const [stationOffsets, setStationOffsets] = useState<
+    Partial<Record<StationId, StationOffset>>
+  >({});
   const [zoomedIn, setZoomedIn] = useState(false);
+  const [traveledAway, setTraveledAway] = useState(false);
+  const [hubTrayOpen, setHubTrayOpen] = useState(false);
 
-  const lookTargetRef = useRef<{ yawDeg: number; pitchDeg: number } | null>(null);
+  const flightTargetRef = useRef<FlightCommand | null>(null);
   const targetFovRef = useRef<number>(68);
   const headingElRef = useRef<HTMLSpanElement>(null);
+  const depthElRef = useRef<HTMLSpanElement>(null);
   const bgTapRef = useRef<{ x: number; y: number } | null>(null);
+
+  const hasCustomLayout = Object.keys(stationOffsets).length > 0;
+
+  const makeHeaderDragHandler =
+    (id: StationId): VRHeaderDragHandler =>
+    (dx, dy, depthMod) => {
+      setStationOffsets((prev) => {
+        const cur = prev[id] ?? { dYaw: 0, dPitch: 0, dRadius: 0 };
+        if (depthMod) {
+          return {
+            ...prev,
+            [id]: {
+              ...cur,
+              dRadius: THREE.MathUtils.clamp(cur.dRadius + dy * 0.025, -5.0, 6.5),
+            },
+          };
+        }
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            dYaw: cur.dYaw + dx * 0.14,
+            dPitch: THREE.MathUtils.clamp(cur.dPitch - dy * 0.11, -35, 55),
+          },
+        };
+      });
+    };
 
   const focusAndOpenStation = (id: StationId, openDashboard = true) => {
     const st = STATIONS.find((s) => s.id === id);
     if (!st) return;
+    const off = stationOffsets[id];
+    const effYaw = st.yawDeg + (off?.dYaw ?? 0);
+    const effPitch = THREE.MathUtils.clamp(st.pitchDeg + (off?.dPitch ?? 0), -34, 74);
+    const effRadius =
+      (openDashboard ? st.expandedRadius : st.restRadius) + (off?.dRadius ?? 0);
+
     setFacingStation(id);
-    lookTargetRef.current = { yawDeg: st.yawDeg, pitchDeg: st.pitchDeg };
+    // Fly smoothly into a crisp front-row vantage ~9.8m away from the station (even if you were behind it!)
+    const approachDist = openDashboard ? Math.max(0, effRadius - 9.8) : 0;
+    const anchorPos = sphericalToCartesian(effYaw, effPitch, approachDist);
+    flightTargetRef.current = { yawDeg: effYaw, pitchDeg: effPitch, anchorPos };
+
     if (openDashboard) {
       setExpandedStations((prev) => {
         const next = new Set(prev);
         next.add(id);
         return next;
       });
-      targetFovRef.current = 52; // Crisp auto zoom-in framed cleanly between top bar & compass bar
+      targetFovRef.current = 54;
       setZoomedIn(true);
     } else {
       targetFovRef.current = 68;
@@ -600,13 +877,25 @@ export function VRRoom360({
 
   const collapseAllStations = () => {
     setExpandedStations(new Set());
+    setHubTrayOpen(false);
+    targetFovRef.current = 68;
+    setZoomedIn(false);
+  };
+
+  const flyBackToCenter = () => {
+    const st = STATIONS.find((s) => s.id === facingStation) ?? STATIONS[0];
+    flightTargetRef.current = {
+      yawDeg: st.yawDeg,
+      pitchDeg: 0,
+      anchorPos: [0, 0, 0],
+    };
     targetFovRef.current = 68;
     setZoomedIn(false);
   };
 
   const toggleOverviewZoom = () => {
     if (zoomedIn || targetFovRef.current < 58) {
-      targetFovRef.current = 70;
+      targetFovRef.current = 72;
       setZoomedIn(false);
     } else {
       targetFovRef.current = 52;
@@ -614,19 +903,23 @@ export function VRRoom360({
     }
   };
 
-  // Escape closes open VR dashboards first before exiting the 360° room
+  // Escape closes Hub tray / open VR dashboards cleanly first before exiting the 360° room
   useEffect(() => {
-    if (expandedStations.size === 0) return;
+    if (expandedStations.size === 0 && !hubTrayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        collapseAllStations();
+        if (hubTrayOpen) {
+          setHubTrayOpen(false);
+        } else {
+          collapseAllStations();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [expandedStations.size]);
+  }, [expandedStations.size, hubTrayOpen]);
 
   // Allow top bar or internal buttons to smoothly turn & open any station right inside the 360° room!
   useEffect(() => {
@@ -678,16 +971,19 @@ export function VRRoom360({
         <VRFirstPersonRig
           gyroRef={gyroRef}
           gyroEnabled={gyroEnabled}
-          lookTargetRef={lookTargetRef}
+          flightTargetRef={flightTargetRef}
           targetFovRef={targetFovRef}
           headingElRef={headingElRef}
+          depthElRef={depthElRef}
           onFacingStationChange={setFacingStation}
+          onTravelStateChange={setTraveledAway}
         />
 
-        {/* 7 Spacious Openable Live Dashboards Mounted 360° Around You */}
+        {/* 7 Spacious Openable, Draggable Live Dashboards Floating Across Multi-Depth 360° Space */}
         {STATIONS.map((st) => {
           const isExpanded = expandedStations.has(st.id);
           const isFacing = facingStation === st.id;
+          const dragHandler = makeHeaderDragHandler(st.id);
 
           return (
             <AnimatedStationGroup
@@ -695,6 +991,7 @@ export function VRRoom360({
               station={st}
               expanded={isExpanded}
               isFacing={isFacing}
+              offset={stationOffsets[st.id]}
             >
               <Html
                 transform
@@ -725,6 +1022,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("globe")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "blueprint" && (
@@ -732,6 +1030,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("blueprint")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "multichain" && (
@@ -739,6 +1038,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("multichain")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "graph" && (
@@ -746,6 +1046,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("graph")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "analytics" && (
@@ -753,6 +1054,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("analytics")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "chat" && (
@@ -760,6 +1062,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("chat")}
+                          onDragMove={dragHandler}
                         />
                       )}
                       {st.id === "projects" && (
@@ -767,6 +1070,7 @@ export function VRRoom360({
                           data={liveData}
                           callbacks={wrappedCallbacks}
                           onCollapse={() => collapseStation("projects")}
+                          onDragMove={dragHandler}
                         />
                       )}
                     </>
@@ -900,15 +1204,64 @@ export function VRRoom360({
         </Canvas>
       </div>
 
-      {/* Bottom 360° VR Compass, Open-In-Room Beacons & Auto-Zoom Controls */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] border border-[#94C5E8]/26 bg-[#061018]/96 backdrop-blur-xl px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.88)]">
+      {/* Draggable Country Hub Strip Inside 360° VR (Drop Directly Onto Blueprint Parts, 2D Multi-Chain, or Globe) */}
+      {hubTrayOpen && (
+        <div
+          data-vr-compass="true"
+          className="fixed bottom-[66px] left-1/2 -translate-x-1/2 z-[71] max-w-[95vw] rounded-[11px] border border-[#00F59B]/40 bg-[#061018]/96 backdrop-blur-xl px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shadow-[0_18px_48px_rgba(0,0,0,0.85)] fade-slide-in"
+        >
+          <span className="text-[10px] font-semibold text-[#7DD3FC] px-1 shrink-0">
+            Drag hub onto part or chain
+          </span>
+          {DRAGGABLE_HUBS.map((hub) => (
+            <div
+              key={hub.id}
+              draggable
+              role="button"
+              tabIndex={0}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(SPATIAL_HUB_MIME, hub.id);
+                e.dataTransfer.setData("text/plain", hub.id);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => {
+                if (facingStation === "globe") {
+                  callbacks.onAddHubWithRole(hub.id, "origin");
+                } else {
+                  const firstPart = liveData.supplyChain?.components?.[0];
+                  if (firstPart) callbacks.onOverridePartHub(firstPart.id, hub.id);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-[7px] border border-[#94C5E8]/24 bg-[#0D1924]/90 text-[#EBF4FA] hover:border-[#00F59B] hover:text-[#00F59B] text-[11px] font-semibold whitespace-nowrap select-none cursor-grab active:cursor-grabbing shrink-0"
+            >
+              <GripVertical size={10} className="text-[#7C8E9E]" />
+              <span>{hub.name}</span>
+              <span className="font-mono-code text-[10px] text-[#90A8BC]">
+                ~{hub.tariffPct}%
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Bottom 360° VR Compass, Flight Depth, Draggable Hubs & Easy Close Controls */}
+      <div
+        data-vr-compass="true"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] border border-[#94C5E8]/26 bg-[#061018]/96 backdrop-blur-xl px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.88)]"
+      >
         <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[#94C5E8]/20 shrink-0">
           <Compass size={14} className="text-[#00F59B]" />
           <span
             ref={headingElRef}
-            className="font-mono-code text-xs font-semibold text-[#EBF4FA] w-9 text-center"
+            className="font-mono-code text-xs font-semibold text-[#EBF4FA] w-8 text-center"
           >
             0°
+          </span>
+          <span
+            ref={depthElRef}
+            className="font-mono-code text-[10px] text-[#7DD3FC] hidden md:inline w-10 text-right"
+          >
+            0.0m
           </span>
         </div>
 
@@ -960,6 +1313,43 @@ export function VRRoom360({
             );
           })}
         </div>
+
+        <button
+          type="button"
+          aria-pressed={hubTrayOpen}
+          onClick={() => setHubTrayOpen((v) => !v)}
+          className={`h-7 px-2 rounded-[7px] border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+            hubTrayOpen
+              ? "border-[#00F59B]/60 bg-[#00F59B]/16 text-[#00F59B]"
+              : "border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#7DD3FC] hover:border-[#00F59B]/50"
+          }`}
+        >
+          <Layers size={11} />
+          <span className="hidden sm:inline">Hubs</span>
+        </button>
+
+        {traveledAway && (
+          <button
+            type="button"
+            aria-label="Return to room center"
+            onClick={flyBackToCenter}
+            className="h-7 px-2 rounded-[7px] border border-[#38BDF8]/40 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:border-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <Navigation size={10} />
+            <span className="hidden md:inline">Center</span>
+          </button>
+        )}
+
+        {hasCustomLayout && (
+          <button
+            type="button"
+            aria-label="Reset moved panels"
+            onClick={() => setStationOffsets({})}
+            className="h-7 w-7 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <RotateCcw size={11} />
+          </button>
+        )}
 
         <button
           type="button"
