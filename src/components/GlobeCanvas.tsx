@@ -481,7 +481,8 @@ export function GlobeCanvas({
     let controlsCleanup: (() => void) | null = null;
 
     try {
-      const rect = container.getBoundingClientRect();
+      const initW = container.clientWidth || window.innerWidth;
+      const initH = container.clientHeight || window.innerHeight;
       instance = new Globe(container, {
         rendererConfig: {
           antialias: true,
@@ -498,8 +499,8 @@ export function GlobeCanvas({
       });
 
       instance
-        .width(Math.max(320, Math.round(rect.width || window.innerWidth)))
-        .height(Math.max(320, Math.round(rect.height || window.innerHeight)))
+        .width(Math.max(320, Math.round(initW)))
+        .height(Math.max(320, Math.round(initH)))
         .backgroundColor("rgba(0,0,0,0)")
         .globeMaterial(oceanMat)
         .showAtmosphere(true)
@@ -793,9 +794,10 @@ export function GlobeCanvas({
       g.resumeAnimation();
       const el = globeMountRef.current;
       if (el) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 40 && rect.height > 40) {
-          g.width(Math.round(rect.width)).height(Math.round(rect.height));
+        const w = el.clientWidth || window.innerWidth;
+        const h = el.clientHeight || window.innerHeight;
+        if (w > 40 && h > 40) {
+          g.width(Math.round(w)).height(Math.round(h));
         }
       }
     }

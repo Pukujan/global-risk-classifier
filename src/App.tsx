@@ -747,7 +747,19 @@ export default function App() {
     setActiveSessionId(null);
     setFollowUps([]);
     setWalkStops([]);
+    setHubOverrides({});
     send({ type: "RESET_GUIDE" });
+    if (!overviewOpen) {
+      send({ type: "OPEN_CHAT", fullscreen: false });
+      window.setTimeout(() => {
+        const el =
+          document.getElementById("panel-ask-input") ??
+          document.getElementById("fullscreen-ask-input");
+        if (el instanceof HTMLInputElement) el.focus();
+      }, 120);
+    }
+    setGestureCue("New guide ready — ask about any product");
+    window.setTimeout(() => setGestureCue(null), 2000);
   };
 
   const handleOpenSavedSession = async (s: ChatSession) => {

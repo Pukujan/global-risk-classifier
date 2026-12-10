@@ -368,12 +368,12 @@ export function SpatialCockpit({
         }`}
       />
 
-      {/* Focused Active Workspace Stage (Full 60fps Crisp Render — Scales Out Cleanly Into VR Overview) */}
+      {/* Focused Active Workspace Stage (Full 60fps Crisp Render — Never CSS-scaled so WebGL keeps exact 100% size) */}
       <div
-        className={`fixed inset-0 z-10 transition-all duration-300 ease-out ${transitionDir} ${
+        className={`fixed inset-0 z-10 transition-opacity duration-200 ease-out ${transitionDir} ${
           overviewOpen
-            ? "scale-[0.48] opacity-0 pointer-events-none"
-            : "scale-100 opacity-100"
+            ? "opacity-0 pointer-events-none"
+            : "opacity-100"
         }`}
       >
         {stage}
@@ -488,9 +488,9 @@ export function SpatialCockpit({
         />
       )}
 
-      {/* Ephemeral Whisper-Quiet Gesture Mode Cue (ONLY visible while holding modifier or dragging) */}
+      {/* Ephemeral Whisper-Quiet Gesture Mode Cue (Cleanly positioned under top bar, never overlapping Hubs or Ask bar) */}
       {gestureCue && (
-        <div className="pointer-events-none fixed bottom-16 left-1/2 -translate-x-1/2 z-50 rounded-full border border-[#00F59B]/45 bg-[#081118]/90 backdrop-blur-md px-3.5 py-1 font-mono-code text-[11px] font-semibold text-[#00F59B] shadow-[0_8px_28px_rgba(0,0,0,0.6)] fade-slide-in">
+        <div className="pointer-events-none fixed top-[64px] left-1/2 -translate-x-1/2 z-[76] rounded-full border border-[#00F59B]/45 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1 font-mono-code text-[11px] font-semibold text-[#00F59B] shadow-[0_8px_28px_rgba(0,0,0,0.6)] fade-slide-in">
           {gestureCue}
         </div>
       )}

@@ -1246,8 +1246,17 @@ export function VRProjectsDashboard({
       <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
         <button
           type="button"
-          onClick={callbacks.onStartNewGuide}
-          className="px-2.5 py-1 rounded-[7px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            callbacks.onStartNewGuide();
+            callbacks.onFocusStation("chat");
+            window.setTimeout(() => {
+              const el = document.getElementById("vr-chat-expanded-input");
+              if (el instanceof HTMLInputElement) el.focus();
+            }, 260);
+          }}
+          className="px-2.5 py-1 rounded-[7px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
         >
           <Plus size={12} />
           <span>New guide</span>
