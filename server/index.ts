@@ -23,6 +23,7 @@ import {
   orderStopsForGraphWalk,
   runColdStartWebLookup,
 } from "./knowledgeGuide.js";
+import { analyzeSupplyChain } from "./supplyChainEngine.js";
 import {
   OFFICIAL_SOURCE_REGISTRY,
   runPrefetchPipeline,
@@ -1162,6 +1163,25 @@ app.post("/api/chat/ask", async (req, res) => {
     : preliminaryBaseline;
 
   const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
+  const supplyChain = analyzeSupplyChain({
+    products: effectiveProducts,
+    stops: normalizedStops,
+  });
+  const supplyChainContextBlock = [
+    "",
+    "[Structured Upstream Supply Chain & Assembly Hub Data]",
+    `Key reality: ${supplyChain.recommendedSummary}`,
+    "Upstream components:",
+    ...supplyChain.components.map(
+      (c) =>
+        `- ${c.component}: primarily from ${c.primaryOriginName} (alt: ${c.alternateOriginName}). ${c.tariffNote}. ${c.logisticsNote}.`
+    ),
+    "Assembly hub comparison (overall score, estimated U.S. tariff %, transit days):",
+    ...supplyChain.hubComparisons.map(
+      (h) =>
+        `- ${h.name}: score ${h.overallScore}/100, ~${h.estimatedTariffPct}% tariff, ~${h.transitDaysToUs} days transit. ${h.tradeoff}`
+    ),
+  ].join("\n");
 
   const liveWebContextBlock = liveWebUsed
     ? [
@@ -1182,6 +1202,7 @@ app.post("/api/chat/ask", async (req, res) => {
     "",
     "Stops and their exact roles (respect every role strictly!):",
     routeRoleContext,
+    supplyChainContextBlock,
     liveWebContextBlock,
     "",
     "How to write your answer:",
@@ -1318,8 +1339,16 @@ app.post("/api/chat/ask", async (req, res) => {
     stopsInferred,
     productsInferred,
     effectiveProducts,
+    supplyChain,
     uiActions,
   });
+});
+
+app.post("/api/supply-chain/analyze", (req, res) => {
+  const facts = normalizeFactsInput(req.body?.facts);
+  const products = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const stops = normalizeRouteStops(req.body?.routeStops);
+  res.json(analyzeSupplyChain({ products, stops }));
 });
 
 interface AlternativeRouteOption {

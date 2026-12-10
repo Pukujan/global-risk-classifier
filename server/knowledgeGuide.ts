@@ -246,11 +246,12 @@ export function inferStopsFromQuestion(
       /\b(multiple states|multi[- ]?state|several states|across states|all states|states)\b/.test(q)) ||
     /\bmultiple us states\b/.test(q)
   ) {
-    const buildInUs = /\b(build|make|manufacture|assemble)\b/.test(q) && !/\bchina\b/.test(q);
+    const buildInUs = /\b(build|make|manufacture|assemble)\b/.test(q);
     return {
       stops: buildInUs
         ? [
-            { id: "ca", role: "origin" },
+            { id: "cn", role: "origin" },
+            { id: "ca", role: "transit" },
             { id: "tx", role: "sell" },
             { id: "nj", role: "sell" },
             { id: "nyc", role: "sell" },

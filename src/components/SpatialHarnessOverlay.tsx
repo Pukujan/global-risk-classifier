@@ -10,7 +10,9 @@ import {
 } from "recharts";
 import {
   BarChart3,
+  Boxes,
   Check,
+  Expand,
   GripHorizontal,
   Layers,
   MapPin,
@@ -23,6 +25,7 @@ import type {
   RouteStop,
   RouteStopRole,
 } from "../../server/types.js";
+import type { SupplyChainAnalysis } from "../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "./FullScreenGlobe.js";
 
 interface PanelPos {
@@ -30,7 +33,10 @@ interface PanelPos {
   y: number;
 }
 
-const ROLE_HOLO: Record<RouteStopRole, { label: string; cls: string; bar: string }> = {
+const ROLE_HOLO: Record<
+  RouteStopRole,
+  { label: string; cls: string; bar: string }
+> = {
   origin: {
     label: "Made",
     cls: "border-[#38BDF8]/50 bg-[#0C2A3E]/85 text-[#BAE6FD]",
@@ -73,6 +79,8 @@ function DraggableHoloWindow({
   children: React.ReactNode;
 }) {
   const [pos, setPos] = useState<PanelPos>(initialPos);
+  const [hovered, setHovered] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -94,6 +102,7 @@ function DraggableHoloWindow({
     };
     const onUp = () => {
       dragRef.current = null;
+      setDragging(false);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -103,14 +112,27 @@ function DraggableHoloWindow({
     };
   }, []);
 
+  const tiltTransform =
+    hovered || dragging
+      ? "perspective(1100px) rotateY(0deg) translateZ(12px)"
+      : "perspective(1100px) rotateY(-6deg)";
+
   return (
     <section
-      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-      className={`fixed z-30 ${widthClass} max-w-[calc(100vw-24px)] rounded-[10px] border border-[#38BDF8]/40 bg-[#08131E]/86 text-[#E6F4F8] backdrop-blur-md shadow-[0_12px_36px_rgba(0,0,0,0.45)] overflow-hidden fade-slide-in`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        transform: tiltTransform,
+        transition: dragging ? "none" : "transform 220ms ease",
+      }}
+      className={`fixed z-30 ${widthClass} max-w-[calc(100vw-24px)] rounded-[10px] border border-[#38BDF8]/45 bg-[#08131E]/86 text-[#E6F4F8] backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.5)] overflow-hidden`}
     >
       <HoloCorners />
       <div
         onPointerDown={(e) => {
+          setDragging(true);
           dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
@@ -145,7 +167,10 @@ export function SpatialHarnessOverlay({
   products,
   byId,
   metricsById,
+  supplyChain,
   focusLocationId,
+  exploded,
+  onToggleExplode,
   onFocusLocation,
   onSelectLocation,
   onCopyShareBrief,
@@ -155,7 +180,10 @@ export function SpatialHarnessOverlay({
   products: ProductSpec[];
   byId: Map<string, JurisdictionSummary>;
   metricsById: Map<string, LocationAnalyticsItem>;
+  supplyChain: SupplyChainAnalysis | null;
   focusLocationId: string | null;
+  exploded: boolean;
+  onToggleExplode: () => void;
   onFocusLocation: (id: string) => void;
   onSelectLocation: (loc: JurisdictionSummary) => void;
   onCopyShareBrief: () => void;
@@ -164,6 +192,7 @@ export function SpatialHarnessOverlay({
   const [nodesOpen, setNodesOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1024
   );
+  const [supplyOpen, setSupplyOpen] = useState(false);
   const [chartsOpen, setChartsOpen] = useState(false);
 
   const stopCards = useMemo(
@@ -179,7 +208,6 @@ export function SpatialHarnessOverlay({
           rules: metrics?.totalRules ?? 0,
           incidents: metrics?.incidentsCount ?? 0,
           upcoming: metrics?.upcomingCount ?? 0,
-          topStandard: metrics?.standards[0] ?? null,
         };
       }),
     [routeStops, byId, metricsById]
@@ -196,13 +224,36 @@ export function SpatialHarnessOverlay({
     [stopCards]
   );
 
+  const hubChartData = useMemo(
+    () =>
+      (supplyChain?.hubComparisons ?? []).map((h) => ({
+        name: h.name.split(" ")[0],
+        score: h.overallScore,
+        tariff: h.estimatedTariffPct,
+      })),
+    [supplyChain]
+  );
+
   const rightX =
     typeof window !== "undefined" ? Math.max(16, window.innerWidth - 348) : 960;
 
   return (
     <>
-      {/* Holographic Deck Toggles (Always visible — right rail on narrow/split screens, top-right on wide screens) */}
+      {/* Holographic Deck Toggles (Always visible — right rail on narrow screens, top-right on wide screens) */}
       <div className="fixed right-4 top-[116px] lg:top-4 z-30 flex flex-col lg:flex-row items-end lg:items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleExplode}
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
+            exploded
+              ? "border-[#34D399] bg-[#0B3328]/95 text-[#A7F3D0]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
+          }`}
+        >
+          <Expand size={14} className={exploded ? "text-[#34D399]" : "text-[#38BDF8]"} />
+          <span>Explode 3D</span>
+        </button>
+
         <button
           type="button"
           onClick={() => setNodesOpen((v) => !v)}
@@ -214,6 +265,19 @@ export function SpatialHarnessOverlay({
         >
           <Layers size={14} className="text-[#38BDF8]" />
           <span>Nodes ({stopCards.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSupplyOpen((v) => !v)}
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
+            supplyOpen
+              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
+          }`}
+        >
+          <Boxes size={14} className="text-[#38BDF8]" />
+          <span>Supply</span>
         </button>
 
         <button
@@ -251,7 +315,7 @@ export function SpatialHarnessOverlay({
           widthClass="w-[328px]"
           onClose={() => setNodesOpen(false)}
         >
-          <div className="grid gap-2 max-h-[46vh] overflow-y-auto pr-0.5">
+          <div className="grid gap-2 max-h-[40vh] overflow-y-auto pr-0.5">
             {stopCards.map((card, idx) => {
               const roleMeta = ROLE_HOLO[card.stop.role];
               const isFocused = focusLocationId === card.stop.id;
@@ -305,20 +369,91 @@ export function SpatialHarnessOverlay({
         </DraggableHoloWindow>
       )}
 
-      {/* Draggable Holographic Window 2: Multi-Stop Live Charts */}
+      {/* Draggable Holographic Window 2: Upstream Materials & Component Origins */}
+      {supplyOpen && supplyChain && (
+        <DraggableHoloWindow
+          title="Upstream Materials & Origins"
+          initialPos={{ x: Math.max(16, rightX - 344), y: 66 }}
+          widthClass="w-[328px]"
+          onClose={() => setSupplyOpen(false)}
+        >
+          <div className="grid gap-2 max-h-[48vh] overflow-y-auto pr-0.5">
+            {supplyChain.components.map((comp) => (
+              <button
+                key={comp.id}
+                type="button"
+                onClick={() => onFocusLocation(comp.primaryOriginId)}
+                className="text-left rounded-[8px] border border-[#38BDF8]/25 bg-[#0A1A28]/85 hover:border-[#38BDF8]/60 p-2.5 grid gap-1 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#E6F4F8]">
+                    {comp.component}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-[6px] border border-[#38BDF8]/40 bg-[#0C2A3E]/85 text-[10px] font-semibold text-[#BAE6FD] shrink-0">
+                    {comp.primaryOriginName}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#94B8CD] leading-snug">
+                  {comp.tariffNote}
+                </span>
+                <span className="text-[11px] text-[#7DD3FC] leading-snug">
+                  {comp.logisticsNote}
+                </span>
+              </button>
+            ))}
+          </div>
+        </DraggableHoloWindow>
+      )}
+
+      {/* Draggable Holographic Window 3: Live Supply-Chain & Telemetry Charts */}
       {chartsOpen && (
         <DraggableHoloWindow
-          title="Route Telemetry Charts"
-          initialPos={{ x: rightX, y: nodesOpen ? 360 : 66 }}
+          title="Supply-Chain & Route Charts"
+          initialPos={{ x: rightX, y: nodesOpen ? 365 : 66 }}
           widthClass="w-[328px]"
           onClose={() => setChartsOpen(false)}
         >
           <div className="grid gap-3">
+            {hubChartData.length > 0 && (
+              <div className="grid gap-1">
+                <span className="text-[11px] font-semibold text-[#BAE6FD]">
+                  Assembly hub score (cost + tariff + speed)
+                </span>
+                <div className="h-28 w-full rounded-[8px] border border-[#38BDF8]/25 bg-[#061019]/90 p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={hubChartData}
+                      margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        stroke="#38BDF8"
+                        strokeOpacity={0.12}
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fill: "#BAE6FD", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        domain={[0, 100]}
+                        tick={{ fill: "#7AA5BF", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Bar dataKey="score" fill="#34D399" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
             <div className="grid gap-1">
               <span className="text-[11px] font-semibold text-[#BAE6FD]">
                 Active rules by stop
               </span>
-              <div className="h-32 w-full rounded-[8px] border border-[#38BDF8]/25 bg-[#061019]/90 p-2">
+              <div className="h-28 w-full rounded-[8px] border border-[#38BDF8]/25 bg-[#061019]/90 p-2">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={chartData}
@@ -349,39 +484,6 @@ export function SpatialHarnessOverlay({
                         />
                       ))}
                     </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="grid gap-1">
-              <span className="text-[11px] font-semibold text-[#BAE6FD]">
-                Incidents &amp; upcoming bills by stop
-              </span>
-              <div className="h-24 w-full rounded-[8px] border border-[#38BDF8]/25 bg-[#061019]/90 p-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={chartData}
-                    margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      stroke="#38BDF8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fill: "#BAE6FD", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#7AA5BF", fontSize: 10 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Bar dataKey="alerts" fill="#F59E0B" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

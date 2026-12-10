@@ -21,6 +21,7 @@ export interface GlobeCanvasProps {
   previewStops?: RouteStop[] | null;
   focusLocationId: string | null;
   metricsById?: Map<string, LocationAnalyticsItem>;
+  exploded?: boolean;
   paused?: boolean;
   onSelectLocation: (loc: JurisdictionSummary) => void;
 }
@@ -355,6 +356,7 @@ export function GlobeCanvas({
   previewStops = null,
   focusLocationId,
   metricsById,
+  exploded = false,
   paused = false,
   onSelectLocation,
 }: GlobeCanvasProps) {
@@ -404,6 +406,9 @@ export function GlobeCanvas({
 
   const gyroEnabledRef = useRef(gyroEnabled);
   gyroEnabledRef.current = gyroEnabled;
+
+  const explodedRef = useRef(exploded);
+  explodedRef.current = exploded;
 
   const gyroTargetRef = useRef({ rx: 0, ry: 0 });
   const gyroRigRef = useRef<ReturnType<typeof buildGyroscopeRig> | null>(null);
@@ -579,6 +584,11 @@ export function GlobeCanvas({
             : { rx: 0, ry: 0 };
           r.root.rotation.x += (target.rx - r.root.rotation.x) * 0.06;
           r.root.rotation.y += (target.ry - r.root.rotation.y) * 0.06;
+
+          const targetScale = explodedRef.current ? 1.22 : 1.0;
+          const nextScale =
+            r.root.scale.x + (targetScale - r.root.scale.x) * 0.07;
+          r.root.scale.set(nextScale, nextScale, nextScale);
         }
         gyroRaf = requestAnimationFrame(animateGyro);
       };
@@ -768,7 +778,11 @@ export function GlobeCanvas({
       .htmlElementsData(holoNodes)
       .htmlLat((d) => (d as { lat: number }).lat)
       .htmlLng((d) => (d as { lng: number }).lng)
-      .htmlAltitude((d) => ((d as { isFocused?: boolean }).isFocused ? 0.3 : 0.22))
+      .htmlAltitude((d) => {
+        const focused = (d as { isFocused?: boolean }).isFocused;
+        if (exploded) return focused ? 0.48 : 0.38;
+        return focused ? 0.3 : 0.22;
+      })
       .htmlElement((d) => {
         const item = d as {
           loc: JurisdictionSummary;
@@ -845,7 +859,7 @@ export function GlobeCanvas({
 
         const stem = document.createElement("div");
         stem.style.width = "1.5px";
-        stem.style.height = "18px";
+        stem.style.height = exploded ? "32px" : "18px";
         stem.style.background = accent;
         stem.style.opacity = "0.75";
 
@@ -866,6 +880,7 @@ export function GlobeCanvas({
     resolvedPreview,
     byId,
     metricsById,
+    exploded,
   ]);
 
   // Smoothly fly camera when focusLocationId or active route changes

@@ -47,6 +47,7 @@ import { ProjectChatDrawer } from "./components/ProjectChatDrawer.js";
 import { RichAnswerText } from "./components/RichAnswerText.js";
 import { SpatialHarnessOverlay } from "./components/SpatialHarnessOverlay.js";
 import { VisualBlockView } from "./components/VisualBlocks.js";
+import type { SupplyChainAnalysis } from "../server/supplyChainEngine.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
   AnalyticsDashboard,
@@ -399,6 +400,7 @@ export default function App() {
   const [omniboxFocused, setOmniboxFocused] = useState(false);
   const [placeSearchInput, setPlaceSearchInput] = useState("");
   const [shareCopied, setShareCopied] = useState(false);
+  const [exploded3d, setExploded3d] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
   const [busyQuery, setBusyQuery] = useState(false);
   const [walkStops, setWalkStops] = useState<GraphWalkStopItem[]>([]);
@@ -444,6 +446,26 @@ export default function App() {
     queryKey: ["compliance-analytics"],
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
     enabled: overlay === "analytics",
+  });
+
+  const supplyChainQuery = useQuery<SupplyChainAnalysis>({
+    queryKey: [
+      "supply-chain",
+      selectedProducts.map((p) => p.type).join(","),
+      routeStops.map((s) => `${s.id}:${s.role}`).join(","),
+    ],
+    queryFn: async () => {
+      const res = await fetch("/api/supply-chain/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          products: selectedProducts,
+          routeStops,
+          facts,
+        }),
+      });
+      return res.json();
+    },
   });
 
   const ontologyQuery = useQuery<OntologyData>({
@@ -1062,6 +1084,7 @@ export default function App() {
         previewStops={previewStops}
         focusLocationId={focusLocationId}
         metricsById={metricsById}
+        exploded={exploded3d}
         paused={isFullscreen || (isMobile && (isPanelVisible || sourcesModalOpen))}
         onSelectLocation={handleSelectLocationOnGlobe}
       />
@@ -1281,7 +1304,7 @@ export default function App() {
           className={
             isFullscreen
               ? "fixed inset-4 z-40 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[4px_4px_0_rgba(17,17,16,0.22)] flex flex-col overflow-hidden fade-slide-in"
-              : "fixed top-[112px] sm:top-[68px] left-4 bottom-[82px] w-[410px] max-w-[calc(100vw-32px)] z-20 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[3px_3px_0_rgba(17,17,16,0.18)] flex flex-col overflow-hidden fade-slide-in"
+              : "fixed top-[112px] sm:top-[68px] left-4 bottom-4 w-[410px] max-w-[calc(100vw-32px)] z-30 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[3px_3px_0_rgba(17,17,16,0.18)] flex flex-col overflow-hidden fade-slide-in"
           }
         >
           {/* Header: Chat | Location + Fullscreen Toggle + Close */}
@@ -1597,25 +1620,29 @@ export default function App() {
             </div>
           </div>
 
-          {/* Fullscreen Pinned Bottom Chat Input */}
-          {isFullscreen && (
-            <div className="p-3 shrink-0 border-t border-[#111110]/15 bg-[#FFFFFF]">
+          {/* Docked Chat Input inside Left Panel & Fullscreen Chat */}
+          {isChatTab && (
+            <div className="p-2.5 shrink-0 border-t border-[#111110]/15 bg-[#FFFFFF]">
               <form
                 onSubmit={handleSubmitOmnibox}
-                className="max-w-4xl mx-auto rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] p-1.5 flex items-center gap-1.5"
+                className={`${
+                  isFullscreen ? "max-w-4xl mx-auto" : ""
+                } rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] p-1.5 flex items-center gap-1.5`}
               >
                 <Search size={16} className="text-[#3D3C38] ml-1.5 shrink-0" />
                 <div className="relative flex-1 min-w-0">
                   <input
-                    id="fullscreen-ask-input"
+                    id={isFullscreen ? "fullscreen-ask-input" : "panel-ask-input"}
                     value={omniboxInput}
                     onChange={(e) => setOmniboxInput(e.target.value)}
                     placeholder=" "
                     aria-label="Ask"
-                    className="peer w-full h-10 bg-transparent px-1.5 text-sm text-[#111110] outline-none"
+                    className="peer w-full h-9 bg-transparent px-1.5 text-sm text-[#111110] outline-none"
                   />
                   <label
-                    htmlFor="fullscreen-ask-input"
+                    htmlFor={
+                      isFullscreen ? "fullscreen-ask-input" : "panel-ask-input"
+                    }
                     className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
                   >
                     Ask
@@ -1627,10 +1654,22 @@ export default function App() {
                   size="icon"
                   disabled={!omniboxInput.trim() || busyQuery}
                   aria-label="Send"
-                  className="h-10 w-10 shrink-0"
+                  className="h-9 w-9 shrink-0"
                 >
-                  <ArrowUp size={16} />
+                  <ArrowUp size={15} />
                 </Button>
+                {!isFullscreen && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={walkLoading}
+                    onClick={handleStartWalk}
+                    className="h-9 px-2.5 shrink-0"
+                  >
+                    <Play size={13} />
+                    <span>{walkLoading ? "Loading" : "Walk"}</span>
+                  </Button>
+                )}
               </form>
             </div>
           )}
@@ -1919,8 +1958,8 @@ export default function App() {
         </aside>
       )}
 
-      {/* Bottom-Center Unified Chat & Walk Dock (Hidden in Fullscreen or Walking) */}
-      {!isFullscreen && !isWalking && (
+      {/* Bottom-Center Unified Chat & Walk Dock (Only when panel is closed & not walking) */}
+      {!isPanelVisible && !isWalking && (
         <div
           ref={bottomDockRef}
           className="fixed bottom-4 left-4 right-[68px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30"
@@ -2034,14 +2073,17 @@ export default function App() {
         />
       )}
 
-      {/* Draggable Iron Man Holographic Spatial Nodes & Live Charts */}
+      {/* Draggable Iron Man Holographic Spatial Nodes, Upstream Materials & Live Charts */}
       {!isFullscreen && (
         <SpatialHarnessOverlay
           routeStops={routeStops}
           products={effectiveProducts}
           byId={byId}
           metricsById={metricsById}
+          supplyChain={supplyChainQuery.data ?? null}
           focusLocationId={focusLocationId}
+          exploded={exploded3d}
+          onToggleExplode={() => setExploded3d((v) => !v)}
           onFocusLocation={(id) =>
             send({ type: "FOCUS_LOCATION", locationId: id })
           }
