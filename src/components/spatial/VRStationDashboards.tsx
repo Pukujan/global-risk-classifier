@@ -36,6 +36,12 @@ import {
 } from "./hubCatalog.js";
 import { MeterBar, MetricGauge } from "./Instruments.js";
 import { MultiChain2DGraph } from "./MultiChain2DGraph.js";
+import {
+  VRAnalyticsVisualChart,
+  VRBlueprintHologram,
+  VRGlobeRouteMap,
+  VROrbitalGraphVisual,
+} from "./VRStationVisuals.js";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
 
 export interface VRChatTurnPreview {
@@ -241,7 +247,7 @@ export function VRGlobeDashboard({
   return (
     <div
       onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[390px] text-left"
+      className="flex flex-col h-[460px] text-left"
     >
       <DashboardHeader
         icon={<Globe size={14} />}
@@ -252,6 +258,16 @@ export function VRGlobeDashboard({
         onFullScreen={() => callbacks.onEnterFullScreen("globe")}
         onCollapse={onCollapse}
       />
+
+      <div className="pb-2 shrink-0">
+        <VRGlobeRouteMap
+          routeStops={data.routeStops}
+          byId={data.byId}
+          metricsById={data.metricsById}
+          selectedStopId={selectedStopId}
+          onSelectStop={(id) => setSelectedStopId(id)}
+        />
+      </div>
 
       <div
         ref={scrollRef}
@@ -398,7 +414,7 @@ export function VRBlueprintDashboard({
   return (
     <div
       onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[400px] text-left"
+      className="flex flex-col h-[465px] text-left"
     >
       <DashboardHeader
         icon={<Box size={14} />}
@@ -409,6 +425,18 @@ export function VRBlueprintDashboard({
         onFullScreen={() => callbacks.onEnterFullScreen("blueprint")}
         onCollapse={onCollapse}
       />
+
+      <div className="pb-2 shrink-0">
+        <VRBlueprintHologram
+          supplyChain={data.supplyChain}
+          hubOverrides={data.hubOverrides}
+          selectedPartId={expandedPart}
+          onSelectPart={(id) => {
+            setTab("parts");
+            setExpandedPart(id);
+          }}
+        />
+      </div>
 
       <div className="flex items-center gap-1.5 pb-2 shrink-0">
         <button
@@ -560,6 +588,12 @@ export function VRGraphDashboard({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(false);
   const [layer, setLayer] = useState<"all" | "parts" | "materials" | "hubs">("all");
+  const [selectedGraphNode, setSelectedGraphNode] = useState<{
+    id: string;
+    label: string;
+    detail: string;
+    kind: "part" | "hub" | "material";
+  } | null>(null);
   const autoBind = useAutoScroll(scrollRef, autoScroll, 24);
 
   const comps = data.supplyChain?.components ?? [];
@@ -576,7 +610,7 @@ export function VRGraphDashboard({
   return (
     <div
       onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[380px] text-left"
+      className="flex flex-col h-[460px] text-left"
     >
       <DashboardHeader
         icon={<Network size={14} />}
@@ -587,6 +621,41 @@ export function VRGraphDashboard({
         onFullScreen={() => callbacks.onEnterFullScreen("graph", "3d")}
         onCollapse={onCollapse}
       />
+
+      <div className="pb-2 shrink-0 grid gap-1.5">
+        <VROrbitalGraphVisual
+          productName={data.productName}
+          supplyChain={data.supplyChain}
+          hubOverrides={data.hubOverrides}
+          layer={layer}
+          selectedNodeId={selectedGraphNode?.id ?? null}
+          onSelectNode={setSelectedGraphNode}
+        />
+        {selectedGraphNode && (
+          <div className="rounded-[7px] border border-[#00F59B]/40 bg-[#081A24] px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-[#EBF4FA] truncate">
+                {selectedGraphNode.label}
+              </div>
+              <div className="font-mono-code text-[10px] text-[#7DD3FC] truncate">
+                {selectedGraphNode.detail}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                callbacks.onFocusStation("chat");
+                callbacks.onAskQuestion(
+                  `Explain regulations, tariffs, and risks for ${selectedGraphNode.label} in my ${data.productName} supply chain`
+                );
+              }}
+              className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer shrink-0"
+            >
+              Explain
+            </button>
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center gap-1 pb-2 shrink-0">
         {(["all", "parts", "materials", "hubs"] as const).map((k) => (
@@ -683,7 +752,7 @@ export function VRAnalyticsDashboard({
   return (
     <div
       onWheel={(e) => e.stopPropagation()}
-      className="flex flex-col h-[400px] text-left"
+      className="flex flex-col h-[475px] text-left"
     >
       <DashboardHeader
         icon={<Activity size={14} />}
@@ -695,11 +764,11 @@ export function VRAnalyticsDashboard({
         onCollapse={onCollapse}
       />
 
-      <div className="grid grid-cols-3 gap-1.5 pb-2.5 shrink-0">
+      <div className="grid grid-cols-3 gap-1.5 pb-2 shrink-0">
         <button
           type="button"
           onClick={() => setTab("rules")}
-          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
             tab === "rules"
               ? "border-[#00F59B]/60 bg-[#00F59B]/12"
               : "border-[#94C5E8]/18 bg-[#04080B]/70"
@@ -710,14 +779,14 @@ export function VRAnalyticsDashboard({
             max={Math.max(30, a?.totals.activeRules ?? 0)}
             label="Rules"
             tone="accent"
-            size={62}
+            size={54}
             thickness={5}
           />
         </button>
         <button
           type="button"
           onClick={() => setTab("incidents")}
-          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
             tab === "incidents"
               ? "border-[#F87171]/60 bg-[#3F1215]/45"
               : "border-[#94C5E8]/18 bg-[#04080B]/70"
@@ -728,14 +797,14 @@ export function VRAnalyticsDashboard({
             max={Math.max(6, a?.totals.incidents ?? 0)}
             label="Recalls"
             tone="danger"
-            size={62}
+            size={54}
             thickness={5}
           />
         </button>
         <button
           type="button"
           onClick={() => setTab("upcoming")}
-          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
             tab === "upcoming"
               ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
               : "border-[#94C5E8]/18 bg-[#04080B]/70"
@@ -746,10 +815,14 @@ export function VRAnalyticsDashboard({
             max={Math.max(8, a?.totals.upcoming ?? 0)}
             label="Upcoming"
             tone="warn"
-            size={62}
+            size={54}
             thickness={5}
           />
         </button>
+      </div>
+
+      <div className="pb-2 shrink-0">
+        <VRAnalyticsVisualChart analytics={a} supplyChain={data.supplyChain} />
       </div>
 
       <div
