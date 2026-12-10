@@ -29,12 +29,15 @@ export interface GraphWalkBarProps {
   playing: boolean;
   loading: boolean;
   muted: boolean;
+  pendingRouteLabels?: string[];
   onStartWalk: () => void;
   onTogglePlay: () => void;
+  onSelectStop?: (index: number) => void;
   onPrev: () => void;
   onNext: () => void;
   onToggleMute: () => void;
   onPauseAndReadFull: () => void;
+  onStopWalk?: () => void;
 }
 
 const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
@@ -58,8 +61,10 @@ export function GraphWalkBar({
   playing,
   loading,
   muted,
+  pendingRouteLabels = [],
   onStartWalk,
   onTogglePlay,
+  onSelectStop,
   onPrev,
   onNext,
   onToggleMute,
@@ -326,10 +331,38 @@ export function GraphWalkBar({
       ? words.slice(0, Math.max(1, visibleWords)).join(" ")
       : activeStop?.headline ?? "";
 
+  const progressPct =
+    stops.length > 0
+      ? Math.round(
+          ((activeIndex + (words.length > 0 ? visibleWords / words.length : 1)) /
+            stops.length) *
+            100
+        )
+      : 0;
+
   return (
     <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 flex flex-col items-center pointer-events-none">
-      {activeStop && roleMeta && (
-        <div className="pointer-events-auto w-full sm:w-[440px] max-w-full rounded-[10px] spatial-glass px-3.5 py-2.5 mb-2 fade-slide-in">
+      {loading && (
+        <div className="pointer-events-auto w-full sm:w-[460px] max-w-full rounded-[10px] spatial-glass px-3.5 py-3 mb-2 fade-slide-in grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#00F59B] flex items-center gap-1.5">
+              <Loader2 size={13} className="animate-spin" />
+              <span>Preparing Globe Walk</span>
+            </span>
+            {pendingRouteLabels.length > 0 && (
+              <span className="font-mono-code text-[11px] text-[#90A8BC] truncate">
+                {pendingRouteLabels.join(" → ")}
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 w-full rounded-[4px] bg-[#04080B] border border-[#94C5E8]/15 overflow-hidden">
+            <div className="h-full w-2/3 rounded-[3px] bg-[#00F59B] animate-pulse" />
+          </div>
+        </div>
+      )}
+
+      {!loading && activeStop && roleMeta && (
+        <div className="pointer-events-auto w-full sm:w-[460px] max-w-full rounded-[10px] spatial-glass px-3.5 py-2.5 mb-2 fade-slide-in grid gap-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span
@@ -346,9 +379,37 @@ export function GraphWalkBar({
             </span>
           </div>
 
+          {/* Live Stop Progress Bar + Jumpable Route Steps */}
+          <div className="grid gap-1.5">
+            <div className="h-1.5 w-full rounded-[4px] bg-[#04080B] border border-[#94C5E8]/15 overflow-hidden">
+              <div
+                className="h-full rounded-[3px] bg-[#00F59B] transition-all duration-300"
+                style={{ width: `${Math.max(6, Math.min(100, progressPct))}%` }}
+              />
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {stops.map((st, idx) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onSelectStop?.(idx)}
+                  className={`px-1.5 py-0.5 rounded-[5px] border font-mono-code text-[10px] cursor-pointer transition-colors ${
+                    idx === activeIndex
+                      ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B] font-semibold"
+                      : idx < activeIndex
+                      ? "border-[#38BDF8]/35 bg-[#0C2A3E]/60 text-[#BAE6FD]"
+                      : "border-[#94C5E8]/15 bg-[#0D1924]/70 text-[#90A8BC] hover:text-[#EBF4FA]"
+                  }`}
+                >
+                  {idx + 1}. {st.name.split(",")[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div
             ref={subtitleScrollRef}
-            className="mt-1.5 max-h-[60px] overflow-y-auto text-[13px] leading-[1.48] text-[#BDD0E0]"
+            className="max-h-[60px] overflow-y-auto text-[13px] leading-[1.48] text-[#BDD0E0]"
           >
             {streamedLine}
           </div>

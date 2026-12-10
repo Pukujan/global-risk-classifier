@@ -862,6 +862,10 @@ export default function App() {
   const handleStartWalk = async () => {
     if (walkLoading) return;
     setWalkLoading(true);
+    // Immediately switch to the 3D Globe so you watch the route prepare and fly stop-by-stop
+    send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
+    send({ type: "CLOSE_PANEL" });
+    send({ type: "FOCUS_LOCATION", locationId: routeStops[0]?.id ?? null });
     try {
       const res = await fetch("/api/graph-walk/script", {
         method: "POST",
@@ -1795,7 +1799,7 @@ export default function App() {
       )}
 
       {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}
-      {workspace === "globe" && activePanel === "none" && !walkActive && (
+      {workspace === "globe" && activePanel === "none" && !walkActive && !walkLoading && (
         <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30">
           <form
             onSubmit={handleSubmitAsk}
@@ -1830,16 +1834,23 @@ export default function App() {
         </div>
       )}
 
-      {/* Graph Walk Audio Narration Player (Active only while walking on Globe) */}
-      {workspace === "globe" && walkActive && (
+      {/* Graph Walk Audio Narration Player (Visible while loading or actively walking on Globe) */}
+      {workspace === "globe" && (walkActive || walkLoading) && (
         <GraphWalkBar
           stops={walkStops}
           activeIndex={walkIndex}
           playing={walkPlaying}
           loading={walkLoading}
           muted={walkMuted}
+          pendingRouteLabels={routeStops.map(
+            (s) => byId.get(s.id)?.name.split(",")[0] ?? s.id.toUpperCase()
+          )}
           onStartWalk={handleStartWalk}
           onTogglePlay={() => send({ type: "TOGGLE_WALK_PLAY" })}
+          onSelectStop={(idx) => {
+            const stop = walkStops[idx];
+            if (stop) send({ type: "WALK_STEP", index: idx, stopId: stop.id });
+          }}
           onPrev={() => {
             const nextIdx = Math.max(0, walkIndex - 1);
             const stop = walkStops[nextIdx];
