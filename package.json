@@ -13,6 +13,7 @@
     "prefetch": "tsx server/prefetchPipeline.ts",
     "verify:quint": "quint typecheck formal/policy_lifecycle.qnt && quint run --max-samples=2000 --invariant=allInvariants formal/policy_lifecycle.qnt",
     "test": "vitest run",
+    "test:ci": "vitest run --exclude tests/live-integration.test.ts",
     "test:metamorphic": "vitest run tests/metamorphic.test.ts",
     "test:holdout": "vitest run tests/holdout/holdout.test.ts"
   },
