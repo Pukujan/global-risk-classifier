@@ -17,7 +17,15 @@ export interface ComponentOriginItem {
   whereToSource: string;
   primaryOriginId: string;
   primaryOriginName: string;
+  alternateOriginId: string;
   alternateOriginName: string;
+  primaryTariffPct: number;
+  alternateTariffPct: number;
+  primaryTransitDays: number;
+  alternateTransitDays: number;
+  primaryCostTier: string;
+  alternateCostTier: string;
+  differenceSummary: string;
   tariffNote: string;
   logisticsNote: string;
   rawMaterials: RawMaterialItem[];
@@ -63,6 +71,25 @@ function safeOriginId(raw: unknown, fallback = "cn"): string {
   return VALID_ORIGIN_IDS.has(id) ? id : fallback;
 }
 
+function inferOriginIdFromName(name: string, fallback = "vn"): string {
+  const lower = name.toLowerCase();
+  if (lower.includes("korea") || lower.includes("seoul")) return "kr";
+  if (lower.includes("japan") || lower.includes("osaka") || lower.includes("tokyo")) return "jp";
+  if (lower.includes("taiwan") || lower.includes("hsinchu") || lower.includes("taichung")) return "tw";
+  if (lower.includes("vietnam") || lower.includes("haiphong") || lower.includes("ho chi minh")) return "vn";
+  if (lower.includes("mexico") || lower.includes("monterrey") || lower.includes("guadalajara")) return "mx";
+  if (lower.includes("malaysia") || lower.includes("penang")) return "my";
+  if (lower.includes("singapore")) return "sg";
+  if (lower.includes("india")) return "in";
+  if (lower.includes("germany")) return "de";
+  if (lower.includes("netherlands") || lower.includes("rotterdam")) return "nl";
+  if (lower.includes("france")) return "fr";
+  if (lower.includes("china") || lower.includes("shenzhen")) return "cn";
+  if (lower.includes("california")) return "ca";
+  if (lower.includes("texas")) return "tx";
+  return fallback;
+}
+
 const EBIKE_COMPONENTS: ComponentOriginItem[] = [
   {
     id: "comp-cells",
@@ -72,7 +99,16 @@ const EBIKE_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Ningde / Shenzhen (China), Cheonan (South Korea), Osaka (Japan)",
     primaryOriginId: "cn",
     primaryOriginName: "China",
+    alternateOriginId: "kr",
     alternateOriginName: "South Korea / Japan",
+    primaryTariffPct: 25,
+    alternateTariffPct: 3,
+    primaryTransitDays: 26,
+    alternateTransitDays: 18,
+    primaryCostTier: "Lowest cell cost",
+    alternateCostTier: "+12–18% cell cost",
+    differenceSummary:
+      "South Korea or Japan cells cut U.S. duty from ~25% to ~3.4% and shave ~8 days off ocean transit, offsetting higher ex-factory cell prices.",
     tariffNote: "U.S. Section 301 duty ~25%+ from China vs ~3.4% from Korea/Japan",
     logisticsNote: "Class 9 hazmat ocean/air freight; UN 38.3 transport test mandatory",
     rawMaterials: [
@@ -90,7 +126,16 @@ const EBIKE_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Suzhou / Shenzhen (China), Taichung (Taiwan)",
     primaryOriginId: "cn",
     primaryOriginName: "China",
+    alternateOriginId: "tw",
     alternateOriginName: "Taiwan",
+    primaryTariffPct: 25,
+    alternateTariffPct: 6,
+    primaryTransitDays: 26,
+    alternateTransitDays: 20,
+    primaryCostTier: "Lowest motor cost",
+    alternateCostTier: "+10–15% motor cost",
+    differenceSummary:
+      "Taiwan motors bypass China Section 301 duties (~6% vs ~25%) with mature bike drivetrain QC, though rare-earth magnets still originate upstream in China.",
     tariffNote: "Section 301 tariff applies if imported directly from mainland China",
     logisticsNote: "Standard container freight; 22–30 days ocean to U.S. West Coast",
     rawMaterials: [
@@ -107,7 +152,16 @@ const EBIKE_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Taichung (Taiwan), Haiphong / Binh Duong (Vietnam)",
     primaryOriginId: "tw",
     primaryOriginName: "Taiwan",
+    alternateOriginId: "vn",
     alternateOriginName: "Vietnam",
+    primaryTariffPct: 6,
+    alternateTariffPct: 11,
+    primaryTransitDays: 20,
+    alternateTransitDays: 22,
+    primaryCostTier: "Mid precision cost",
+    alternateCostTier: "-12% assembly cost",
+    differenceSummary:
+      "Vietnam lowers welding and assembly labor ~12% and bundles easily with final bike kitting, while Taiwan offers tighter high-end hydroforming tolerances.",
     tariffNote: "Avoids China Section 301 (~5.5%–11% standard MFN duty)",
     logisticsNote: "High volume cargo; pairs well with regional CKD assembly",
     rawMaterials: [
@@ -202,7 +256,16 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Hsinchu / Tainan (Taiwan), Pyeongtaek (South Korea)",
     primaryOriginId: "tw",
     primaryOriginName: "Taiwan",
+    alternateOriginId: "kr",
     alternateOriginName: "South Korea",
+    primaryTariffPct: 3,
+    alternateTariffPct: 3,
+    primaryTransitDays: 5,
+    alternateTransitDays: 5,
+    primaryCostTier: "Leading-edge yield",
+    alternateCostTier: "Strong HBM pairing",
+    differenceSummary:
+      "Both carry minimal U.S. duty (~3%) and air-freight in ~5 days; South Korea simplifies co-sourcing HBM memory, while Taiwan leads on advanced logic yields.",
     tariffNote: "Low MFN import duty into U.S.; governed by export licensing",
     logisticsNote: "Air freight temperature-controlled; Taiwan MOEA SHTC screening",
     rawMaterials: [
@@ -219,7 +282,16 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Penang (Malaysia), Kaohsiung (Taiwan), Singapore",
     primaryOriginId: "my",
     primaryOriginName: "Malaysia",
+    alternateOriginId: "sg",
     alternateOriginName: "Taiwan / Singapore",
+    primaryTariffPct: 3,
+    alternateTariffPct: 2,
+    primaryTransitDays: 19,
+    alternateTransitDays: 16,
+    primaryCostTier: "Lower OSAT cost",
+    alternateCostTier: "+15% faster CoWoS",
+    differenceSummary:
+      "Malaysia offers lower packaging cost outside China export controls, while Taiwan/Singapore sit closer to advanced CoWoS lines and trim ~3 transit days.",
     tariffNote: "Substantial transformation outside China lowers U.S. duty exposure",
     logisticsNote: "4–6 days air freight or 18–24 days ocean to U.S. hubs",
     rawMaterials: [
@@ -235,7 +307,16 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     whereToSource: "Shenzhen (China), Penang (Malaysia), Guadalajara (Mexico)",
     primaryOriginId: "cn",
     primaryOriginName: "China",
+    alternateOriginId: "mx",
     alternateOriginName: "Malaysia / Mexico",
+    primaryTariffPct: 25,
+    alternateTariffPct: 3,
+    primaryTransitDays: 22,
+    alternateTransitDays: 6,
+    primaryCostTier: "Lowest board cost",
+    alternateCostTier: "+10% board cost",
+    differenceSummary:
+      "Shifting final board assembly to Mexico or Malaysia avoids 25% China Section 301 tariffs and BIS/MOFCOM bottlenecks while cutting U.S. delivery to ~6 days.",
     tariffNote: "U.S. Section 301 tariffs (25%+) on Chinese-origin boards/assemblies",
     logisticsNote: "Keep final integration outside China to avoid BIS/MOFCOM bottlenecks",
     rawMaterials: [
@@ -362,7 +443,16 @@ export function analyzeSupplyChain(params: {
           whereToSource: "Taichung (Taiwan), Ho Chi Minh City (Vietnam), Monterrey (Mexico)",
           primaryOriginId: "vn",
           primaryOriginName: "Vietnam",
+          alternateOriginId: "mx",
           alternateOriginName: "Taiwan / Mexico",
+          primaryTariffPct: 10,
+          alternateTariffPct: 4,
+          primaryTransitDays: 22,
+          alternateTransitDays: 6,
+          primaryCostTier: "Lower molding cost",
+          alternateCostTier: "+8% cost, faster US truck",
+          differenceSummary:
+            "Mexico trims U.S. transit from ~22 days to ~6 days and qualifies for ~4% USMCA duties, while Vietnam keeps tooling and labor costs lower.",
           tariffNote: "Avoids China Section 301 when formed and finished in Vietnam or Mexico",
           logisticsNote: "Standard containerized freight; 18–24 days ocean or 5–7 days land from Mexico",
           rawMaterials: [
@@ -378,7 +468,16 @@ export function analyzeSupplyChain(params: {
           whereToSource: "Hsinchu (Taiwan), Penang (Malaysia), Shenzhen (China)",
           primaryOriginId: "tw",
           primaryOriginName: "Taiwan",
+          alternateOriginId: "my",
           alternateOriginName: "Malaysia / South Korea",
+          primaryTariffPct: 4,
+          alternateTariffPct: 3,
+          primaryTransitDays: 5,
+          alternateTransitDays: 6,
+          primaryCostTier: "Tight silicon ecosystem",
+          alternateCostTier: "-8% SMT assembly cost",
+          differenceSummary:
+            "Malaysia lowers board assembly overhead with similar low U.S. tariffs, while Taiwan keeps design engineering closer to silicon suppliers.",
           tariffNote: "Low MFN duties from Taiwan/Malaysia; FCC & export screening applies",
           logisticsNote: "Air freight recommended for high-value SMT boards (4–6 days)",
           rawMaterials: [
@@ -394,7 +493,16 @@ export function analyzeSupplyChain(params: {
           whereToSource: "Shenzhen (China), Cheonan (South Korea), Osaka (Japan)",
           primaryOriginId: "kr",
           primaryOriginName: "South Korea",
+          alternateOriginId: "jp",
           alternateOriginName: "Japan / China",
+          primaryTariffPct: 4,
+          alternateTariffPct: 4,
+          primaryTransitDays: 18,
+          alternateTransitDays: 17,
+          primaryCostTier: "Balanced duty & cost",
+          alternateCostTier: "+5% Japan / -15% China",
+          differenceSummary:
+            "Korea and Japan both stay clear of China's ~25% battery tariff; China lowers ex-factory pack prices but adds steeper U.S. customs exposure.",
           tariffNote: "Korea/Japan cells avoid ~25% China Section 301 battery tariffs",
           logisticsNote: "UN 38.3 hazmat testing mandatory for lithium cells in transit",
           rawMaterials: [
@@ -476,7 +584,15 @@ export async function analyzeSupplyChainDynamic(params: {
           whereToSource: "City / Cluster (Country), Alternate City (Country)",
           primaryOriginId: "tw",
           primaryOriginName: "Taiwan",
+          alternateOriginId: "vn",
           alternateOriginName: "Vietnam",
+          primaryTariffPct: 6,
+          alternateTariffPct: 10,
+          primaryTransitDays: 18,
+          alternateTransitDays: 22,
+          primaryCostTier: "Mid unit cost",
+          alternateCostTier: "-10% unit cost",
+          differenceSummary: "One crisp sentence comparing tariff, speed, and cost between primary and alternate.",
           tariffNote: "Concise tariff note",
           logisticsNote: "Concise freight note",
           rawMaterials: [
@@ -530,15 +646,58 @@ export async function analyzeSupplyChainDynamic(params: {
         const c = (item ?? {}) as Record<string, unknown>;
         const shapeRaw = String(c.shape ?? "plate") as HoloPartShape;
         const rawMats = Array.isArray(c.rawMaterials) ? c.rawMaterials : [];
+        const primaryOriginId = safeOriginId(c.primaryOriginId, "cn");
+        const primaryOriginName = String(c.primaryOriginName ?? "China");
+        const alternateOriginName = String(c.alternateOriginName ?? "Vietnam / Mexico");
+        const alternateOriginId = safeOriginId(
+          c.alternateOriginId,
+          inferOriginIdFromName(alternateOriginName, primaryOriginId === "cn" ? "vn" : "tw")
+        );
+        const primaryTariffPct =
+          Number.isFinite(Number(c.primaryTariffPct)) && Number(c.primaryTariffPct) >= 0
+            ? Math.round(Number(c.primaryTariffPct))
+            : primaryOriginId === "cn"
+            ? 25
+            : 8;
+        const alternateTariffPct =
+          Number.isFinite(Number(c.alternateTariffPct)) && Number(c.alternateTariffPct) >= 0
+            ? Math.round(Number(c.alternateTariffPct))
+            : alternateOriginId === "cn"
+            ? 25
+            : alternateOriginId === "mx"
+            ? 4
+            : 6;
+        const primaryTransitDays =
+          Number.isFinite(Number(c.primaryTransitDays)) && Number(c.primaryTransitDays) > 0
+            ? Math.round(Number(c.primaryTransitDays))
+            : primaryOriginId === "mx"
+            ? 6
+            : 22;
+        const alternateTransitDays =
+          Number.isFinite(Number(c.alternateTransitDays)) && Number(c.alternateTransitDays) > 0
+            ? Math.round(Number(c.alternateTransitDays))
+            : alternateOriginId === "mx"
+            ? 6
+            : 18;
         return {
           id: String(c.id ?? `part-${idx + 1}`),
           component: String(c.component ?? `Module ${idx + 1}`),
           shape: shapes.has(shapeRaw) ? shapeRaw : "plate",
           shareNote: String(c.shareNote ?? "Core physical module"),
-          whereToSource: String(c.whereToSource ?? `${String(c.primaryOriginName ?? "Asia")} industrial hub`),
-          primaryOriginId: safeOriginId(c.primaryOriginId, "cn"),
-          primaryOriginName: String(c.primaryOriginName ?? "China"),
-          alternateOriginName: String(c.alternateOriginName ?? "Vietnam / Mexico"),
+          whereToSource: String(c.whereToSource ?? `${primaryOriginName} industrial hub`),
+          primaryOriginId,
+          primaryOriginName,
+          alternateOriginId,
+          alternateOriginName,
+          primaryTariffPct,
+          alternateTariffPct,
+          primaryTransitDays,
+          alternateTransitDays,
+          primaryCostTier: String(c.primaryCostTier ?? "Primary hub pricing"),
+          alternateCostTier: String(c.alternateCostTier ?? "Alternate hub pricing"),
+          differenceSummary:
+            String(c.differenceSummary ?? "").trim() ||
+            `Switching from ${primaryOriginName} (~${primaryTariffPct}% est. duty) to ${alternateOriginName} (~${alternateTariffPct}% est. duty) changes customs exposure and transit lead time.`,
           tariffNote: String(c.tariffNote ?? "Standard customs duties apply."),
           logisticsNote: String(c.logisticsNote ?? "Ocean or air freight depending on weight."),
           rawMaterials: rawMats.slice(0, 4).map((m): RawMaterialItem => {

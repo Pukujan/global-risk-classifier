@@ -981,6 +981,18 @@ export default function App() {
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }
+          onPreviewAlternateOrigin={(altOriginId) => {
+            const nonOriginStops = routeStops.filter(
+              (s) => s.role !== "origin" && s.id !== altOriginId
+            );
+            const nextStops: RouteStop[] = [
+              { id: altOriginId, role: "origin" },
+              ...(nonOriginStops.length > 0
+                ? nonOriginStops
+                : [{ id: "nyc", role: "sell" as const }]),
+            ];
+            send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
+          }}
           onAskAboutPart={(q) => handleAsk("llm", q)}
         />
       )}
@@ -1796,6 +1808,33 @@ export default function App() {
             }}
           />
         </SpatialPanelHost>
+      )}
+
+      {/* Floating Preview Route Controls on Globe */}
+      {workspace === "globe" && previewStops && previewStops.length > 0 && !chatFullscreen && (
+        <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <GitBranch size={13} className="text-[#F59E0B] shrink-0" />
+          <span className="text-xs font-semibold text-[#FDE68A] truncate">
+            Preview:{" "}
+            {previewStops
+              .map((s) => byId.get(s.id)?.name.split(",")[0] ?? s.id.toUpperCase())
+              .join(" → ")}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleAdoptRoute(previewStops)}
+            className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-[11px] font-semibold cursor-pointer"
+          >
+            Use route
+          </button>
+          <button
+            type="button"
+            onClick={() => send({ type: "SET_PREVIEW_ROUTE", stops: null })}
+            className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924] text-[#90A8BC] hover:text-[#EBF4FA] text-[11px] font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}

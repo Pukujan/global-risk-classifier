@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Expand, Layers, MapPin, MessageSquare, RotateCw, Wrench } from "lucide-react";
+import { ArrowLeftRight, Expand, GitBranch, Layers, MapPin, MessageSquare, RotateCw, Wrench } from "lucide-react";
 import type {
   ComponentOriginItem,
   HoloPartShape,
@@ -10,7 +10,6 @@ import {
   Disclosure,
   MeterBar,
   MetricGauge,
-  Readout,
 } from "./Instruments.js";
 
 interface PartRig {
@@ -350,11 +349,13 @@ export function BlueprintWorkspace({
   supplyChain,
   loading = false,
   onLocateOrigin,
+  onPreviewAlternateOrigin,
   onAskAboutPart,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
   onLocateOrigin: (jurisdictionId: string) => void;
+  onPreviewAlternateOrigin?: (jurisdictionId: string) => void;
   onAskAboutPart: (question: string) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -363,6 +364,10 @@ export function BlueprintWorkspace({
   const [explodeFactor, setExplodeFactor] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"parts" | "assembly">("parts");
+  const [hubModeByPart, setHubModeByPart] = useState<
+    Record<string, "primary" | "alternate">
+  >({});
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const explodeRef = useRef(explodeFactor);
   explodeRef.current = explodeFactor;
@@ -374,6 +379,9 @@ export function BlueprintWorkspace({
   const preset = supplyChain?.modelPreset ?? "ebike";
   const activeComp =
     components.find((c) => c.id === selectedId) ?? components[0] ?? null;
+  const activeHubMode: "primary" | "alternate" = activeComp
+    ? hubModeByPart[activeComp.id] ?? "primary"
+    : "primary";
 
   useEffect(() => {
     if (components.length > 0 && !components.some((c) => c.id === selectedId)) {
@@ -386,16 +394,24 @@ export function BlueprintWorkspace({
       components.map((c, idx) => {
         const total = Math.max(1, components.length);
         const y = Math.round(18 + (idx / Math.max(1, total - 1)) * 62);
+        const mode = hubModeByPart[c.id] ?? "primary";
+        const codeId =
+          mode === "alternate"
+            ? c.alternateOriginId ?? c.primaryOriginId
+            : c.primaryOriginId;
         return {
           id: c.id,
           label: c.component,
-          code: c.primaryOriginId.toUpperCase(),
+          code: codeId.toUpperCase(),
           side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
           y: total === 1 ? 50 : y,
         };
       }),
-    [components]
+    [components, hubModeByPart]
   );
+
+  const calloutDefsRef = useRef(calloutDefs);
+  calloutDefsRef.current = calloutDefs;
 
   const compsSignature = useMemo(
     () => `${preset}:${components.map((c) => `${c.id}:${c.shape}`).join("|")}`,
@@ -517,7 +533,7 @@ export function BlueprintWorkspace({
 
       const svg = svgRef.current;
       if (svg) {
-        for (const def of calloutDefs) {
+        for (const def of calloutDefsRef.current) {
           const part = model.parts.find((x) => x.id === def.id);
           if (!part) continue;
           part.group.getWorldPosition(tmpVec);
@@ -566,7 +582,7 @@ export function BlueprintWorkspace({
       model.dispose();
       renderer.dispose();
     };
-  }, [compsSignature, calloutDefs]);
+  }, [compsSignature]);
 
   const highRiskCount = activeComp
     ? activeComp.rawMaterials.filter((m) => m.riskLevel === "high").length
@@ -576,12 +592,33 @@ export function BlueprintWorkspace({
         (highRiskCount / Math.max(1, activeComp.rawMaterials.length)) * 100
       )
     : 0;
-  const tariffPct = activeComp
-    ? activeComp.primaryOriginId === "cn"
-      ? 25
-      : activeComp.primaryOriginId === "tw" || activeComp.primaryOriginId === "vn"
-      ? 10
-      : 4
+  const primaryTariff = activeComp
+    ? activeComp.primaryTariffPct ??
+      (activeComp.primaryOriginId === "cn"
+        ? 25
+        : activeComp.primaryOriginId === "tw" ||
+          activeComp.primaryOriginId === "vn"
+        ? 10
+        : 4)
+    : 0;
+  const altTariff = activeComp
+    ? activeComp.alternateTariffPct ?? 6
+    : 0;
+  const tariffPct = activeHubMode === "alternate" ? altTariff : primaryTariff;
+  const activeOriginId = activeComp
+    ? activeHubMode === "alternate"
+      ? activeComp.alternateOriginId ?? activeComp.primaryOriginId
+      : activeComp.primaryOriginId
+    : "cn";
+  const activeOriginLabel = activeComp
+    ? activeHubMode === "alternate"
+      ? activeComp.alternateOriginName
+      : activeComp.primaryOriginName
+    : "";
+  const tariffDelta = altTariff - primaryTariff;
+  const transitDelta = activeComp
+    ? (activeComp.alternateTransitDays ?? 18) -
+      (activeComp.primaryTransitDays ?? 24)
     : 0;
 
   return (
@@ -819,11 +856,11 @@ export function BlueprintWorkspace({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onLocateOrigin(activeComp.primaryOriginId)}
+                      onClick={() => onLocateOrigin(activeOriginId)}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-[10px] font-semibold cursor-pointer hover:bg-[#00F59B]/22"
                     >
                       <MapPin size={10} />
-                      <span>Show on Globe</span>
+                      <span>Show {activeOriginLabel.split("/")[0].trim()} on Globe</span>
                     </button>
                   </div>
                   <div className="text-xs font-medium text-[#EBF4FA]">
@@ -831,16 +868,211 @@ export function BlueprintWorkspace({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <Readout
-                    label="Primary hub"
-                    value={activeComp.primaryOriginName}
-                    accent
-                  />
-                  <Readout
-                    label="Alternate hub"
-                    value={activeComp.alternateOriginName}
-                  />
+                {/* Clickable Primary vs Alternate Sourcing Switcher + Live Diff */}
+                <div className="grid gap-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={activeHubMode === "primary"}
+                      onClick={() => {
+                        setHubModeByPart((prev) => ({
+                          ...prev,
+                          [activeComp.id]: "primary",
+                        }));
+                        setCompareOpen((v) =>
+                          activeHubMode === "primary" ? !v : true
+                        );
+                      }}
+                      className={`text-left rounded-[8px] border px-3 py-2 cursor-pointer transition-colors ${
+                        activeHubMode === "primary"
+                          ? "border-[#00F59B]/60 bg-[#00F59B]/12"
+                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 hover:border-[#38BDF8]/45"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
+                        <span className="truncate">Primary hub</span>
+                        <span className="font-mono-code text-[10px] text-[#00F59B]">
+                          ~{primaryTariff}%
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-0.5 font-mono-code text-sm font-semibold truncate ${
+                          activeHubMode === "primary"
+                            ? "text-[#00F59B]"
+                            : "text-[#EBF4FA]"
+                        }`}
+                      >
+                        {activeComp.primaryOriginName}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={activeHubMode === "alternate"}
+                      onClick={() => {
+                        setHubModeByPart((prev) => ({
+                          ...prev,
+                          [activeComp.id]: "alternate",
+                        }));
+                        setCompareOpen(true);
+                      }}
+                      className={`text-left rounded-[8px] border px-3 py-2 cursor-pointer transition-colors ${
+                        activeHubMode === "alternate"
+                          ? "border-[#38BDF8]/70 bg-[#38BDF8]/14"
+                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 hover:border-[#38BDF8]/55"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
+                        <span className="truncate">Alternate hub</span>
+                        <span className="font-mono-code text-[10px] text-[#38BDF8]">
+                          ~{altTariff}%
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-0.5 font-mono-code text-sm font-semibold truncate ${
+                          activeHubMode === "alternate"
+                            ? "text-[#38BDF8]"
+                            : "text-[#EBF4FA]"
+                        }`}
+                      >
+                        {activeComp.alternateOriginName}
+                      </div>
+                    </button>
+                  </div>
+
+                  {compareOpen && (
+                    <div className="rounded-[9px] border border-[#38BDF8]/35 bg-[#081522]/90 p-3 grid gap-2.5 fade-slide-in">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EBF4FA]">
+                          <ArrowLeftRight size={13} className="text-[#38BDF8]" />
+                          <span>
+                            {activeComp.primaryOriginName} vs{" "}
+                            {activeComp.alternateOriginName}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCompareOpen(false)}
+                          className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                        >
+                          Hide
+                        </button>
+                      </div>
+
+                      <div className="grid gap-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
+                          <span className="text-[#90A8BC]">Est. tariff</span>
+                          <div className="flex items-center gap-2 font-mono-code">
+                            <span className="text-[#EBF4FA]">
+                              ~{primaryTariff}% → ~{altTariff}%
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
+                                tariffDelta < 0
+                                  ? "bg-[#00F59B]/15 text-[#00F59B]"
+                                  : tariffDelta > 0
+                                  ? "bg-[#F59E0B]/15 text-[#FDE68A]"
+                                  : "bg-[#94C5E8]/15 text-[#90A8BC]"
+                              }`}
+                            >
+                              {tariffDelta < 0
+                                ? `${tariffDelta}%`
+                                : tariffDelta > 0
+                                ? `+${tariffDelta}%`
+                                : "Same"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
+                          <span className="text-[#90A8BC]">Est. transit</span>
+                          <div className="flex items-center gap-2 font-mono-code">
+                            <span className="text-[#EBF4FA]">
+                              ~{activeComp.primaryTransitDays ?? 24}d → ~
+                              {activeComp.alternateTransitDays ?? 18}d
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
+                                transitDelta < 0
+                                  ? "bg-[#38BDF8]/18 text-[#7DD3FC]"
+                                  : transitDelta > 0
+                                  ? "bg-[#F59E0B]/15 text-[#FDE68A]"
+                                  : "bg-[#94C5E8]/15 text-[#90A8BC]"
+                              }`}
+                            >
+                              {transitDelta < 0
+                                ? `${Math.abs(transitDelta)}d faster`
+                                : transitDelta > 0
+                                ? `+${transitDelta}d`
+                                : "Same"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
+                          <span className="text-[#90A8BC]">Unit cost</span>
+                          <span className="font-mono-code text-[11px] text-[#EBF4FA] truncate">
+                            {activeComp.primaryCostTier ?? "Baseline"} →{" "}
+                            {activeComp.alternateCostTier ?? "Alternate"}
+                          </span>
+                        </div>
+                      </div>
+
+                      {activeComp.differenceSummary && (
+                        <p className="m-0 text-xs text-[#C2D6E6] leading-relaxed">
+                          {activeComp.differenceSummary}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onLocateOrigin(
+                              activeComp.alternateOriginId ??
+                                activeComp.primaryOriginId
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MapPin size={11} />
+                          <span>
+                            Locate{" "}
+                            {activeComp.alternateOriginName.split("/")[0].trim()}
+                          </span>
+                        </button>
+
+                        {onPreviewAlternateOrigin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPreviewAlternateOrigin(
+                                activeComp.alternateOriginId ??
+                                  activeComp.primaryOriginId
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-[6px] border border-[#F59E0B]/50 bg-[#3B2609]/80 text-[#FDE68A] hover:border-[#F59E0B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <GitBranch size={11} />
+                            <span>Preview route</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskAboutPart(
+                              `Compare sourcing ${activeComp.component} for ${supplyChain?.productCategory ?? "my product"} from ${activeComp.primaryOriginName} vs ${activeComp.alternateOriginName}: compare tariffs, import/export regulations, shipping safety rules, transit speed, and cost tradeoffs.`
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <MessageSquare size={11} />
+                          <span>Deep compare</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid gap-1.5">
