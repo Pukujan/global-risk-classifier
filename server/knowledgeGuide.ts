@@ -143,6 +143,115 @@ export function roleLabelFor(role: RouteStopRole): string {
   return "Sell here";
 }
 
+export function inferStopsFromQuestion(
+  question: string,
+  fallbackStops: RouteStop[]
+): { stops: RouteStop[]; inferred: boolean } {
+  const q = question.toLowerCase();
+
+  // Multi-state USA pipeline (e.g. "build and sell e bikes in usa in multiple states")
+  if (
+    (/\b(usa|u\.s\.|us|united states)\b/.test(q) &&
+      /\b(multiple states|multi[- ]?state|several states|across states|all states|states)\b/.test(q)) ||
+    /\bmultiple us states\b/.test(q)
+  ) {
+    const buildInUs = /\b(build|make|manufacture|assemble)\b/.test(q) && !/\bchina\b/.test(q);
+    return {
+      stops: buildInUs
+        ? [
+            { id: "ca", role: "origin" },
+            { id: "tx", role: "sell" },
+            { id: "nj", role: "sell" },
+            { id: "nyc", role: "sell" },
+          ]
+        : [
+            { id: fallbackStops[0]?.id ?? "cn", role: "origin" },
+            { id: "ca", role: "sell" },
+            { id: "tx", role: "sell" },
+            { id: "nj", role: "sell" },
+            { id: "nyc", role: "sell" },
+          ],
+      inferred: true,
+    };
+  }
+
+  // Multi-country Europe pipeline
+  if (/\b(europe|eu)\b/.test(q) && /\b(multiple|several|across|countries|markets)\b/.test(q)) {
+    const buildInEu = /\b(build|make|manufacture|assemble)\b/.test(q) && !/\bchina\b/.test(q);
+    return {
+      stops: buildInEu
+        ? [
+            { id: "de", role: "origin" },
+            { id: "fr", role: "sell" },
+            { id: "nl", role: "sell" },
+          ]
+        : [
+            { id: fallbackStops[0]?.id ?? "cn", role: "origin" },
+            { id: "de", role: "sell" },
+            { id: "fr", role: "sell" },
+            { id: "nl", role: "sell" },
+          ],
+      inferred: true,
+    };
+  }
+
+  // Explicit place mentions in the question
+  const placePatterns: Array<[RegExp, string]> = [
+    [/\bchina\b/, "cn"],
+    [/\btaiwan\b/, "tw"],
+    [/\bsingapore\b/, "sg"],
+    [/\bgermany\b/, "de"],
+    [/\bfrance\b/, "fr"],
+    [/\bnetherlands\b|\bdutch\b/, "nl"],
+    [/\bjapan\b|\btokyo\b/, "jp"],
+    [/\bosaka\b/, "osaka"],
+    [/\bsouth korea\b|\bkorea\b/, "kr"],
+    [/\buae\b|\bdubai\b|\bemirates\b/, "ae"],
+    [/\bsaudi\b/, "sa"],
+    [/\bnew york city\b|\bnyc\b|\bnew york\b/, "nyc"],
+    [/\bnew jersey\b|\bnj\b/, "nj"],
+    [/\bcalifornia\b/, "ca"],
+    [/\btexas\b/, "tx"],
+    [/\btoronto\b|\bcanada\b/, "toronto"],
+    [/\blondon\b|\buk\b/, "london"],
+  ];
+
+  const found: Array<{ id: string; pos: number }> = [];
+  for (const [re, id] of placePatterns) {
+    const m = re.exec(q);
+    if (m && !found.some((f) => f.id === id)) {
+      found.push({ id, pos: m.index });
+    }
+  }
+  found.sort((a, b) => a.pos - b.pos);
+
+  if (found.length >= 2) {
+    const isCompare = /\b(compare|vs|versus)\b/.test(q);
+    if (isCompare) {
+      return {
+        stops: found.map((f) => ({ id: f.id, role: "sell" as RouteStopRole })),
+        inferred: true,
+      };
+    }
+    return {
+      stops: found.map((f, idx) => ({
+        id: f.id,
+        role:
+          idx === 0
+            ? "origin"
+            : idx === found.length - 1
+            ? "sell"
+            : /\b(through|via|transit)\b/.test(q)
+            ? "transit"
+            : "sell",
+      })),
+      inferred: true,
+    };
+  }
+
+  return { stops: fallbackStops, inferred: false };
+}
+
 export function normalizeRouteStops(raw: unknown): RouteStop[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return [

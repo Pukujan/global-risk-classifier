@@ -59,7 +59,7 @@ export function AnalyticsDropdown({
   const [tab, setTab] = useState<AnalyticsTab>("overview");
 
   return (
-    <div className="absolute right-0 top-12 w-[390px] max-w-[calc(100vw-32px)] max-h-[82vh] flex flex-col rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
+    <div className="absolute left-0 top-12 w-[390px] max-w-[calc(100vw-32px)] max-h-[82vh] flex flex-col rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
       <div className="px-4 py-3 shrink-0 border-b border-[#111110]/14 flex items-center justify-between gap-2 bg-[#FAF9F6]">
         <div className="flex items-center gap-2">
           <ShieldCheck size={15} className="text-[#0B4F3A]" />

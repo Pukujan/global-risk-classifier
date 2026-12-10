@@ -17,6 +17,7 @@ import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
   buildVisualKnowledgeResponse,
+  inferStopsFromQuestion,
   normalizeRouteStops,
   orderStopsForGraphWalk,
   runColdStartWebLookup,
@@ -1095,7 +1096,9 @@ app.post("/api/chat/ask", async (req, res) => {
   const traceStartMs = Date.now();
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
-  const normalizedStops = normalizeRouteStops(req.body?.routeStops);
+  const baseStops = normalizeRouteStops(req.body?.routeStops);
+  const { stops: normalizedStops, inferred: stopsInferred } =
+    inferStopsFromQuestion(question, baseStops);
   const facts = normalizeFactsInput(req.body?.facts);
   const history =
     (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
@@ -1242,6 +1245,38 @@ app.post("/api/chat/ask", async (req, res) => {
     });
   }
 
+  let focusLocationId: string | null | undefined = undefined;
+  if (stopsInferred) {
+    focusLocationId =
+      normalizedStops.length === 1 ? normalizedStops[0].id : null;
+  } else {
+    const qLower = question.toLowerCase();
+    const mentionedInRoute = normalizedStops.filter((s) => {
+      const loc = JURISDICTION_ATLAS.find((j) => j.id === s.id);
+      if (!loc) return false;
+      const shortName = loc.name.split(",")[0].toLowerCase();
+      return (
+        qLower.includes(shortName) ||
+        (loc.id === "nyc" && /\bnyc\b|new york/.test(qLower)) ||
+        (loc.id === "ae" && /\buae\b|emirates|dubai/.test(qLower))
+      );
+    });
+    if (mentionedInRoute.length === 1) {
+      focusLocationId = mentionedInRoute[0].id;
+    }
+  }
+
+  const uiActions: {
+    setStops?: RouteStop[];
+    focusLocationId?: string | null;
+  } = {};
+  if (stopsInferred) {
+    uiActions.setStops = normalizedStops;
+  }
+  if (focusLocationId !== undefined) {
+    uiActions.focusLocationId = focusLocationId;
+  }
+
   res.json({
     answer,
     visual: baseline.visual,
@@ -1252,6 +1287,8 @@ app.post("/api/chat/ask", async (req, res) => {
     sources: baseline.sources.slice(0, 6),
     reports,
     normalizedStops,
+    stopsInferred,
+    uiActions,
   });
 });
 
