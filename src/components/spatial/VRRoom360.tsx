@@ -955,6 +955,7 @@ export function VRRoom360({
   const [traveledAway, setTraveledAway] = useState(false);
   const [hubTrayOpen, setHubTrayOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [stationMenuOpen, setStationMenuOpen] = useState(false);
   const [stageRailPinned, setStageRailPinned] = useState(
     () => screen.tier === "desktop"
   );
@@ -1908,54 +1909,153 @@ export function VRRoom360({
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
-          {STATIONS.map((st) => {
-            const open = expandedStations.has(st.id);
-            const active = facingStation === st.id;
-            return (
-              <div
-                key={st.id}
-                className={`rounded-[7px] text-[10.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center shrink-0 ${
-                  active
-                    ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
-                    : open
-                    ? "bg-[#38BDF8]/12 text-[#BAE6FD] border border-[#38BDF8]/35"
-                    : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (open && active) {
-                      collapseStation(st.id);
-                    } else {
-                      focusAndOpenStation(st.id, true);
-                    }
-                  }}
-                  className="px-1.5 py-1 inline-flex items-center gap-1 cursor-pointer"
+        {isPhone || isTablet ? (
+          <div className="relative flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              aria-label="Previous screen"
+              onClick={() => {
+                const idx = STATIONS.findIndex((s) => s.id === facingStation);
+                const prev = STATIONS[(idx - 1 + STATIONS.length) % STATIONS.length];
+                setStationMenuOpen(false);
+                focusAndOpenStation(prev.id, true);
+              }}
+              className="h-7 w-6 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] flex items-center justify-center cursor-pointer"
+            >
+              <ChevronLeft size={12} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Choose screen"
+              aria-expanded={stationMenuOpen}
+              onClick={() => {
+                setStationMenuOpen((v) => !v);
+                setToolsMenuOpen(false);
+              }}
+              className="h-7 px-2.5 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <span>
+                {STATIONS.find((s) => s.id === facingStation)?.shortLabel ?? "Globe"}
+              </span>
+              <ChevronDown size={11} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Next screen"
+              onClick={() => {
+                const idx = STATIONS.findIndex((s) => s.id === facingStation);
+                const next = STATIONS[(idx + 1) % STATIONS.length];
+                setStationMenuOpen(false);
+                focusAndOpenStation(next.id, true);
+              }}
+              className="h-7 w-6 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] flex items-center justify-center cursor-pointer"
+            >
+              <ChevronRight size={12} />
+            </button>
+
+            {stationMenuOpen && (
+              <div className="absolute bottom-9 left-1/2 -translate-x-1/2 z-[72] w-48 rounded-[10px] border border-[#94C5E8]/28 bg-[#061018]/98 backdrop-blur-xl p-1.5 grid gap-1 shadow-[0_18px_48px_rgba(0,0,0,0.92)] fade-slide-in">
+                {STATIONS.map((st) => {
+                  const open =
+                    expandedStations.has(st.id) || phoneSheetStation === st.id;
+                  const active = facingStation === st.id;
+                  return (
+                    <div
+                      key={st.id}
+                      className={`rounded-[7px] flex items-center justify-between gap-1 ${
+                        active
+                          ? "bg-[#00F59B]/16 text-[#00F59B]"
+                          : "text-[#EBF4FA] hover:bg-[#0D1924]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStationMenuOpen(false);
+                          focusAndOpenStation(st.id, true);
+                        }}
+                        className="flex-1 px-2.5 py-1.5 text-left text-[11px] font-semibold inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        {st.id === "globe" && <Globe size={12} />}
+                        {st.id === "blueprint" && <Box size={12} />}
+                        {st.id === "multichain" && <GitBranch size={12} />}
+                        {st.id === "graph" && <Network size={12} />}
+                        {st.id === "analytics" && <Activity size={12} />}
+                        {st.id === "chat" && <MessageSquare size={12} />}
+                        {st.id === "projects" && <FolderOpen size={12} />}
+                        <span className="truncate">{st.shortLabel}</span>
+                      </button>
+                      {open && (
+                        <button
+                          type="button"
+                          aria-label={`Close ${st.shortLabel}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            collapseStation(st.id);
+                          }}
+                          className="pr-2 pl-1 py-1.5 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+            {STATIONS.map((st) => {
+              const open = expandedStations.has(st.id);
+              const active = facingStation === st.id;
+              return (
+                <div
+                  key={st.id}
+                  className={`rounded-[7px] text-[10.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center shrink-0 ${
+                    active
+                      ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
+                      : open
+                      ? "bg-[#38BDF8]/12 text-[#BAE6FD] border border-[#38BDF8]/35"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  }`}
                 >
-                  {open && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
-                  )}
-                  <span>{st.shortLabel}</span>
-                </button>
-                {open && (
                   <button
                     type="button"
-                    aria-label={`Close ${st.shortLabel}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      collapseStation(st.id);
+                    onClick={() => {
+                      if (open && active) {
+                        collapseStation(st.id);
+                      } else {
+                        focusAndOpenStation(st.id, true);
+                      }
                     }}
-                    className="pr-1 pl-0.5 py-1 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
+                    className="px-1.5 py-1 inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <X size={10} />
+                    {open && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
+                    )}
+                    <span>{st.shortLabel}</span>
                   </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  {open && (
+                    <button
+                      type="button"
+                      aria-label={`Close ${st.shortLabel}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        collapseStation(st.id);
+                      }}
+                      className="pr-1 pl-0.5 py-1 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
+                    >
+                      <X size={10} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Compact Tools Popover for Split-Pane / Tablet / Phone so Bottom Bar NEVER Clips */}
         {isCompactBar ? (
