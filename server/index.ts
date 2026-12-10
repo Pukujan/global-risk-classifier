@@ -1389,7 +1389,8 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
               model: "mistral-small-latest",
               messages,
               temperature: 0.2,
-              max_tokens: 1200,
+              max_tokens: 1800,
+              response_format: { type: "json_object" },
             },
             timeoutMs: 18000,
           });
