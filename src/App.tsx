@@ -5,18 +5,21 @@ import {
   Activity,
   AlertTriangle,
   ArrowUp,
+  Box,
   CalendarClock,
+  Check,
   ChevronDown,
   ExternalLink,
+  FolderOpen,
   GitBranch,
   Globe,
   MapPin,
-  Maximize2,
-  Menu,
-  Minimize2,
+  MessageSquare,
+  Network,
   Play,
   Plus,
   Search,
+  Share2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -33,10 +36,7 @@ import {
   GraphWalkBar,
   type GraphWalkStopItem,
 } from "./components/GraphWalkBar.js";
-import {
-  AnalyticsDropdown,
-  type ComplianceAnalyticsData,
-} from "./components/AnalyticsDropdown.js";
+import type { ComplianceAnalyticsData } from "./components/AnalyticsDropdown.js";
 import {
   FoldedTurnPill,
   ReadyPromptBar,
@@ -45,22 +45,31 @@ import {
 import type { LocationAnalyticsItem } from "./components/FullScreenGlobe.js";
 import { ProjectChatDrawer } from "./components/ProjectChatDrawer.js";
 import { RichAnswerText } from "./components/RichAnswerText.js";
-import { SpatialHarnessOverlay } from "./components/SpatialHarnessOverlay.js";
 import { VisualBlockView } from "./components/VisualBlocks.js";
-import type { SupplyChainAnalysis } from "../server/supplyChainEngine.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
   AnalyticsDashboard,
   type AnalyticsSummaryData,
 } from "./components/AnalyticsDashboard.js";
+import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
+import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
+import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
+import {
+  Disclosure,
+  MetricGauge,
+  ORBIT_ACCENT,
+  ORBIT_CYAN,
+  SpatialPanelHost,
+  type PanelPlacement,
+} from "./components/spatial/Instruments.js";
 import {
   appMachine,
   buildProductSpec,
   DEFAULT_FACTS,
   dedupeStops,
   STARTER_PRODUCTS,
+  type SpatialWorkspace,
 } from "./state/appMachine.js";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -80,10 +89,9 @@ import type {
   VisualBlock,
   VisualStopSummary,
 } from "../server/types.js";
-import type { ProductTemplate } from "../server/catalog.js";
+import type { SupplyChainAnalysis } from "../server/supplyChainEngine.js";
 
 type FollowUpKind = "llm" | "upcoming";
-type LocationMetricTab = "rules" | "incidents" | "upcoming";
 
 interface AlternativeRouteOption {
   id: string;
@@ -187,20 +195,32 @@ const ROUTE_PRESETS: Array<{
   },
 ];
 
-const ROLE_SLAB: Record<RouteStopRole, { label: string; cls: string }> = {
+const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
   origin: {
     label: "Made",
-    cls: "bg-[#DBE9F5] text-[#103252] border-[#103252]/25",
+    cls: "bg-[#0C2A3E] text-[#BAE6FD] border-[#38BDF8]/40",
   },
   transit: {
     label: "Transit",
-    cls: "bg-[#F6E4C4] text-[#4F3205] border-[#4F3205]/25",
+    cls: "bg-[#3B2609] text-[#FDE68A] border-[#F59E0B]/40",
   },
   sell: {
     label: "Sell",
-    cls: "bg-[#D7ECE2] text-[#083D2C] border-[#083D2C]/25",
+    cls: "bg-[#0B3328] text-[#A7F3D0] border-[#00F59B]/40",
   },
 };
+
+const WORKSPACE_TABS: Array<{
+  id: SpatialWorkspace;
+  label: string;
+  keyHint: string;
+  icon: typeof Globe;
+}> = [
+  { id: "globe", label: "Globe", keyHint: "1", icon: Globe },
+  { id: "blueprint", label: "Blueprint", keyHint: "2", icon: Box },
+  { id: "graph", label: "3D Graph", keyHint: "3", icon: Network },
+  { id: "analytics", label: "Analytics", keyHint: "4", icon: Activity },
+];
 
 function normalizeSavedLocations(locs: string[]): RouteStop[] {
   if (!locs || locs.length === 0) {
@@ -287,21 +307,19 @@ function normalizeAlternativesResponse(
       const obj = item as Record<string, unknown>;
       const stops = normalizeRawStopList(obj.stops ?? obj.routeStops);
       if (stops.length === 0) return;
-      const title = String(
-        obj.title ?? obj.name ?? obj.label ?? `Alternative ${idx + 1}`
-      ).trim();
-      const summary = String(
-        obj.whyBetter ??
-          obj.summary ??
-          obj.reason ??
-          obj.rationale ??
-          obj.note ??
-          ""
-      ).trim();
       routes.push({
         id: String(obj.id ?? `alt-${idx}`),
-        title,
-        summary,
+        title: String(
+          obj.title ?? obj.name ?? obj.label ?? `Alternative ${idx + 1}`
+        ).trim(),
+        summary: String(
+          obj.whyBetter ??
+            obj.summary ??
+            obj.reason ??
+            obj.rationale ??
+            obj.note ??
+            ""
+        ).trim(),
         stops,
       });
     });
@@ -311,69 +329,15 @@ function normalizeAlternativesResponse(
   return { prose: prose || undefined, avoid: avoidList, routes };
 }
 
-function matchAtlasLocation(
-  text: string,
-  atlas: JurisdictionSummary[]
-): JurisdictionSummary | null {
-  const clean = text.trim().toLowerCase();
-  if (!clean || clean.length < 2) return null;
-
-  const aliases: Record<string, string> = {
-    uae: "ae",
-    "united arab emirates": "ae",
-    nyc: "nyc",
-    "new york city": "nyc",
-    "new york": "nyc",
-    uk: "london",
-    "united kingdom": "london",
-    london: "london",
-    usa: "nyc",
-    "united states": "nyc",
-    canada: "toronto",
-    toronto: "toronto",
-    china: "cn",
-    singapore: "sg",
-    germany: "de",
-    france: "fr",
-    netherlands: "nl",
-    japan: "jp",
-    taiwan: "tw",
-    "south korea": "kr",
-    korea: "kr",
-    "saudi arabia": "sa",
-    california: "ca",
-    texas: "tx",
-    "new jersey": "nj",
-    buffalo: "buffalo",
-    tokyo: "tokyo",
-    osaka: "osaka",
-  };
-
-  if (aliases[clean]) {
-    const exact = atlas.find((j) => j.id === aliases[clean]);
-    if (exact) return exact;
-  }
-
-  for (const loc of atlas) {
-    if (["nys", "us", "eu"].includes(loc.id)) continue;
-    const shortName = loc.name.split(",")[0].toLowerCase();
-    if (
-      clean === loc.id.toLowerCase() ||
-      clean === loc.code.toLowerCase() ||
-      clean === shortName ||
-      clean === loc.name.toLowerCase()
-    ) {
-      return loc;
-    }
-  }
-  return null;
-}
-
 export default function App() {
   const queryClient = useQueryClient();
   const [machineState, send] = useMachine(appMachine);
   const {
-    view,
+    workspace,
+    activePanel,
+    panelSide,
+    mobileEdge,
+    chatFullscreen,
     overlay,
     selectedProducts,
     routeStops,
@@ -381,47 +345,41 @@ export default function App() {
     focusLocationId,
     selectedLocationId,
     facts,
+    walkActive,
     walkIndex,
     walkPlaying,
     walkMuted,
   } = machineState.context;
 
-  const [isMobile, setIsMobile] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  const [isCompact, setIsCompact] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 768 : false
   );
-
-  // Local non-navigational state (inputs, async data, tab inside modals)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [activeLocationMetric, setActiveLocationMetric] =
-    useState<LocationMetricTab>("rules");
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
   const [locationQuestion, setLocationQuestion] = useState("");
-  const [omniboxInput, setOmniboxInput] = useState("");
-  const [omniboxFocused, setOmniboxFocused] = useState(false);
+  const [askInput, setAskInput] = useState("");
   const [placeSearchInput, setPlaceSearchInput] = useState("");
   const [shareCopied, setShareCopied] = useState(false);
-  const [exploded3d, setExploded3d] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
   const [busyQuery, setBusyQuery] = useState(false);
   const [walkStops, setWalkStops] = useState<GraphWalkStopItem[]>([]);
   const [walkLoading, setWalkLoading] = useState(false);
 
-  const topClusterRef = useRef<HTMLDivElement | null>(null);
-  const bottomDockRef = useRef<HTMLDivElement | null>(null);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const isFullscreen = view === "fullscreen_chat";
-  const isPanelVisible =
-    view === "panel_chat" ||
-    view === "panel_location" ||
-    view === "fullscreen_chat";
-  const isChatTab = view === "panel_chat" || view === "fullscreen_chat";
-  const isWalking = view === "walking";
   const sourcesModalOpen = overlay === "ontology";
+  const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
+  const globeShift: "none" | "left" | "right" =
+    isCompact || activePanel === "none" || chatFullscreen
+      ? "none"
+      : panelSide === "left"
+      ? "right"
+      : "left";
 
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const update = () => setIsMobile(mq.matches);
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsCompact(mq.matches);
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
@@ -445,7 +403,7 @@ export default function App() {
   const complianceAnalyticsQuery = useQuery<ComplianceAnalyticsData>({
     queryKey: ["compliance-analytics"],
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
-    enabled: overlay === "analytics",
+    enabled: workspace === "analytics",
   });
 
   const supplyChainQuery = useQuery<SupplyChainAnalysis>({
@@ -509,32 +467,29 @@ export default function App() {
     [locationMetrics]
   );
 
-  // Unified Esc + outside-click dismissal routed through XState
+  // Keyboard shortcuts: Esc unwinds layers, 1-4 switch Virtual Desktops
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (sourcesModalOpen) return;
-      send({ type: "ESC" });
+      if (e.key === "Escape") {
+        if (!sourcesModalOpen) send({ type: "ESC" });
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "1") send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
+      if (e.key === "2") send({ type: "SWITCH_WORKSPACE", workspace: "blueprint" });
+      if (e.key === "3") send({ type: "SWITCH_WORKSPACE", workspace: "graph" });
+      if (e.key === "4") send({ type: "SWITCH_WORKSPACE", workspace: "analytics" });
     };
 
     const onDocMouseDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (
-        (overlay === "examples" ||
-          overlay === "product" ||
-          overlay === "route" ||
-          overlay === "analytics") &&
-        topClusterRef.current &&
-        !topClusterRef.current.contains(target)
+        (overlay === "examples" || overlay === "route") &&
+        topBarRef.current &&
+        !topBarRef.current.contains(target)
       ) {
         send({ type: "CLOSE_OVERLAY" });
-      }
-      if (
-        omniboxFocused &&
-        bottomDockRef.current &&
-        !bottomDockRef.current.contains(target)
-      ) {
-        setOmniboxFocused(false);
       }
     };
 
@@ -544,18 +499,15 @@ export default function App() {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mousedown", onDocMouseDown);
     };
-  }, [overlay, sourcesModalOpen, omniboxFocused, send]);
+  }, [overlay, sourcesModalOpen, send]);
 
-  // Clear cached walk narration whenever route or products change
   const routeKey = routeStops.map((s) => `${s.id}:${s.role}`).join("|");
   const productsKey = selectedProducts
     .map((p) => `${p.type}:${p.name}`)
     .join("|");
   useEffect(() => {
     setWalkStops([]);
-    if (isWalking) {
-      send({ type: "STOP_WALK" });
-    }
+    if (walkActive) send({ type: "STOP_WALK" });
   }, [routeKey, productsKey]);
 
   const effectiveProducts = useMemo(
@@ -572,20 +524,6 @@ export default function App() {
       .map((s) => byId.get(s.id)?.code ?? s.id.toUpperCase())
       .join(" → ");
   }, [routeStops, byId]);
-
-  const omniboxPlaceMatches = useMemo(() => {
-    const q = omniboxInput.trim().toLowerCase();
-    if (!omniboxFocused || q.length < 2 || q.includes("?")) return [];
-    if (q.split(/\s+/).length > 3) return [];
-    return selectableAtlas
-      .filter(
-        (j) =>
-          j.name.toLowerCase().includes(q) ||
-          j.code.toLowerCase().includes(q) ||
-          j.id.toLowerCase().includes(q)
-      )
-      .slice(0, 4);
-  }, [omniboxInput, omniboxFocused, selectableAtlas]);
 
   const routePlaceSuggestions = useMemo(() => {
     const q = placeSearchInput.trim().toLowerCase();
@@ -631,9 +569,7 @@ export default function App() {
 
   const ensureSessionId = async (): Promise<string> => {
     if (activeSessionId) return activeSessionId;
-    const created = await createSessionMutation.mutateAsync(
-      effectiveProducts[0]?.name ?? "New guide"
-    );
+    const created = await createSessionMutation.mutateAsync("New guide");
     return created.session.id;
   };
 
@@ -668,11 +604,6 @@ export default function App() {
     return json.result?.reports ?? [];
   };
 
-  const handleSelectLocationOnGlobe = (loc: JurisdictionSummary) => {
-    setActiveLocationMetric("rules");
-    send({ type: "SELECT_LOCATION", locationId: loc.id });
-  };
-
   const handleStartNewGuide = () => {
     setActiveSessionId(null);
     setFollowUps([]);
@@ -681,7 +612,6 @@ export default function App() {
   };
 
   const handleOpenSavedSession = async (s: ChatSession) => {
-    send({ type: "CLOSE_OVERLAY" });
     setActiveSessionId(s.id);
     send({
       type: "SET_PRODUCTS",
@@ -706,7 +636,7 @@ export default function App() {
       setFollowUps([
         {
           id: `loaded-${Date.now()}`,
-          userText: lastUser?.content ?? "Saved guide",
+          userText: lastUser?.content ?? s.title,
           kind: "llm",
           answer: lastAssistant.content,
           folded: false,
@@ -731,7 +661,10 @@ export default function App() {
   const handleCopyShareBrief = async () => {
     const latest = [...followUps].reverse().find((t) => t.answer);
     const routeLine = routeStops
-      .map((s) => `${byId.get(s.id)?.name.split(",")[0] ?? s.id} (${ROLE_SLAB[s.role].label})`)
+      .map(
+        (s) =>
+          `${byId.get(s.id)?.name.split(",")[0] ?? s.id} (${ROLE_TAG[s.role].label})`
+      )
       .join(" -> ");
     const brief = [
       `Spatial Research Brief — ${effectiveProducts.map((p) => p.name).join(", ")}`,
@@ -748,7 +681,7 @@ export default function App() {
       setShareCopied(true);
       window.setTimeout(() => setShareCopied(false), 2000);
     } catch {
-      // Clipboard unavailable in restricted context
+      // Clipboard unavailable
     }
   };
 
@@ -823,7 +756,6 @@ export default function App() {
         };
       };
 
-      // Chat engine drives XState live for globe route, product & camera visual feedback
       const nextStops =
         json.uiActions?.setStops ??
         (json.stopsInferred && json.normalizedStops
@@ -867,29 +799,12 @@ export default function App() {
     }
   };
 
-  const handleSubmitOmnibox = async (e: React.FormEvent) => {
+  const handleSubmitAsk = async (e: React.FormEvent) => {
     e.preventDefault();
-    const q = omniboxInput.trim();
+    const q = askInput.trim();
     if (!q || busyQuery) return;
-    setOmniboxInput("");
-    setOmniboxFocused(false);
-
-    const lower = q.toLowerCase();
-    let activeProds = selectedProducts;
-    if (activeProds.length === 0) {
-      const match =
-        lower.includes("chip") || lower.includes("semi")
-          ? STARTER_PRODUCTS[3]
-          : lower.includes("charger")
-          ? STARTER_PRODUCTS[2]
-          : lower.includes("bike")
-          ? STARTER_PRODUCTS[0]
-          : STARTER_PRODUCTS[1];
-      activeProds = [buildProductSpec(match, facts.salesChannel)];
-      send({ type: "SET_PRODUCTS", products: activeProds });
-    }
-
-    await handleAsk("llm", q, undefined, activeProds);
+    setAskInput("");
+    await handleAsk("llm", q);
   };
 
   const handleSuggestAlternatives = async (turnId: string) => {
@@ -919,18 +834,12 @@ export default function App() {
         }),
       });
       const json = (await res.json()) as Record<string, unknown>;
-      if (!res.ok) {
-        throw new Error(String(json.error ?? "Unavailable"));
-      }
+      if (!res.ok) throw new Error(String(json.error ?? "Unavailable"));
       const parsed = normalizeAlternativesResponse(json);
       setFollowUps((prev) =>
         prev.map((t) =>
           t.id === turnId
-            ? {
-                ...t,
-                alternativesLoading: false,
-                alternatives: parsed,
-              }
+            ? { ...t, alternativesLoading: false, alternatives: parsed }
             : t
         )
       );
@@ -953,8 +862,6 @@ export default function App() {
   const handleStartWalk = async () => {
     if (walkLoading) return;
     setWalkLoading(true);
-    send({ type: "CLOSE_OVERLAY" });
-
     try {
       const res = await fetch("/api/graph-walk/script", {
         method: "POST",
@@ -992,9 +899,7 @@ export default function App() {
       send({ type: "STOP_WALK" });
       return;
     }
-
     send({ type: "PAUSE_WALK_TO_CHAT", stopId: stop.id });
-
     setFollowUps((prev) => {
       const existing = prev.find((t) => t.walkStopId === stop.id);
       if (existing) {
@@ -1020,35 +925,6 @@ export default function App() {
     scrollChatToBottom();
   };
 
-  const handleChatContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const el = e.target as Element | null;
-    if (!el || el.closest("a") || el.closest("button")) return;
-
-    const svgGroup = el.closest("g");
-    if (svgGroup && svgGroup.closest("svg")) {
-      const text = svgGroup.textContent ?? "";
-      for (const loc of selectableAtlas) {
-        const shortName = loc.name.split(",")[0];
-        if (
-          text.includes(shortName) ||
-          text.includes(loc.name) ||
-          text.includes(loc.code)
-        ) {
-          send({ type: "FOCUS_LOCATION", locationId: loc.id });
-          return;
-        }
-      }
-    }
-
-    const inlineEl = el.closest("strong, code, em");
-    if (inlineEl?.textContent) {
-      const matched = matchAtlasLocation(inlineEl.textContent, selectableAtlas);
-      if (matched) {
-        send({ type: "FOCUS_LOCATION", locationId: matched.id });
-      }
-    }
-  };
-
   const handleAdoptRoute = async (stops: RouteStop[]) => {
     send({ type: "ADOPT_ROUTE", stops });
     if (activeSessionId) {
@@ -1063,11 +939,11 @@ export default function App() {
     const q = locationQuestion.trim();
     if (!q || !selectedLoc || busyQuery) return;
     setLocationQuestion("");
-    const shortName = selectedLoc.name.split(",")[0];
-    await handleAsk("llm", `${shortName}: ${q}`);
+    await handleAsk("llm", `${selectedLoc.name.split(",")[0]}: ${q}`);
   };
 
   const primaryType = effectiveProducts[0]?.type ?? "ebike";
+  const isSemiconductor = primaryType === "semiconductor";
   const inRoute = selectedLoc
     ? routeStops.some((s) => s.id === selectedLoc.id)
     : false;
@@ -1076,38 +952,78 @@ export default function App() {
     : -1;
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#131E29] text-[#111110]">
-      {/* Full-Bleed Interactive 3D VR Gyroscope Globe + 2D Map */}
-      <GlobeCanvas
-        atlas={atlas}
-        routeStops={routeStops}
-        previewStops={previewStops}
-        focusLocationId={focusLocationId}
-        metricsById={metricsById}
-        exploded={exploded3d}
-        paused={isFullscreen || (isMobile && (isPanelVisible || sourcesModalOpen))}
-        onSelectLocation={handleSelectLocationOnGlobe}
-      />
+    <div className="fixed inset-0 overflow-hidden bg-[#04080B] text-[#EBF4FA]">
+      {/* =====================================================================
+          4 WINDOWS-STYLE FULL-SCREEN VIRTUAL DESKTOPS
+         ===================================================================== */}
+      {workspace === "globe" && (
+        <GlobeCanvas
+          atlas={atlas}
+          routeStops={routeStops}
+          previewStops={previewStops}
+          focusLocationId={focusLocationId}
+          metricsById={metricsById}
+          shift={globeShift}
+          paused={chatFullscreen || (isCompact && activePanel !== "none")}
+          onSelectLocation={(loc) =>
+            send({ type: "SELECT_LOCATION", locationId: loc.id })
+          }
+        />
+      )}
 
-      {/* ONE Consolidated Top-Left Floating Control Bar (Chat is Authoritative) */}
-      {!isFullscreen && (
-        <div
-          ref={topClusterRef}
-          className="fixed top-4 left-4 z-30 max-w-[calc(100vw-32px)]"
+      {workspace === "blueprint" && (
+        <BlueprintWorkspace
+          supplyChain={supplyChainQuery.data ?? null}
+          isSemiconductor={isSemiconductor}
+          onLocateOrigin={(id) =>
+            send({ type: "LOCATE_ON_GLOBE", locationId: id })
+          }
+          onAskAboutPart={(q) => handleAsk("llm", q)}
+        />
+      )}
+
+      {workspace === "graph" && (
+        <GraphWorkspace
+          supplyChain={supplyChainQuery.data ?? null}
+          onLocateOrigin={(id) =>
+            send({ type: "LOCATE_ON_GLOBE", locationId: id })
+          }
+          onAskAboutNode={(q) => handleAsk("llm", q)}
+        />
+      )}
+
+      {workspace === "analytics" && (
+        <AnalyticsWorkspace
+          analytics={complianceAnalyticsQuery.data ?? null}
+          supplyChain={supplyChainQuery.data ?? null}
+          onLocateOrigin={(id) =>
+            send({ type: "LOCATE_ON_GLOBE", locationId: id })
+          }
+        />
+      )}
+
+      {/* =====================================================================
+          UNIFIED DARK SPATIAL TOP COMMAND BAR + VIRTUAL DESKTOP SWITCHER
+         ===================================================================== */}
+      {!chatFullscreen && (
+        <header
+          ref={topBarRef}
+          className="fixed top-0 inset-x-0 h-[54px] z-40 spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
         >
-          <div className="flex items-center gap-1.5 flex-wrap">
+          {/* Left: Projects + Examples + Active Route */}
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              aria-label="Menu"
-              aria-expanded={overlay === "guides"}
-              onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "guides" })}
-              className={`h-[40px] w-[40px] rounded-[8px] border-[1.5px] shadow-[2px_2px_0_rgba(17,17,16,0.16)] flex items-center justify-center cursor-pointer transition-colors ${
-                overlay === "guides"
-                  ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
-                  : "bg-[#FAF9F6] text-[#111110] border-[#111110]/22 hover:bg-[#F1EFE9]"
+              aria-label="Projects"
+              onClick={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
+              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                activePanel === "projects"
+                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
               }`}
             >
-              <Menu size={17} />
+              <FolderOpen size={14} />
+              <span className="hidden xl:inline">Projects</span>
             </button>
 
             <button
@@ -1116,54 +1032,105 @@ export default function App() {
               onClick={() =>
                 send({ type: "TOGGLE_OVERLAY", overlay: "examples" })
               }
-              className={`h-[40px] px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-[2px_2px_0_rgba(17,17,16,0.16)] transition-colors ${
+              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
                 overlay === "examples"
-                  ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
-                  : "bg-[#FAF9F6] text-[#111110] border-[#111110]/22 hover:bg-[#F1EFE9]"
+                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
               }`}
             >
-              <Sparkles size={14} />
-              <span>Examples</span>
-              <ChevronDown size={14} className="shrink-0" />
+              <Sparkles size={14} className="text-[#00F59B]" />
+              <span className="hidden md:inline">Examples</span>
+              <ChevronDown size={13} />
             </button>
 
             <button
               type="button"
               aria-expanded={overlay === "route"}
               onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-              className={`h-[40px] px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-[2px_2px_0_rgba(17,17,16,0.16)] transition-colors max-w-[190px] sm:max-w-[240px] ${
+              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors max-w-[180px] ${
                 overlay === "route"
-                  ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
-                  : "bg-[#FAF9F6] text-[#111110] border-[#111110]/22 hover:bg-[#F1EFE9]"
+                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
               }`}
             >
               <span className="truncate font-mono-code text-[11px]">
                 {routeTriggerLabel}
               </span>
-              <ChevronDown size={14} className="shrink-0" />
+              <ChevronDown size={13} className="shrink-0" />
+            </button>
+          </div>
+
+          {/* Center: Windows-style Virtual Desktop Switcher */}
+          <nav
+            aria-label="Virtual workspaces"
+            className="flex items-center gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-1"
+          >
+            {WORKSPACE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = workspace === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    send({ type: "SWITCH_WORKSPACE", workspace: tab.id })
+                  }
+                  className={`h-8 px-2.5 sm:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    active
+                      ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Authoritative Chat + Walk + Share */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => send({ type: "TOGGLE_PANEL", panel: "chat" })}
+              className={`h-9 px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                activePanel === "chat"
+                  ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#00F59B]/45"
+              }`}
+            >
+              <MessageSquare size={14} />
+              <span className="hidden md:inline">Chat</span>
             </button>
 
             <button
               type="button"
-              aria-label="Analytics"
-              aria-expanded={overlay === "analytics"}
-              onClick={() =>
-                send({ type: "TOGGLE_OVERLAY", overlay: "analytics" })
-              }
-              className={`h-[40px] px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-[2px_2px_0_rgba(17,17,16,0.16)] transition-colors ${
-                overlay === "analytics"
-                  ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
-                  : "bg-[#FAF9F6] text-[#111110] border-[#111110]/22 hover:bg-[#F1EFE9]"
-              }`}
+              disabled={walkLoading}
+              onClick={handleStartWalk}
+              className="h-9 px-2.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 text-xs font-semibold hidden md:flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Activity size={15} />
-              <span className="hidden sm:inline">Analytics</span>
+              <Play size={13} className="text-[#38BDF8]" />
+              <span>{walkLoading ? "Loading" : "Walk"}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Share brief"
+              onClick={handleCopyShareBrief}
+              className="h-9 w-9 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 hidden sm:flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {shareCopied ? (
+                <Check size={14} className="text-[#00F59B]" />
+              ) : (
+                <Share2 size={14} className="text-[#38BDF8]" />
+              )}
             </button>
           </div>
 
-          {/* Examples Dropdown (Cached starter research prompts) */}
+          {/* Examples Popover */}
           {overlay === "examples" && (
-            <div className="mt-2 w-[390px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.16)] p-2 grid gap-1.5 fade-slide-in">
+            <div className="absolute left-3 top-[58px] w-[390px] max-w-[calc(100vw-24px)] rounded-[10px] spatial-glass p-2 grid gap-1.5 shadow-2xl fade-slide-in">
               {EXAMPLE_PROMPTS.map((ex) => (
                 <button
                   key={ex.id}
@@ -1172,7 +1139,7 @@ export default function App() {
                     send({ type: "CLOSE_OVERLAY" });
                     handleAsk("llm", ex.prompt);
                   }}
-                  className="w-full px-3 py-2.5 rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] hover:bg-[#D7ECE2] hover:border-[#083D2C]/30 text-left text-xs font-medium text-[#111110] cursor-pointer transition-colors"
+                  className="w-full px-3 py-2.5 rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/80 hover:border-[#00F59B]/50 hover:text-[#00F59B] text-left text-xs font-medium text-[#EBF4FA] cursor-pointer transition-colors"
                 >
                   {ex.label}
                 </button>
@@ -1180,27 +1147,25 @@ export default function App() {
             </div>
           )}
 
-          {/* Route Dropdown */}
+          {/* Route Popover */}
           {overlay === "route" && (
-            <div className="mt-2 w-[390px] max-w-[calc(100vw-32px)] max-h-[68vh] overflow-y-auto rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.16)] p-3 grid gap-3 fade-slide-in">
+            <div className="absolute left-3 top-[58px] w-[390px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[10px] spatial-glass p-3 grid gap-3 shadow-2xl fade-slide-in">
               <div className="grid gap-1.5">
                 {routeStops.map((stop, idx) => {
                   const loc = byId.get(stop.id);
                   const name = loc?.name.split(",")[0] ?? stop.id;
-                  const roleMeta = ROLE_SLAB[stop.role];
+                  const roleMeta = ROLE_TAG[stop.role];
                   return (
                     <div
                       key={`${stop.id}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-[8px] border border-[#111110]/15 bg-[#FAF9F6] px-2.5 py-1.5"
+                      className="flex items-center justify-between gap-2 rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/75 px-2.5 py-1.5"
                     >
                       <button
                         type="button"
                         onClick={() => {
-                          if (loc) {
-                            send({ type: "FOCUS_LOCATION", locationId: loc.id });
-                          }
+                          if (loc) send({ type: "LOCATE_ON_GLOBE", locationId: loc.id });
                         }}
-                        className="text-xs font-semibold text-[#111110] truncate hover:text-[#0B4F3A] cursor-pointer text-left flex-1"
+                        className="text-xs font-semibold text-[#EBF4FA] truncate hover:text-[#00F59B] cursor-pointer text-left flex-1"
                       >
                         {name}
                       </button>
@@ -1220,7 +1185,7 @@ export default function App() {
                             onClick={() =>
                               send({ type: "REMOVE_STOP", index: idx })
                             }
-                            className="h-7 w-7 rounded-[6px] border border-[#111110]/15 bg-[#FFFFFF] text-[#3D3C38] hover:text-[#111110] flex items-center justify-center cursor-pointer"
+                            className="h-7 w-7 rounded-[6px] border border-[#94C5E8]/18 bg-[#081118] text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
                           >
                             <X size={12} />
                           </button>
@@ -1231,7 +1196,7 @@ export default function App() {
                 })}
               </div>
 
-              <div className="grid gap-1.5 pt-2 border-t border-[#111110]/12">
+              <div className="grid gap-1.5 pt-2 border-t border-[#94C5E8]/14">
                 <div className="relative">
                   <input
                     id="route-place-search"
@@ -1239,11 +1204,11 @@ export default function App() {
                     onChange={(e) => setPlaceSearchInput(e.target.value)}
                     placeholder=" "
                     aria-label="Add place"
-                    className="peer w-full h-9 rounded-[8px] border-[1.5px] border-[#111110]/20 bg-[#FAF9F6] px-3 text-xs text-[#111110] outline-none focus:border-[#0B4F3A]"
+                    className="peer w-full h-9 rounded-[8px] border border-[#94C5E8]/22 bg-[#04080B] px-3 text-xs text-[#EBF4FA] outline-none focus:border-[#00F59B]"
                   />
                   <label
                     htmlFor="route-place-search"
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
                   >
                     Add place
                   </label>
@@ -1257,16 +1222,16 @@ export default function App() {
                         send({ type: "ADD_STOP", id: loc.id });
                         setPlaceSearchInput("");
                       }}
-                      className="px-2 py-1.5 rounded-[6px] border border-[#111110]/14 bg-[#FAF9F6] hover:bg-[#F1EFE9] text-left text-xs font-medium text-[#111110] flex items-center justify-between gap-1 cursor-pointer"
+                      className="px-2 py-1.5 rounded-[6px] border border-[#94C5E8]/15 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] flex items-center justify-between gap-1 cursor-pointer"
                     >
                       <span className="truncate">{loc.name.split(",")[0]}</span>
-                      <Plus size={12} className="text-[#0B4F3A] shrink-0" />
+                      <Plus size={12} className="text-[#00F59B] shrink-0" />
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#111110]/12">
+              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#94C5E8]/14">
                 {ROUTE_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
@@ -1275,7 +1240,7 @@ export default function App() {
                       send({ type: "SET_ROUTE", stops: preset.stops });
                       send({ type: "CLOSE_OVERLAY" });
                     }}
-                    className="px-2.5 py-2 rounded-[8px] border border-[#111110]/16 bg-[#FAF9F6] hover:bg-[#D7ECE2] hover:border-[#083D2C]/30 text-left text-xs font-medium text-[#111110] cursor-pointer transition-colors"
+                    className="px-2.5 py-2 rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] cursor-pointer transition-colors"
                   >
                     {preset.label}
                   </button>
@@ -1283,98 +1248,32 @@ export default function App() {
               </div>
             </div>
           )}
-
-          {/* Analytics Dropdown */}
-          {overlay === "analytics" && (
-            <AnalyticsDropdown
-              data={complianceAnalyticsQuery.data ?? null}
-              onOpenFullGlobe={() => {
-                send({ type: "CLOSE_PANEL" });
-                send({ type: "FOCUS_LOCATION", locationId: null });
-              }}
-              onClose={() => send({ type: "CLOSE_OVERLAY" })}
-            />
-          )}
-        </div>
+        </header>
       )}
 
-      {/* Left Floating Reading Panel OR Fullscreen Chat Mode */}
-      {isPanelVisible && (
-        <aside
-          className={
-            isFullscreen
-              ? "fixed inset-4 z-40 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[4px_4px_0_rgba(17,17,16,0.22)] flex flex-col overflow-hidden fade-slide-in"
-              : "fixed top-[112px] sm:top-[68px] left-4 bottom-4 w-[410px] max-w-[calc(100vw-32px)] z-30 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[3px_3px_0_rgba(17,17,16,0.18)] flex flex-col overflow-hidden fade-slide-in"
+      {/* =====================================================================
+          UNIFIED DARK-GLASS PANEL HOST (Chat / Location / Projects)
+         ===================================================================== */}
+      {activePanel === "chat" && (
+        <SpatialPanelHost
+          title={`Research Chat — ${effectiveProducts[0]?.name ?? "Guide"}`}
+          icon={<MessageSquare size={15} />}
+          placement={panelPlacement}
+          fullscreen={chatFullscreen}
+          canFullscreen
+          onFlip={() =>
+            send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
+          onToggleFullscreen={() => send({ type: "TOGGLE_FULLSCREEN" })}
+          onClose={() => send({ type: "CLOSE_PANEL" })}
         >
-          {/* Header: Chat | Location + Fullscreen Toggle + Close */}
-          <div className="px-3 py-2 shrink-0 border-b border-[#111110]/15 bg-[#FFFFFF] flex items-center justify-between gap-2">
-            <div className="grid grid-cols-2 gap-1 flex-1 max-w-[260px] bg-[#F1EFE9] p-1 rounded-[8px] border border-[#111110]/12">
-              <button
-                type="button"
-                onClick={() => send({ type: "OPEN_CHAT" })}
-                className={`h-[32px] rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
-                  isChatTab
-                    ? "bg-[#0B4F3A] text-[#FAF9F6]"
-                    : "text-[#3D3C38] hover:text-[#111110]"
-                }`}
-              >
-                Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const locId =
-                    selectedLocationId ?? routeStops[0]?.id ?? "nyc";
-                  send({ type: "SELECT_LOCATION", locationId: locId });
-                }}
-                className={`h-[32px] rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
-                  !isChatTab
-                    ? "bg-[#0B4F3A] text-[#FAF9F6]"
-                    : "text-[#3D3C38] hover:text-[#111110]"
-                }`}
-              >
-                Location
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen chat"}
-                onClick={() => send({ type: "TOGGLE_FULLSCREEN" })}
-                className="h-[34px] w-[34px] rounded-[8px] border border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
-              >
-                {isFullscreen ? (
-                  <Minimize2 size={15} />
-                ) : (
-                  <Maximize2 size={15} />
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label="Close panel"
-                onClick={() => send({ type: "CLOSE_PANEL" })}
-                className="h-[34px] w-[34px] rounded-[8px] border border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </div>
-
-          {/* Chat Stream */}
           <div
             ref={chatScrollRef}
-            onClick={handleChatContentClick}
-            className={
-              isChatTab
-                ? "flex-1 overflow-y-auto p-3.5 sm:p-5"
-                : "hidden"
-            }
+            className="flex-1 overflow-y-auto p-4"
           >
             <div
               className={
-                isFullscreen
+                chatFullscreen
                   ? "max-w-4xl mx-auto grid gap-4 content-start"
                   : "grid gap-4 content-start"
               }
@@ -1405,7 +1304,7 @@ export default function App() {
                 return (
                   <div key={turn.id} className="grid gap-3">
                     <div className="flex justify-end">
-                      <div className="max-w-[88%] rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#ECEAE2] px-3 py-2 text-sm text-[#111110]">
+                      <div className="max-w-[88%] rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 px-3 py-2 text-sm text-[#EBF4FA]">
                         {turn.userText}
                       </div>
                     </div>
@@ -1429,25 +1328,22 @@ export default function App() {
                       <div className="grid gap-3">
                         {turnStops.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {turnStops.map((st, sIdx) => {
-                              const roleMeta = ROLE_SLAB[st.role];
-                              return (
-                                <button
-                                  key={`${st.id}-${sIdx}`}
-                                  type="button"
-                                  onClick={() =>
-                                    send({
-                                      type: "FOCUS_LOCATION",
-                                      locationId: st.id,
-                                    })
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer hover:opacity-85 ${roleMeta.cls}`}
-                                >
-                                  <MapPin size={11} />
-                                  <span>{st.name}</span>
-                                </button>
-                              );
-                            })}
+                            {turnStops.map((st, sIdx) => (
+                              <button
+                                key={`${st.id}-${sIdx}`}
+                                type="button"
+                                onClick={() =>
+                                  send({
+                                    type: "LOCATE_ON_GLOBE",
+                                    locationId: st.id,
+                                  })
+                                }
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer hover:opacity-85 ${ROLE_TAG[st.role].cls}`}
+                              >
+                                <MapPin size={11} />
+                                <span>{st.name}</span>
+                              </button>
+                            ))}
                           </div>
                         )}
 
@@ -1462,7 +1358,9 @@ export default function App() {
                               sources={turn.sources}
                             />
                             {turn.visual && (
-                              <VisualBlockView block={turn.visual} />
+                              <div className="rounded-[10px] overflow-hidden bg-[#FAF9F6] text-[#111110] p-1">
+                                <VisualBlockView block={turn.visual} />
+                              </div>
                             )}
                           </>
                         )}
@@ -1470,137 +1368,107 @@ export default function App() {
                         {isLatest && turn.kind === "llm" && !busyQuery && (
                           <div className="pt-1 grid gap-2.5">
                             {!turn.alternatives && (
-                              <div>
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  disabled={turn.alternativesLoading}
-                                  onClick={() =>
-                                    handleSuggestAlternatives(turn.id)
-                                  }
-                                >
-                                  <GitBranch size={14} />
-                                  <span>
-                                    {turn.alternativesLoading
-                                      ? "Checking..."
-                                      : "Suggest alternatives"}
-                                  </span>
-                                </Button>
-                              </div>
+                              <button
+                                type="button"
+                                disabled={turn.alternativesLoading}
+                                onClick={() =>
+                                  handleSuggestAlternatives(turn.id)
+                                }
+                                className="w-fit px-3 py-1.5 rounded-[8px] border border-[#94C5E8]/25 bg-[#0D1924] text-[#EBF4FA] hover:border-[#00F59B]/50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <GitBranch size={13} className="text-[#00F59B]" />
+                                <span>
+                                  {turn.alternativesLoading
+                                    ? "Checking..."
+                                    : "Suggest alternatives"}
+                                </span>
+                              </button>
                             )}
 
                             {turn.alternativesError && (
-                              <div className="rounded-[8px] border border-[#7A2318]/25 bg-[#F8E3DF] px-3 py-2 text-xs text-[#7A2318]">
+                              <div className="rounded-[8px] border border-[#F87171]/35 bg-[#3F1215]/60 px-3 py-2 text-xs text-[#FECACA]">
                                 {turn.alternativesError}
                               </div>
                             )}
 
                             {turn.alternatives && (
                               <div className="grid gap-2.5 fade-slide-in">
-                                {turn.alternatives.prose && (
-                                  <p className="m-0 text-xs text-[#3D3C38] leading-relaxed">
-                                    {turn.alternatives.prose}
-                                  </p>
-                                )}
                                 {turn.alternatives.avoid.length > 0 && (
-                                  <div className="rounded-[8px] border-[1.5px] border-[#7A2318]/25 bg-[#F8E3DF] p-3 grid gap-1.5">
-                                    <strong className="text-xs font-semibold text-[#7A2318]">
+                                  <div className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/45 p-3 grid gap-1.5">
+                                    <strong className="text-xs font-semibold text-[#FECACA]">
                                       What to avoid
                                     </strong>
-                                    <ul className="m-0 pl-4 grid gap-1 text-xs text-[#7A2318]">
-                                      {turn.alternatives.avoid.map(
-                                        (item, aIdx) => (
-                                          <li key={aIdx}>{item}</li>
-                                        )
-                                      )}
+                                    <ul className="m-0 pl-4 grid gap-1 text-xs text-[#FECACA]">
+                                      {turn.alternatives.avoid.map((item, aIdx) => (
+                                        <li key={aIdx}>{item}</li>
+                                      ))}
                                     </ul>
                                   </div>
                                 )}
 
-                                {turn.alternatives.routes.length > 0 && (
-                                  <div className="grid gap-2">
-                                    <strong className="text-xs font-semibold text-[#111110]">
-                                      Alternative routes
-                                    </strong>
-                                    {turn.alternatives.routes.map((alt) => {
-                                      const isPreviewing =
-                                        previewStops !== null &&
-                                        previewStops
-                                          .map((s) => `${s.id}:${s.role}`)
-                                          .join("|") ===
-                                          alt.stops
-                                            .map((s) => `${s.id}:${s.role}`)
-                                            .join("|");
-                                      return (
-                                        <div
-                                          key={alt.id}
-                                          className="rounded-[8px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] shadow-[2px_2px_0_rgba(17,17,16,0.10)] p-3 grid gap-2"
+                                {turn.alternatives.routes.map((alt) => {
+                                  const isPreviewing =
+                                    previewStops !== null &&
+                                    previewStops
+                                      .map((s) => `${s.id}:${s.role}`)
+                                      .join("|") ===
+                                      alt.stops
+                                        .map((s) => `${s.id}:${s.role}`)
+                                        .join("|");
+                                  return (
+                                    <div
+                                      key={alt.id}
+                                      className="rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/85 p-3 grid gap-2"
+                                    >
+                                      <div className="text-xs font-semibold text-[#EBF4FA]">
+                                        {alt.title}
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {alt.stops.map((st, stIdx) => (
+                                          <span
+                                            key={`${st.id}-${stIdx}`}
+                                            className={`px-1.5 py-0.5 rounded-[6px] border text-[11px] font-semibold ${ROLE_TAG[st.role].cls}`}
+                                          >
+                                            {byId.get(st.id)?.name.split(",")[0] ??
+                                              st.id}
+                                          </span>
+                                        ))}
+                                      </div>
+                                      {alt.summary && (
+                                        <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
+                                          {alt.summary}
+                                        </p>
+                                      )}
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            send({
+                                              type: "SET_PREVIEW_ROUTE",
+                                              stops: isPreviewing
+                                                ? null
+                                                : alt.stops,
+                                            })
+                                          }
+                                          className="px-2.5 py-1 rounded-[6px] border border-[#94C5E8]/25 bg-[#081118] text-xs font-semibold text-[#EBF4FA] hover:border-[#38BDF8] cursor-pointer"
                                         >
-                                          <div className="text-xs font-semibold text-[#111110]">
-                                            {alt.title}
-                                          </div>
-                                          <div className="flex flex-wrap gap-1">
-                                            {alt.stops.map((st, stIdx) => {
-                                              const name =
-                                                byId
-                                                  .get(st.id)
-                                                  ?.name.split(",")[0] ?? st.id;
-                                              return (
-                                                <span
-                                                  key={`${st.id}-${stIdx}`}
-                                                  className={`px-1.5 py-0.5 rounded-[6px] border text-[11px] font-semibold ${ROLE_SLAB[st.role].cls}`}
-                                                >
-                                                  {name}
-                                                </span>
-                                              );
-                                            })}
-                                          </div>
-                                          {alt.summary && (
-                                            <p className="m-0 text-xs text-[#3D3C38] leading-relaxed">
-                                              {alt.summary}
-                                            </p>
-                                          )}
-                                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                            <Button
-                                              type="button"
-                                              variant={
-                                                isPreviewing
-                                                  ? "default"
-                                                  : "secondary"
-                                              }
-                                              size="xs"
-                                              onClick={() =>
-                                                send({
-                                                  type: "SET_PREVIEW_ROUTE",
-                                                  stops: isPreviewing
-                                                    ? null
-                                                    : alt.stops,
-                                                })
-                                              }
-                                            >
-                                              <span>
-                                                {isPreviewing
-                                                  ? "Hide preview"
-                                                  : "Preview on globe"}
-                                              </span>
-                                            </Button>
-                                            <Button
-                                              type="button"
-                                              variant="brand"
-                                              size="xs"
-                                              onClick={() =>
-                                                handleAdoptRoute(alt.stops)
-                                              }
-                                            >
-                                              <span>Use this route</span>
-                                            </Button>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
+                                          {isPreviewing
+                                            ? "Hide preview"
+                                            : "Preview on globe"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleAdoptRoute(alt.stops)
+                                          }
+                                          className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/15 text-xs font-semibold text-[#00F59B] hover:bg-[#00F59B]/25 cursor-pointer"
+                                        >
+                                          Use this route
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -1612,437 +1480,351 @@ export default function App() {
               })}
 
               {busyQuery && (
-                <div className="flex items-center gap-2 text-sm text-[#3D3C38] fade-slide-in">
-                  <Globe size={15} className="text-[#0B4F3A] animate-spin" />
-                  <span>Working</span>
+                <div className="flex items-center gap-2 text-sm text-[#00F59B] fade-slide-in">
+                  <Globe size={15} className="animate-spin" />
+                  <span>Analyzing route &amp; supply chain</span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Docked Chat Input inside Left Panel & Fullscreen Chat */}
-          {isChatTab && (
-            <div className="p-2.5 shrink-0 border-t border-[#111110]/15 bg-[#FFFFFF]">
-              <form
-                onSubmit={handleSubmitOmnibox}
-                className={`${
-                  isFullscreen ? "max-w-4xl mx-auto" : ""
-                } rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] p-1.5 flex items-center gap-1.5`}
-              >
-                <Search size={16} className="text-[#3D3C38] ml-1.5 shrink-0" />
-                <div className="relative flex-1 min-w-0">
-                  <input
-                    id={isFullscreen ? "fullscreen-ask-input" : "panel-ask-input"}
-                    value={omniboxInput}
-                    onChange={(e) => setOmniboxInput(e.target.value)}
-                    placeholder=" "
-                    aria-label="Ask"
-                    className="peer w-full h-9 bg-transparent px-1.5 text-sm text-[#111110] outline-none"
-                  />
-                  <label
-                    htmlFor={
-                      isFullscreen ? "fullscreen-ask-input" : "panel-ask-input"
-                    }
-                    className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
-                  >
-                    Ask
-                  </label>
-                </div>
-                <Button
-                  type="submit"
-                  variant="brand"
-                  size="icon"
-                  disabled={!omniboxInput.trim() || busyQuery}
-                  aria-label="Send"
-                  className="h-9 w-9 shrink-0"
+          {/* Docked Ask Input inside Dark-Glass Chat Panel */}
+          <div className="p-2.5 shrink-0 border-t border-[#94C5E8]/15 bg-[#081118]/95">
+            <form
+              onSubmit={handleSubmitAsk}
+              className={`${
+                chatFullscreen ? "max-w-4xl mx-auto" : ""
+              } rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B] p-1.5 flex items-center gap-1.5 focus-within:border-[#00F59B]/60`}
+            >
+              <Search size={15} className="text-[#90A8BC] ml-1.5 shrink-0" />
+              <div className="relative flex-1 min-w-0">
+                <input
+                  id={chatFullscreen ? "fullscreen-ask-input" : "panel-ask-input"}
+                  value={askInput}
+                  onChange={(e) => setAskInput(e.target.value)}
+                  placeholder=" "
+                  aria-label="Ask"
+                  className="peer w-full h-9 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
+                />
+                <label
+                  htmlFor={
+                    chatFullscreen ? "fullscreen-ask-input" : "panel-ask-input"
+                  }
+                  className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
                 >
-                  <ArrowUp size={15} />
-                </Button>
-                {!isFullscreen && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={walkLoading}
-                    onClick={handleStartWalk}
-                    className="h-9 px-2.5 shrink-0"
-                  >
-                    <Play size={13} />
-                    <span>{walkLoading ? "Loading" : "Walk"}</span>
-                  </Button>
-                )}
-              </form>
-            </div>
-          )}
+                  Ask anything
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={!askInput.trim() || busyQuery}
+                aria-label="Send"
+                className="h-9 w-9 rounded-[7px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+              >
+                <ArrowUp size={15} />
+              </button>
+            </form>
+          </div>
+        </SpatialPanelHost>
+      )}
 
-          {/* Location Tab */}
-          <div
-            className={
-              !isChatTab
-                ? "flex-1 flex flex-col overflow-hidden"
-                : "hidden"
-            }
-          >
-            {selectedLoc && selectedMetrics ? (
-              <>
-                <div className="flex-1 overflow-y-auto p-4 grid gap-3.5 content-start">
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-serif-display text-[28px] leading-[1.08] text-[#111110] m-0">
-                      {selectedLoc.name}
-                    </h2>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {inRoute && selectedRouteIndex >= 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            send({
-                              type: "CYCLE_ROLE",
-                              index: selectedRouteIndex,
-                            })
-                          }
-                          aria-label="Cycle route role"
-                          className={`min-h-[34px] px-2 rounded-[8px] border text-xs font-semibold cursor-pointer ${
-                            ROLE_SLAB[routeStops[selectedRouteIndex].role].cls
-                          }`}
-                        >
-                          {ROLE_SLAB[routeStops[selectedRouteIndex].role].label}
-                        </button>
-                      )}
-                      <Button
+      {/* Location Visual Telemetry Panel (Orbit-Ops Instrument Style) */}
+      {activePanel === "location" && (
+        <SpatialPanelHost
+          title={selectedLoc?.name ?? "Location Telemetry"}
+          icon={<MapPin size={15} />}
+          placement={panelPlacement}
+          onFlip={() =>
+            send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
+          }
+          onClose={() => send({ type: "CLOSE_PANEL" })}
+        >
+          {selectedLoc && selectedMetrics ? (
+            <>
+              <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {inRoute && selectedRouteIndex >= 0 && (
+                      <button
                         type="button"
-                        variant={inRoute ? "secondary" : "brand"}
-                        size="xs"
                         onClick={() =>
-                          send({ type: "TOGGLE_STOP", id: selectedLoc.id })
+                          send({ type: "CYCLE_ROLE", index: selectedRouteIndex })
                         }
+                        className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold cursor-pointer ${
+                          ROLE_TAG[routeStops[selectedRouteIndex].role].cls
+                        }`}
                       >
-                        {inRoute ? "In route" : "Add stop"}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Clickable Rules / Incidents / Upcoming Slabs */}
-                  <div className="grid grid-cols-3 gap-2">
+                        {ROLE_TAG[routeStops[selectedRouteIndex].role].label}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setActiveLocationMetric("rules")}
-                      className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
-                        activeLocationMetric === "rules"
-                          ? "border-[#083D2C] bg-[#D7ECE2]"
-                          : "border-[#083D2C]/20 bg-[#D7ECE2]/70 hover:bg-[#D7ECE2]"
-                      }`}
+                      onClick={() =>
+                        send({ type: "TOGGLE_STOP", id: selectedLoc.id })
+                      }
+                      className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] text-xs font-semibold cursor-pointer hover:bg-[#00F59B]/24"
                     >
-                      <span className="text-[11px] font-medium text-[#083D2C] block">
-                        Rules
-                      </span>
-                      <strong className="text-base font-semibold text-[#083D2C]">
-                        {selectedMetrics.totalRules}
-                      </strong>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveLocationMetric("incidents")}
-                      className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
-                        activeLocationMetric === "incidents"
-                          ? "border-[#7A2318] bg-[#F8E3DF]"
-                          : "border-[#7A2318]/20 bg-[#F8E3DF]/70 hover:bg-[#F8E3DF]"
-                      }`}
-                    >
-                      <span className="text-[11px] font-medium text-[#7A2318] block">
-                        Incidents
-                      </span>
-                      <strong className="text-base font-semibold text-[#7A2318]">
-                        {selectedMetrics.incidentsCount}
-                      </strong>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveLocationMetric("upcoming")}
-                      className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
-                        activeLocationMetric === "upcoming"
-                          ? "border-[#4F3205] bg-[#F6E4C4]"
-                          : "border-[#4F3205]/20 bg-[#F6E4C4]/70 hover:bg-[#F6E4C4]"
-                      }`}
-                    >
-                      <span className="text-[11px] font-medium text-[#4F3205] block">
-                        Upcoming
-                      </span>
-                      <strong className="text-base font-semibold text-[#4F3205]">
-                        {selectedMetrics.upcomingCount}
-                      </strong>
+                      {inRoute ? "In route" : "Add to route"}
                     </button>
                   </div>
+                  <span className="font-mono-code text-xs text-[#90A8BC]">
+                    {selectedLoc.code}
+                  </span>
+                </div>
 
-                  {activeLocationMetric === "rules" && (
-                    <div className="grid gap-1.5">
-                      <span className="text-xs font-semibold text-[#111110]">
-                        Rules by product
-                      </span>
-                      <div className="h-32 w-full rounded-[8px] border-[1.5px] border-[#111110]/15 bg-[#FFFFFF] p-2">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart
-                            data={locationChartData}
-                            margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
-                          >
-                            <XAxis
-                              dataKey="label"
-                              tick={{ fill: "#3D3C38", fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
+                {/* Circular Gauges */}
+                <div className="flex items-start justify-around gap-2">
+                  <MetricGauge
+                    value={selectedMetrics.totalRules}
+                    max={Math.max(8, selectedMetrics.totalRules)}
+                    label="Active rules"
+                    sub={`${selectedMetrics.totalRules}`}
+                    tone="accent"
+                    size={88}
+                  />
+                  <MetricGauge
+                    value={selectedMetrics.incidentsCount}
+                    max={Math.max(5, selectedMetrics.incidentsCount)}
+                    label="Incidents"
+                    sub={`${selectedMetrics.incidentsCount}`}
+                    tone="danger"
+                    size={88}
+                  />
+                  <MetricGauge
+                    value={selectedMetrics.upcomingCount}
+                    max={Math.max(5, selectedMetrics.upcomingCount)}
+                    label="Upcoming"
+                    sub={`${selectedMetrics.upcomingCount}`}
+                    tone="warn"
+                    size={88}
+                  />
+                </div>
+
+                {/* Category Coverage Bar Chart */}
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    By product
+                  </span>
+                  <div className="h-32 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={locationChartData}
+                        margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
+                      >
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fill: "#90A8BC", fontSize: 11 }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                          axisLine={false}
+                          tickLine={false}
+                          allowDecimals={false}
+                        />
+                        <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                          {locationChartData.map((entry, idx) => (
+                            <Cell
+                              key={entry.label}
+                              fill={idx % 2 === 0 ? ORBIT_ACCENT : ORBIT_CYAN}
                             />
-                            <YAxis
-                              tick={{ fill: "#3D3C38", fontSize: 10 }}
-                              axisLine={false}
-                              tickLine={false}
-                              allowDecimals={false}
-                            />
-                            <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                              {locationChartData.map((entry, idx) => (
-                                <Cell
-                                  key={entry.label}
-                                  fill={idx % 2 === 0 ? "#0B4F3A" : "#235C8D"}
-                                />
-                              ))}
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  )}
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
 
-                  {activeLocationMetric === "incidents" && (
+                {/* Clickable Standard Codes */}
+                {selectedMetrics.standards.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedMetrics.standards.slice(0, 6).map((std) => (
+                      <button
+                        key={std}
+                        type="button"
+                        onClick={() =>
+                          handleAsk(
+                            "llm",
+                            `Explain ${std} in ${selectedLoc.name.split(",")[0]} in plain English`
+                          )
+                        }
+                        className="font-mono-code text-[11px] font-medium px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0D1924] hover:border-[#00F59B] hover:text-[#00F59B] text-[#EBF4FA] cursor-pointer transition-colors"
+                      >
+                        {std}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {selectedMetrics.incidents.length > 0 && (
+                  <Disclosure
+                    label={`Safety incidents (${selectedMetrics.incidents.length})`}
+                  >
                     <div className="grid gap-1.5">
-                      {selectedMetrics.incidents.length === 0 ? (
-                        <div className="rounded-[8px] border border-[#111110]/14 bg-[#FFFFFF] px-3 py-2 text-xs text-[#3D3C38]">
-                          None active
-                        </div>
-                      ) : (
-                        selectedMetrics.incidents.map((inc, idx) => (
-                          <a
-                            key={idx}
-                            href={inc.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-[8px] border border-[#7A2318]/25 bg-[#F8E3DF]/70 hover:bg-[#F8E3DF] px-3 py-2 text-xs text-[#7A2318] font-medium flex items-center justify-between gap-2"
-                          >
-                            <span className="flex items-center gap-1.5 min-w-0">
-                              <AlertTriangle size={13} className="shrink-0" />
-                              <span className="truncate">{inc.title}</span>
-                            </span>
-                            <ExternalLink size={12} className="shrink-0" />
-                          </a>
-                        ))
-                      )}
-                    </div>
-                  )}
-
-                  {activeLocationMetric === "upcoming" && (
-                    <div className="grid gap-1.5">
-                      {selectedMetrics.upcoming.length === 0 ? (
-                        <div className="rounded-[8px] border border-[#111110]/14 bg-[#FFFFFF] px-3 py-2 text-xs text-[#3D3C38]">
-                          None tracked
-                        </div>
-                      ) : (
-                        selectedMetrics.upcoming.map((u, idx) => (
-                          <a
-                            key={idx}
-                            href={u.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-[8px] border border-[#4F3205]/25 bg-[#F6E4C4]/65 hover:bg-[#F6E4C4] px-3 py-2 text-xs text-[#4F3205] font-medium flex items-center justify-between gap-2"
-                          >
-                            <span className="flex items-center gap-1.5 min-w-0">
-                              <CalendarClock size={13} className="shrink-0" />
-                              <span className="truncate">
-                                {u.title} — {u.timeline}
-                              </span>
-                            </span>
-                            <ExternalLink size={12} className="shrink-0" />
-                          </a>
-                        ))
-                      )}
-                    </div>
-                  )}
-
-                  {selectedMetrics.standards.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedMetrics.standards.slice(0, 6).map((std) => (
-                        <button
-                          key={std}
-                          type="button"
-                          onClick={() =>
-                            handleAsk(
-                              "llm",
-                              `Explain ${std} in ${selectedLoc.name.split(",")[0]} in plain English`
-                            )
-                          }
-                          className="font-mono-code text-[11px] font-medium px-2.5 py-1.5 rounded-[6px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] hover:bg-[#0B4F3A] hover:text-[#FAF9F6] text-[#111110] cursor-pointer transition-colors"
-                        >
-                          {std}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {selectedMetrics.sources.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {selectedMetrics.sources.slice(0, 2).map((src) => (
+                      {selectedMetrics.incidents.map((inc, idx) => (
                         <a
-                          key={src.url}
-                          href={src.url}
+                          key={idx}
+                          href={inc.sourceUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2"
+                          className="flex items-center justify-between gap-2 text-[#FECACA] hover:underline"
                         >
-                          <span>{src.title}</span>
-                          <ExternalLink size={11} />
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <AlertTriangle size={12} className="shrink-0" />
+                            <span className="truncate">{inc.title}</span>
+                          </span>
+                          <ExternalLink size={11} className="shrink-0" />
                         </a>
                       ))}
                     </div>
-                  )}
-                </div>
+                  </Disclosure>
+                )}
 
-                <form
-                  onSubmit={handleAskInLocation}
-                  className="p-2.5 shrink-0 border-t border-[#111110]/15 bg-[#FFFFFF] flex items-center gap-1.5"
-                >
-                  <div className="relative flex-1 min-w-0">
-                    <input
-                      id="location-ask-input"
-                      value={locationQuestion}
-                      onChange={(e) => setLocationQuestion(e.target.value)}
-                      placeholder=" "
-                      aria-label={`Ask about ${selectedLoc.name.split(",")[0]}`}
-                      className="peer w-full h-10 rounded-[8px] border-[1.5px] border-[#111110]/20 bg-[#FAF9F6] px-3 text-sm text-[#111110] outline-none focus:border-[#0B4F3A]"
-                    />
-                    <label
-                      htmlFor="location-ask-input"
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-[calc(100%-24px)]"
-                    >
-                      Ask about {selectedLoc.name.split(",")[0]}
-                    </label>
-                  </div>
-                  <Button
-                    type="submit"
-                    variant="brand"
-                    size="icon"
-                    disabled={!locationQuestion.trim() || busyQuery}
-                    aria-label="Send"
-                    className="h-10 w-10 shrink-0"
+                {selectedMetrics.upcoming.length > 0 && (
+                  <Disclosure
+                    label={`Upcoming bills (${selectedMetrics.upcoming.length})`}
                   >
-                    <ArrowUp size={15} />
-                  </Button>
-                </form>
-              </>
-            ) : (
-              <div className="flex-1 overflow-y-auto p-3.5 grid gap-2 content-start">
-                <div className="grid grid-cols-2 gap-1.5">
-                  {selectableAtlas.map((loc) => (
-                    <button
-                      key={loc.id}
-                      type="button"
-                      onClick={() => handleSelectLocationOnGlobe(loc)}
-                      className="px-3 py-2.5 rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#FFFFFF] hover:bg-[#D7ECE2] text-left text-xs font-medium text-[#111110] flex items-center justify-between gap-1.5 cursor-pointer"
-                    >
-                      <span className="truncate">{loc.name.split(",")[0]}</span>
-                      <span className="font-mono-code text-[11px] text-[#3D3C38]">
-                        {loc.code}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                    <div className="grid gap-1.5">
+                      {selectedMetrics.upcoming.map((u, idx) => (
+                        <a
+                          key={idx}
+                          href={u.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center justify-between gap-2 text-[#FDE68A] hover:underline"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <CalendarClock size={12} className="shrink-0" />
+                            <span className="truncate">
+                              {u.title} — {u.timeline}
+                            </span>
+                          </span>
+                          <ExternalLink size={11} className="shrink-0" />
+                        </a>
+                      ))}
+                    </div>
+                  </Disclosure>
+                )}
               </div>
-            )}
-          </div>
-        </aside>
-      )}
 
-      {/* Bottom-Center Unified Chat & Walk Dock (Only when panel is closed & not walking) */}
-      {!isPanelVisible && !isWalking && (
-        <div
-          ref={bottomDockRef}
-          className="fixed bottom-4 left-4 right-[68px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30"
-        >
-          {/* Instant Place Match Popover opening upward */}
-          {omniboxPlaceMatches.length > 0 && (
-            <div className="mb-2 rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[2px_2px_0_rgba(17,17,16,0.14)] p-1 grid gap-0.5 fade-slide-in">
-              {omniboxPlaceMatches.map((loc) => (
+              <form
+                onSubmit={handleAskInLocation}
+                className="p-2.5 shrink-0 border-t border-[#94C5E8]/15 bg-[#081118]/95 flex items-center gap-1.5"
+              >
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    id="location-ask-input"
+                    value={locationQuestion}
+                    onChange={(e) => setLocationQuestion(e.target.value)}
+                    placeholder=" "
+                    aria-label={`Ask about ${selectedLoc.name.split(",")[0]}`}
+                    className="peer w-full h-9 rounded-[8px] border border-[#94C5E8]/22 bg-[#04080B] px-3 text-sm text-[#EBF4FA] outline-none focus:border-[#00F59B]"
+                  />
+                  <label
+                    htmlFor="location-ask-input"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-[calc(100%-24px)]"
+                  >
+                    Ask about {selectedLoc.name.split(",")[0]}
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  disabled={!locationQuestion.trim() || busyQuery}
+                  aria-label="Send"
+                  className="h-9 w-9 rounded-[7px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  <ArrowUp size={15} />
+                </button>
+              </form>
+            </>
+          ) : (
+            <div className="p-4 grid grid-cols-2 gap-1.5 content-start overflow-y-auto">
+              {selectableAtlas.map((loc) => (
                 <button
                   key={loc.id}
                   type="button"
-                  onClick={() => {
-                    setOmniboxInput("");
-                    setOmniboxFocused(false);
-                    handleSelectLocationOnGlobe(loc);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-[8px] flex items-center justify-between gap-2 text-left text-xs font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
+                  onClick={() =>
+                    send({ type: "SELECT_LOCATION", locationId: loc.id })
+                  }
+                  className="px-3 py-2 rounded-[8px] border border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] flex items-center justify-between gap-1.5 cursor-pointer"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <MapPin size={13} className="text-[#0B4F3A] shrink-0" />
-                    <span className="truncate">{loc.name}</span>
-                  </span>
-                  <span className="font-mono-code text-[11px] text-[#3D3C38] shrink-0">
+                  <span className="truncate">{loc.name.split(",")[0]}</span>
+                  <span className="font-mono-code text-[11px] text-[#90A8BC]">
                     {loc.code}
                   </span>
                 </button>
               ))}
             </div>
           )}
+        </SpatialPanelHost>
+      )}
 
+      {/* Projects & Saved Chats Panel */}
+      {activePanel === "projects" && (
+        <SpatialPanelHost
+          title="Projects & Chats"
+          icon={<FolderOpen size={15} />}
+          placement={panelPlacement}
+          onFlip={() =>
+            send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
+          }
+          onClose={() => send({ type: "CLOSE_PANEL" })}
+        >
+          <ProjectChatDrawer
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            shareCopied={shareCopied}
+            onStartNew={handleStartNewGuide}
+            onOpenSession={handleOpenSavedSession}
+            onDeleteSession={handleDeleteSession}
+            onCopyShareBrief={handleCopyShareBrief}
+            onOpenOntology={() => {
+              setSourcesTab("sources");
+              send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
+            }}
+          />
+        </SpatialPanelHost>
+      )}
+
+      {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}
+      {workspace === "globe" && activePanel === "none" && !walkActive && (
+        <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30">
           <form
-            onSubmit={handleSubmitOmnibox}
-            className="rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[3px_3px_0_rgba(17,17,16,0.18)] p-1.5 flex items-center gap-1.5"
+            onSubmit={handleSubmitAsk}
+            className="rounded-[10px] spatial-glass p-1.5 flex items-center gap-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.65)] focus-within:border-[#00F59B]/55"
           >
-            <Search size={16} className="text-[#3D3C38] ml-1.5 shrink-0" />
+            <Search size={16} className="text-[#90A8BC] ml-1.5 shrink-0" />
             <div className="relative flex-1 min-w-0">
               <input
                 id="bottom-ask-input"
-                value={omniboxInput}
-                onFocus={() => setOmniboxFocused(true)}
-                onChange={(e) => {
-                  setOmniboxInput(e.target.value);
-                  setOmniboxFocused(true);
-                }}
+                value={askInput}
+                onChange={(e) => setAskInput(e.target.value)}
                 placeholder=" "
                 aria-label="Ask"
-                className="peer w-full h-10 bg-transparent px-1.5 text-sm text-[#111110] outline-none"
+                className="peer w-full h-10 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
               />
               <label
                 htmlFor="bottom-ask-input"
-                className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#3D3C38] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-full"
+                className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-full"
               >
-                Ask or search
+                Ask about any product, materials, or trade route
               </label>
             </div>
-            <Button
+            <button
               type="submit"
-              variant="brand"
-              size="icon"
-              disabled={!omniboxInput.trim() || busyQuery}
+              disabled={!askInput.trim() || busyQuery}
               aria-label="Send"
-              className="h-10 w-10 shrink-0"
+              className="h-10 w-10 rounded-[8px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
             >
               <ArrowUp size={16} />
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={walkLoading}
-              onClick={handleStartWalk}
-              className="h-10 px-3 shrink-0"
-            >
-              <Play size={14} />
-              <span className="hidden sm:inline">
-                {walkLoading ? "Loading" : "Walk"}
-              </span>
-            </Button>
+            </button>
           </form>
         </div>
       )}
 
-      {/* Bottom-Center Graph Walk Player (Active only while Walking) */}
-      {isWalking && (
+      {/* Graph Walk Audio Narration Player (Active only while walking on Globe) */}
+      {workspace === "globe" && walkActive && (
         <GraphWalkBar
           stops={walkStops}
           activeIndex={walkIndex}
@@ -2054,9 +1836,7 @@ export default function App() {
           onPrev={() => {
             const nextIdx = Math.max(0, walkIndex - 1);
             const stop = walkStops[nextIdx];
-            if (stop) {
-              send({ type: "WALK_STEP", index: nextIdx, stopId: stop.id });
-            }
+            if (stop) send({ type: "WALK_STEP", index: nextIdx, stopId: stop.id });
           }}
           onNext={() => {
             const nextIdx = Math.min(
@@ -2064,50 +1844,10 @@ export default function App() {
               walkIndex + 1
             );
             const stop = walkStops[nextIdx];
-            if (stop) {
-              send({ type: "WALK_STEP", index: nextIdx, stopId: stop.id });
-            }
+            if (stop) send({ type: "WALK_STEP", index: nextIdx, stopId: stop.id });
           }}
           onToggleMute={() => send({ type: "TOGGLE_MUTE" })}
           onPauseAndReadFull={handlePauseAndReadFull}
-        />
-      )}
-
-      {/* Draggable Iron Man Holographic Spatial Nodes, Upstream Materials & Live Charts */}
-      {!isFullscreen && (
-        <SpatialHarnessOverlay
-          routeStops={routeStops}
-          products={effectiveProducts}
-          byId={byId}
-          metricsById={metricsById}
-          supplyChain={supplyChainQuery.data ?? null}
-          focusLocationId={focusLocationId}
-          exploded={exploded3d}
-          onToggleExplode={() => setExploded3d((v) => !v)}
-          onFocusLocation={(id) =>
-            send({ type: "FOCUS_LOCATION", locationId: id })
-          }
-          onSelectLocation={handleSelectLocationOnGlobe}
-          onCopyShareBrief={handleCopyShareBrief}
-          shareCopied={shareCopied}
-        />
-      )}
-
-      {/* Project-Grouped Chat Drawer with Cleanup & Shareable Brief */}
-      {overlay === "guides" && (
-        <ProjectChatDrawer
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          shareCopied={shareCopied}
-          onClose={() => send({ type: "CLOSE_OVERLAY" })}
-          onStartNew={handleStartNewGuide}
-          onOpenSession={handleOpenSavedSession}
-          onDeleteSession={handleDeleteSession}
-          onCopyShareBrief={handleCopyShareBrief}
-          onOpenOntology={() => {
-            setSourcesTab("sources");
-            send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
-          }}
         />
       )}
 
@@ -2136,9 +1876,7 @@ export default function App() {
               <OntologyPane
                 data={ontologyQuery.data ?? null}
                 onRefresh={async () => {
-                  await queryClient.invalidateQueries({
-                    queryKey: ["ontology"],
-                  });
+                  await queryClient.invalidateQueries({ queryKey: ["ontology"] });
                 }}
               />
             </TabsContent>
@@ -2147,8 +1885,8 @@ export default function App() {
                 analytics={analyticsQuery.data ?? null}
                 atlas={atlas}
                 onOpenGlobe={() => {
-                  send({ type: "CLOSE_PANEL" });
-                  send({ type: "FOCUS_LOCATION", locationId: null });
+                  send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
+                  send({ type: "CLOSE_OVERLAY" });
                 }}
                 onStartNewChat={() => handleStartNewGuide()}
                 onGoToGraph={() => setSourcesTab("sources")}

@@ -7,24 +7,16 @@ import type {
 } from "../../server/types.js";
 import type { ProductTemplate } from "../../server/catalog.js";
 
-export type AppView =
-  | "explore"
-  | "panel_chat"
-  | "panel_location"
-  | "fullscreen_chat"
-  | "walking";
-
-export type AppOverlay =
-  | "none"
-  | "examples"
-  | "product"
-  | "route"
-  | "analytics"
-  | "guides"
-  | "ontology";
+export type SpatialWorkspace = "globe" | "blueprint" | "graph" | "analytics";
+export type ActivePanel = "none" | "chat" | "location" | "projects";
+export type AppOverlay = "none" | "examples" | "route" | "ontology";
 
 export interface AppMachineContext {
-  view: AppView;
+  workspace: SpatialWorkspace;
+  activePanel: ActivePanel;
+  panelSide: "left" | "right";
+  mobileEdge: "bottom" | "top";
+  chatFullscreen: boolean;
   overlay: AppOverlay;
   selectedProducts: ProductSpec[];
   routeStops: RouteStop[];
@@ -32,6 +24,7 @@ export interface AppMachineContext {
   focusLocationId: string | null;
   selectedLocationId: string | null;
   facts: ClarifyingFacts;
+  walkActive: boolean;
   walkIndex: number;
   walkPlaying: boolean;
   walkMuted: boolean;
@@ -120,16 +113,18 @@ function nextRole(role: RouteStopRole): RouteStopRole {
 }
 
 export type AppMachineEvent =
-  | { type: "TOGGLE_OVERLAY"; overlay: Exclude<AppOverlay, "none"> }
-  | { type: "CLOSE_OVERLAY" }
+  | { type: "SWITCH_WORKSPACE"; workspace: SpatialWorkspace }
+  | { type: "TOGGLE_PANEL"; panel: Exclude<ActivePanel, "none"> }
   | { type: "OPEN_CHAT"; fullscreen?: boolean }
   | { type: "TOGGLE_FULLSCREEN" }
+  | { type: "FLIP_PANEL_SIDE" }
+  | { type: "FLIP_MOBILE_EDGE" }
+  | { type: "CLOSE_PANEL" }
+  | { type: "TOGGLE_OVERLAY"; overlay: Exclude<AppOverlay, "none"> }
+  | { type: "CLOSE_OVERLAY" }
   | { type: "SELECT_LOCATION"; locationId: string }
   | { type: "FOCUS_LOCATION"; locationId: string | null }
-  | { type: "CLOSE_PANEL" }
-  | { type: "TOGGLE_PRODUCT"; template: ProductTemplate }
-  | { type: "ADD_CUSTOM_PRODUCT"; name: string }
-  | { type: "REMOVE_PRODUCT"; id: string }
+  | { type: "LOCATE_ON_GLOBE"; locationId: string }
   | { type: "SET_PRODUCTS"; products: ProductSpec[] }
   | { type: "SET_ROUTE"; stops: RouteStop[] }
   | { type: "ADD_STOP"; id: string }
@@ -143,7 +138,6 @@ export type AppMachineEvent =
       setStops?: RouteStop[];
       setProducts?: ProductSpec[];
       focusLocationId?: string | null;
-      openView?: "panel_chat" | "fullscreen_chat";
     }
   | { type: "SET_FACTS"; facts: ClarifyingFacts }
   | { type: "START_WALK"; firstStopId: string }
@@ -161,11 +155,17 @@ export const appMachine = setup({
     events: {} as AppMachineEvent,
   },
 }).createMachine({
-  id: "globalRiskGuide",
+  id: "spatialResearchOS",
   context: {
-    view: "explore",
+    workspace: "globe",
+    activePanel: "none",
+    panelSide: "left",
+    mobileEdge: "bottom",
+    chatFullscreen: false,
     overlay: "none",
-    selectedProducts: [buildProductSpec(STARTER_PRODUCTS[0], DEFAULT_FACTS.salesChannel)],
+    selectedProducts: [
+      buildProductSpec(STARTER_PRODUCTS[0], DEFAULT_FACTS.salesChannel),
+    ],
     routeStops: [
       { id: "cn", role: "origin" },
       { id: "sg", role: "transit" },
@@ -175,11 +175,62 @@ export const appMachine = setup({
     focusLocationId: null,
     selectedLocationId: null,
     facts: DEFAULT_FACTS,
+    walkActive: false,
     walkIndex: 0,
     walkPlaying: false,
     walkMuted: false,
   },
   on: {
+    SWITCH_WORKSPACE: {
+      actions: assign(({ event }) => ({
+        workspace: event.workspace,
+        overlay: "none",
+        chatFullscreen: false,
+        walkActive: event.workspace === "globe" ? undefined : false,
+        walkPlaying: event.workspace === "globe" ? undefined : false,
+      })),
+    },
+    TOGGLE_PANEL: {
+      actions: assign(({ context, event }) => ({
+        overlay: "none",
+        chatFullscreen: false,
+        activePanel:
+          context.activePanel === event.panel ? "none" : event.panel,
+      })),
+    },
+    OPEN_CHAT: {
+      actions: assign(({ context, event }) => ({
+        overlay: "none",
+        activePanel: "chat",
+        chatFullscreen:
+          event.fullscreen !== undefined
+            ? event.fullscreen
+            : context.chatFullscreen,
+      })),
+    },
+    TOGGLE_FULLSCREEN: {
+      actions: assign(({ context }) => ({
+        overlay: "none",
+        activePanel: "chat",
+        chatFullscreen: !context.chatFullscreen,
+      })),
+    },
+    FLIP_PANEL_SIDE: {
+      actions: assign(({ context }) => ({
+        panelSide: context.panelSide === "left" ? "right" : "left",
+      })),
+    },
+    FLIP_MOBILE_EDGE: {
+      actions: assign(({ context }) => ({
+        mobileEdge: context.mobileEdge === "bottom" ? "top" : "bottom",
+      })),
+    },
+    CLOSE_PANEL: {
+      actions: assign({
+        activePanel: "none",
+        chatFullscreen: false,
+      }),
+    },
     TOGGLE_OVERLAY: {
       actions: assign(({ context, event }) => ({
         overlay: context.overlay === event.overlay ? "none" : event.overlay,
@@ -188,29 +239,11 @@ export const appMachine = setup({
     CLOSE_OVERLAY: {
       actions: assign({ overlay: "none" }),
     },
-    OPEN_CHAT: {
-      actions: assign(({ context, event }) => ({
-        overlay: "none",
-        view: event.fullscreen
-          ? "fullscreen_chat"
-          : context.view === "fullscreen_chat"
-          ? "fullscreen_chat"
-          : "panel_chat",
-      })),
-    },
-    TOGGLE_FULLSCREEN: {
-      actions: assign(({ context }) => ({
-        overlay: "none",
-        view:
-          context.view === "fullscreen_chat"
-            ? "panel_chat"
-            : "fullscreen_chat",
-      })),
-    },
     SELECT_LOCATION: {
       actions: assign(({ event }) => ({
         overlay: "none",
-        view: "panel_location",
+        chatFullscreen: false,
+        activePanel: "location",
         selectedLocationId: event.locationId,
         focusLocationId: event.locationId,
       })),
@@ -220,57 +253,15 @@ export const appMachine = setup({
         focusLocationId: event.locationId,
       })),
     },
-    CLOSE_PANEL: {
-      actions: assign({
-        view: "explore",
+    LOCATE_ON_GLOBE: {
+      actions: assign(({ event }) => ({
+        workspace: "globe",
         overlay: "none",
-      }),
-    },
-    TOGGLE_PRODUCT: {
-      actions: assign(({ context, event }) => {
-        const exists = context.selectedProducts.some(
-          (p) => p.type === event.template.type
-        );
-        const next = exists
-          ? context.selectedProducts.filter((p) => p.type !== event.template.type)
-          : [
-              ...context.selectedProducts,
-              buildProductSpec(event.template, context.facts.salesChannel),
-            ];
-        return {
-          selectedProducts:
-            next.length > 0
-              ? next
-              : [buildProductSpec(event.template, context.facts.salesChannel)],
-        };
-      }),
-    },
-    ADD_CUSTOM_PRODUCT: {
-      actions: assign(({ context, event }) => {
-        const trimmed = event.name.trim();
-        if (!trimmed) return {};
-        return {
-          selectedProducts: [
-            ...context.selectedProducts,
-            {
-              id: `prod-custom-${Date.now()}`,
-              name: trimmed,
-              type: "custom",
-              isStandalone: true,
-              salesChannel: context.facts.salesChannel,
-            },
-          ],
-        };
-      }),
-    },
-    REMOVE_PRODUCT: {
-      actions: assign(({ context, event }) => {
-        const next = context.selectedProducts.filter((p) => p.id !== event.id);
-        return {
-          selectedProducts:
-            next.length > 0 ? next : context.selectedProducts,
-        };
-      }),
+        chatFullscreen: false,
+        selectedLocationId: event.locationId,
+        focusLocationId: event.locationId,
+        activePanel: "location",
+      })),
     },
     SET_PRODUCTS: {
       actions: assign(({ event }) => ({
@@ -313,7 +304,10 @@ export const appMachine = setup({
         const role: RouteStopRole =
           context.routeStops.length === 0 ? "origin" : "sell";
         return {
-          routeStops: dedupeStops([...context.routeStops, { id: event.id, role }]),
+          routeStops: dedupeStops([
+            ...context.routeStops,
+            { id: event.id, role },
+          ]),
           previewStops: null,
         };
       }),
@@ -362,18 +356,18 @@ export const appMachine = setup({
           event.focusLocationId !== undefined
             ? event.focusLocationId
             : context.focusLocationId,
-        view: event.openView ?? context.view,
       })),
     },
     SET_FACTS: {
-      actions: assign(({ event }) => ({
-        facts: event.facts,
-      })),
+      actions: assign(({ event }) => ({ facts: event.facts })),
     },
     START_WALK: {
       actions: assign(({ event }) => ({
+        workspace: "globe",
         overlay: "none",
-        view: "walking",
+        activePanel: "none",
+        chatFullscreen: false,
+        walkActive: true,
         walkIndex: 0,
         walkPlaying: true,
         focusLocationId: event.firstStopId,
@@ -392,15 +386,16 @@ export const appMachine = setup({
     },
     PAUSE_WALK_TO_CHAT: {
       actions: assign(({ event }) => ({
-        view: "panel_chat",
-        overlay: "none",
+        walkActive: false,
         walkPlaying: false,
+        activePanel: "chat",
+        overlay: "none",
         focusLocationId: event.stopId,
       })),
     },
     STOP_WALK: {
       actions: assign({
-        view: "explore",
+        walkActive: false,
         walkPlaying: false,
       }),
     },
@@ -411,7 +406,9 @@ export const appMachine = setup({
     },
     RESET_GUIDE: {
       actions: assign({
-        view: "explore",
+        workspace: "globe",
+        activePanel: "none",
+        chatFullscreen: false,
         overlay: "none",
         selectedProducts: [
           buildProductSpec(STARTER_PRODUCTS[0], DEFAULT_FACTS.salesChannel),
@@ -424,6 +421,7 @@ export const appMachine = setup({
         previewStops: null,
         focusLocationId: null,
         selectedLocationId: null,
+        walkActive: false,
         walkIndex: 0,
         walkPlaying: false,
       }),
@@ -431,9 +429,10 @@ export const appMachine = setup({
     ESC: {
       actions: assign(({ context }) => {
         if (context.overlay !== "none") return { overlay: "none" };
-        if (context.view === "fullscreen_chat") return { view: "panel_chat" };
-        if (context.view !== "explore") {
-          return { view: "explore", walkPlaying: false };
+        if (context.chatFullscreen) return { chatFullscreen: false };
+        if (context.activePanel !== "none") return { activePanel: "none" };
+        if (context.walkActive) {
+          return { walkActive: false, walkPlaying: false };
         }
         return {};
       }),

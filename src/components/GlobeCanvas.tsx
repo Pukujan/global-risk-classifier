@@ -21,7 +21,7 @@ export interface GlobeCanvasProps {
   previewStops?: RouteStop[] | null;
   focusLocationId: string | null;
   metricsById?: Map<string, LocationAnalyticsItem>;
-  exploded?: boolean;
+  shift?: "none" | "left" | "right";
   paused?: boolean;
   onSelectLocation: (loc: JurisdictionSummary) => void;
 }
@@ -356,10 +356,11 @@ export function GlobeCanvas({
   previewStops = null,
   focusLocationId,
   metricsById,
-  exploded = false,
+  shift = "none",
   paused = false,
   onSelectLocation,
 }: GlobeCanvasProps) {
+  const exploded = false;
   const [viewMode, setViewMode] = useState<ViewMode>("3d");
   const [gyroEnabled, setGyroEnabled] = useState(true);
   const [webglReady, setWebglReady] = useState(true);
@@ -1146,7 +1147,13 @@ export function GlobeCanvas({
     <>
       <div
         ref={stageRef}
-        className="fixed inset-0 bg-[#131E29] overflow-hidden select-none"
+        className={`fixed inset-0 bg-[#04080B] overflow-hidden select-none transition-transform duration-500 ease-out ${
+          shift === "left"
+            ? "lg:-translate-x-[190px]"
+            : shift === "right"
+            ? "lg:translate-x-[190px]"
+            : ""
+        }`}
         style={{ touchAction: "none" }}
       >
         <div
@@ -1277,17 +1284,17 @@ export function GlobeCanvas({
         </div>
       </div>
 
-      {/* Bottom-Right Spatial & Gyroscope Control Stack */}
-      <div className="fixed right-4 bottom-4 z-30 flex flex-col gap-1.5">
+      {/* Bottom-Right Dark Spatial Controls */}
+      <div className="fixed right-3.5 bottom-4 z-30 flex flex-col gap-1.5">
         {viewMode === "3d" && (
           <button
             type="button"
             aria-label={gyroEnabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
             onClick={() => setGyroEnabled((v) => !v)}
-            className={`h-[38px] w-[38px] rounded-[8px] border-[1.5px] shadow-[2px_2px_0_rgba(17,17,16,0.14)] flex items-center justify-center cursor-pointer transition-colors ${
+            className={`h-[38px] w-[38px] rounded-[8px] border flex items-center justify-center cursor-pointer transition-colors backdrop-blur-md ${
               gyroEnabled
-                ? "border-[#38BDF8] bg-[#0C2A3E] text-[#38BDF8]"
-                : "border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9]"
+                ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
+                : "border-[#94C5E8]/20 bg-[#081118]/85 text-[#90A8BC] hover:text-[#EBF4FA]"
             }`}
           >
             <Orbit size={16} />
@@ -1297,7 +1304,7 @@ export function GlobeCanvas({
           type="button"
           aria-label="Zoom in"
           onClick={() => handleZoomStep(1)}
-          className="h-[38px] w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] shadow-[2px_2px_0_rgba(17,17,16,0.14)] flex items-center justify-center cursor-pointer transition-colors"
+          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
         >
           <Plus size={16} />
         </button>
@@ -1305,7 +1312,7 @@ export function GlobeCanvas({
           type="button"
           aria-label="Zoom out"
           onClick={() => handleZoomStep(-1)}
-          className="h-[38px] w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] shadow-[2px_2px_0_rgba(17,17,16,0.14)] flex items-center justify-center cursor-pointer transition-colors"
+          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
         >
           <Minus size={16} />
         </button>
@@ -1314,7 +1321,7 @@ export function GlobeCanvas({
           aria-label={viewMode === "3d" ? "Switch to 2D map" : "Switch to 3D globe"}
           disabled={viewMode === "2d" && !webglReady}
           onClick={() => setViewMode((m) => (m === "3d" ? "2d" : "3d"))}
-          className="h-[38px] w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] shadow-[2px_2px_0_rgba(17,17,16,0.14)] font-mono-code text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors disabled:opacity-45"
+          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md font-mono-code text-[11px] font-semibold flex items-center justify-center cursor-pointer transition-colors disabled:opacity-45"
         >
           {viewMode === "3d" ? "2D" : "3D"}
         </button>
@@ -1322,7 +1329,7 @@ export function GlobeCanvas({
           type="button"
           aria-label="Reset globe view"
           onClick={handleResetView}
-          className="h-[38px] w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] shadow-[2px_2px_0_rgba(17,17,16,0.14)] flex items-center justify-center cursor-pointer transition-colors"
+          className="h-[38px] w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]/50 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
         >
           <RotateCcw size={15} />
         </button>

@@ -5,7 +5,7 @@ function renderInline(text: string): React.ReactNode[] {
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**")) {
       return (
-        <strong key={idx} className="font-semibold text-[#111110]">
+        <strong key={idx} className="font-semibold text-[#EBF4FA]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -14,7 +14,7 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="font-mono-code px-1.5 py-0.5 rounded-[6px] bg-[#F1EFE9] text-[#111110] text-xs border border-[#111110]/18"
+          className="font-mono-code px-1.5 py-0.5 rounded-[6px] bg-[#0D1924] text-[#00F59B] text-xs border border-[#00F59B]/25"
         >
           {part.slice(1, -1)}
         </code>
@@ -27,7 +27,7 @@ function renderInline(text: string): React.ReactNode[] {
       !part.startsWith("**")
     ) {
       return (
-        <em key={idx} className="italic text-[#111110]">
+        <em key={idx} className="italic text-[#EBF4FA]">
           {part.slice(1, -1)}
         </em>
       );
@@ -78,10 +78,10 @@ export function RichAnswerText({
       blocks.push(
         <ol
           key={`ol-${keyBase}`}
-          className="my-1.5 pl-5 grid gap-1.5 list-decimal text-[#3D3C38]"
+          className="my-1.5 pl-5 grid gap-1.5 list-decimal text-[#BDD0E0]"
         >
           {listItems.map((item, i) => (
-            <li key={i} className="text-[15.5px] leading-[1.7]">
+            <li key={i} className="text-[14.5px] leading-[1.68]">
               {renderInline(item)}
             </li>
           ))}
@@ -91,10 +91,10 @@ export function RichAnswerText({
       blocks.push(
         <ul
           key={`ul-${keyBase}`}
-          className="my-1.5 pl-5 grid gap-1.5 list-disc text-[#3D3C38]"
+          className="my-1.5 pl-5 grid gap-1.5 list-disc text-[#BDD0E0]"
         >
           {listItems.map((item, i) => (
-            <li key={i} className="text-[15.5px] leading-[1.7]">
+            <li key={i} className="text-[14.5px] leading-[1.68]">
               {renderInline(item)}
             </li>
           ))}
@@ -133,31 +133,31 @@ export function RichAnswerText({
       blocks.push(
         <div
           key={`tbl-${idx}`}
-          className="my-2 rounded-[10px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] shadow-[2px_2px_0_rgba(17,17,16,0.10)] overflow-x-auto"
+          className="my-2 rounded-[10px] border border-[#94C5E8]/20 bg-[#0D1924]/85 overflow-x-auto"
         >
-          <table className="w-full border-collapse text-left text-sm">
+          <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="bg-[#F1EFE9] border-b-[1.5px] border-[#111110]/18">
+              <tr className="bg-[#081118] border-b border-[#94C5E8]/18">
                 {headers.map((cell, ci) => (
                   <th
                     key={ci}
-                    className="px-3.5 py-2.5 font-semibold text-[#111110] whitespace-nowrap"
+                    className="px-3 py-2 font-semibold text-[#EBF4FA] whitespace-nowrap"
                   >
                     {renderInline(cell)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#111110]/12">
+            <tbody className="divide-y divide-[#94C5E8]/12">
               {rows.map((row, ri) => (
                 <tr key={ri} className="align-top">
                   {headers.map((_, ci) => (
                     <td
                       key={ci}
-                      className={`px-3.5 py-2.5 leading-relaxed ${
+                      className={`px-3 py-2 leading-relaxed ${
                         ci === 0
-                          ? "font-semibold text-[#111110] bg-[#FAF9F6]/60 min-w-[130px]"
-                          : "text-[#3D3C38] min-w-[160px]"
+                          ? "font-semibold text-[#EBF4FA] bg-[#081118]/45 min-w-[120px]"
+                          : "text-[#BDD0E0] min-w-[140px]"
                       }`}
                     >
                       {renderInline(row[ci] ?? "")}
@@ -178,7 +178,7 @@ export function RichAnswerText({
     if (/^[-*_]{3,}$/.test(line)) {
       flushList(idx);
       blocks.push(
-        <hr key={`hr-${idx}`} className="my-2 border-0 border-t border-[#111110]/15" />
+        <hr key={`hr-${idx}`} className="my-2 border-0 border-t border-[#94C5E8]/15" />
       );
       idx += 1;
       continue;
@@ -191,7 +191,7 @@ export function RichAnswerText({
       blocks.push(
         <h3
           key={`h-${idx}`}
-          className="font-serif-display text-[26px] leading-[1.15] text-[#111110] mt-2 first:mt-0 mb-0.5"
+          className="font-serif-display text-[24px] leading-[1.16] text-[#EBF4FA] mt-2 first:mt-0 mb-0.5"
         >
           {renderInline(headingText)}
         </h3>
@@ -206,7 +206,7 @@ export function RichAnswerText({
       blocks.push(
         <blockquote
           key={`bq-${idx}`}
-          className="my-1.5 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#F1EFE9] px-4 py-2.5 text-[15px] text-[#111110]"
+          className="my-1.5 rounded-[8px] border border-[#38BDF8]/25 bg-[#0D1924]/80 px-3.5 py-2.5 text-[14px] text-[#EBF4FA]"
         >
           {renderInline(line.slice(2))}
         </blockquote>
@@ -234,7 +234,7 @@ export function RichAnswerText({
 
     flushList(idx);
     blocks.push(
-      <p key={`p-${idx}`} className="m-0 text-[15.5px] text-[#3D3C38] leading-[1.72]">
+      <p key={`p-${idx}`} className="m-0 text-[14.5px] text-[#BDD0E0] leading-[1.7]">
         {renderInline(line)}
       </p>
     );
@@ -254,7 +254,7 @@ export function RichAnswerText({
               href={src.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2 hover:text-[#083D2C]"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
             >
               <span>{src.title}</span>
               <ExternalLink size={11} />

@@ -1,0 +1,308 @@
+import { memo, useState, type ReactNode } from "react";
+import {
+  ArrowLeftRight,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  X,
+} from "lucide-react";
+
+export const ORBIT_ACCENT = "#00F59B";
+export const ORBIT_CYAN = "#38BDF8";
+export const ORBIT_WARN = "#F59E0B";
+export const ORBIT_DANGER = "#F87171";
+export const ORBIT_NEUTRAL = "#7C8E9E";
+
+export type PanelPlacement = "left" | "right" | "top" | "bottom";
+
+export const MetricGauge = memo(function MetricGauge({
+  value,
+  max = 100,
+  label,
+  sub,
+  tone = "accent",
+  size = 94,
+  thickness = 7,
+}: {
+  value: number;
+  max?: number;
+  label: string;
+  sub?: string;
+  tone?: "accent" | "cyan" | "warn" | "danger" | "neutral";
+  size?: number;
+  thickness?: number;
+}) {
+  const pct = Math.max(0, Math.min(100, (value / Math.max(1, max)) * 100));
+  const radius = (size - thickness) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const color =
+    tone === "accent"
+      ? ORBIT_ACCENT
+      : tone === "cyan"
+      ? ORBIT_CYAN
+      : tone === "warn"
+      ? ORBIT_WARN
+      : tone === "danger"
+      ? ORBIT_DANGER
+      : ORBIT_NEUTRAL;
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} className="-rotate-90">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="rgba(148, 197, 232, 0.14)"
+            strokeWidth={thickness}
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={thickness}
+            strokeLinecap="round"
+            strokeDasharray={`${(circumference * pct) / 100} ${circumference}`}
+            style={{
+              filter: `drop-shadow(0 0 6px ${color}66)`,
+              transition: "stroke-dasharray 500ms cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="font-mono-code text-base font-semibold text-[#EBF4FA] leading-none">
+            {Math.round(value)}
+            {max === 100 ? "" : ""}
+          </span>
+          {sub && (
+            <span className="mt-1 font-mono-code text-[10px] text-[#90A8BC] leading-none">
+              {sub}
+            </span>
+          )}
+        </div>
+      </div>
+      <span className="mt-1.5 text-[11px] font-medium text-[#90A8BC] text-center">
+        {label}
+      </span>
+    </div>
+  );
+});
+
+export const MeterBar = memo(function MeterBar({
+  label,
+  value,
+  max = 100,
+  detail,
+  tone = "cyan",
+  onClick,
+}: {
+  label: string;
+  value: number;
+  max?: number;
+  detail?: string;
+  tone?: "accent" | "cyan" | "warn" | "danger";
+  onClick?: () => void;
+}) {
+  const pct = Math.max(4, Math.min(100, (value / Math.max(1, max)) * 100));
+  const fill =
+    tone === "accent"
+      ? ORBIT_ACCENT
+      : tone === "warn"
+      ? ORBIT_WARN
+      : tone === "danger"
+      ? ORBIT_DANGER
+      : ORBIT_CYAN;
+
+  const content = (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-medium text-[#EBF4FA] truncate">{label}</span>
+        {detail && (
+          <span className="font-mono-code text-[11px] text-[#90A8BC] shrink-0">
+            {detail}
+          </span>
+        )}
+      </div>
+      <div className="h-2 w-full rounded-[4px] bg-[#04080B] border border-[#94C5E8]/15 overflow-hidden">
+        <div
+          className="h-full rounded-[3px] transition-all duration-500"
+          style={{ width: `${pct}%`, backgroundColor: fill }}
+        />
+      </div>
+    </div>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-full text-left rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/70 hover:border-[#38BDF8]/45 px-3 py-2 cursor-pointer transition-colors"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/60 px-3 py-2">
+      {content}
+    </div>
+  );
+});
+
+export const Readout = memo(function Readout({
+  label,
+  value,
+  accent = false,
+}: {
+  label: string;
+  value: ReactNode;
+  accent?: boolean;
+}) {
+  return (
+    <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/70 px-3 py-2">
+      <div className="text-[11px] text-[#90A8BC] truncate">{label}</div>
+      <div
+        className={`mt-0.5 font-mono-code text-sm font-semibold truncate ${
+          accent ? "text-[#00F59B]" : "text-[#EBF4FA]"
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  );
+});
+
+export const Disclosure = memo(function Disclosure({
+  label = "Details",
+  defaultOpen = false,
+  children,
+}: {
+  label?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="grid gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={`inline-flex w-fit items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+          open
+            ? "border-[#00F59B]/40 bg-[#00F59B]/10 text-[#00F59B]"
+            : "border-[#94C5E8]/20 bg-[#0D1924]/75 text-[#90A8BC] hover:text-[#EBF4FA] hover:border-[#38BDF8]/40"
+        }`}
+      >
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span>{open ? `Hide ${label.toLowerCase()}` : label}</span>
+      </button>
+      {open && (
+        <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 px-3 py-2.5 text-xs leading-relaxed text-[#C2D6E6] fade-slide-in">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const PANEL_SHELL: Record<PanelPlacement, string> = {
+  left: "left-3 top-[64px] bottom-3 w-[480px] max-w-[calc(100vw-24px)] slide-in-left",
+  right: "right-3 top-[64px] bottom-3 w-[480px] max-w-[calc(100vw-24px)] slide-in-right",
+  top: "inset-x-3 top-[62px] h-[min(60vh,500px)] slide-in-top",
+  bottom: "inset-x-3 bottom-3 h-[min(62vh,520px)] slide-in-bottom",
+};
+
+export const SpatialPanelHost = memo(function SpatialPanelHost({
+  title,
+  icon,
+  placement,
+  fullscreen = false,
+  canFullscreen = false,
+  headerExtra,
+  onFlip,
+  onToggleFullscreen,
+  onClose,
+  children,
+}: {
+  title: string;
+  icon: ReactNode;
+  placement: PanelPlacement;
+  fullscreen?: boolean;
+  canFullscreen?: boolean;
+  headerExtra?: ReactNode;
+  onFlip: () => void;
+  onToggleFullscreen?: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const vertical = placement === "top" || placement === "bottom";
+
+  return (
+    <aside
+      aria-label={title}
+      className={
+        fullscreen
+          ? "fixed inset-3 z-50 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden fade-slide-in"
+          : `fixed z-40 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
+      }
+    >
+      <header className="px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/90 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 text-[#00F59B] flex items-center justify-center shrink-0">
+            {icon}
+          </span>
+          <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
+            {title}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {headerExtra}
+          {!fullscreen && (
+            <button
+              type="button"
+              onClick={onFlip}
+              aria-label={vertical ? "Flip panel vertically" : "Flip panel side"}
+              className="h-8 w-8 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/40 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {vertical ? (
+                <ArrowUpDown size={14} />
+              ) : (
+                <ArrowLeftRight size={14} />
+              )}
+            </button>
+          )}
+          {canFullscreen && onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen chat"}
+              className="h-8 w-8 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/40 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Close ${title}`}
+            className="h-8 w-8 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] hover:border-[#38BDF8]/40 flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex flex-col overflow-hidden">{children}</div>
+    </aside>
+  );
+});

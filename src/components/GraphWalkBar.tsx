@@ -40,15 +40,15 @@ export interface GraphWalkBarProps {
 const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
   origin: {
     label: "Made",
-    cls: "bg-[#DBE9F5] text-[#103252] border-[#103252]/25",
+    cls: "bg-[#0C2A3E] text-[#BAE6FD] border-[#38BDF8]/40",
   },
   transit: {
     label: "Transit",
-    cls: "bg-[#F6E4C4] text-[#4F3205] border-[#4F3205]/25",
+    cls: "bg-[#3B2609] text-[#FDE68A] border-[#F59E0B]/40",
   },
   sell: {
     label: "Sell",
-    cls: "bg-[#D7ECE2] text-[#083D2C] border-[#083D2C]/25",
+    cls: "bg-[#0B3328] text-[#A7F3D0] border-[#00F59B]/40",
   },
 };
 
@@ -329,7 +329,7 @@ export function GraphWalkBar({
   return (
     <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 flex flex-col items-center pointer-events-none">
       {activeStop && roleMeta && (
-        <div className="pointer-events-auto w-full sm:w-[440px] max-w-full rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[2px_2px_0_rgba(17,17,16,0.14)] px-3.5 py-2.5 mb-2 fade-slide-in">
+        <div className="pointer-events-auto w-full sm:w-[440px] max-w-full rounded-[10px] spatial-glass px-3.5 py-2.5 mb-2 fade-slide-in">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span
@@ -337,31 +337,31 @@ export function GraphWalkBar({
               >
                 {roleMeta.label}
               </span>
-              <span className="text-[13px] font-semibold text-[#111110] truncate">
+              <span className="text-[13px] font-semibold text-[#EBF4FA] truncate">
                 {activeStop.name}
               </span>
             </div>
-            <span className="font-mono-code text-[11px] text-[#3D3C38] shrink-0">
+            <span className="font-mono-code text-[11px] text-[#90A8BC] shrink-0">
               {activeIndex + 1}/{stops.length}
             </span>
           </div>
 
           <div
             ref={subtitleScrollRef}
-            className="mt-1.5 max-h-[60px] overflow-y-auto text-[13px] leading-[1.48] text-[#3D3C38]"
+            className="mt-1.5 max-h-[60px] overflow-y-auto text-[13px] leading-[1.48] text-[#BDD0E0]"
           >
             {streamedLine}
           </div>
         </div>
       )}
 
-      <div className="pointer-events-auto rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] shadow-[2px_2px_0_rgba(17,17,16,0.14)] px-1.5 sm:px-2 py-1.5 flex items-center gap-1 sm:gap-1.5 max-w-full">
+      <div className="pointer-events-auto rounded-[10px] spatial-glass px-1.5 sm:px-2 py-1.5 flex items-center gap-1 sm:gap-1.5 max-w-full">
         <button
           type="button"
           aria-label="Previous stop"
           disabled={!activeStop || activeIndex <= 0}
           onClick={onPrev}
-          className="h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FFFFFF] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+          className="h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] text-[#EBF4FA] hover:border-[#38BDF8]/50 flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
         >
           <ChevronLeft size={16} />
         </button>
@@ -371,7 +371,7 @@ export function GraphWalkBar({
           aria-label={playing ? "Pause walk" : "Start walk"}
           disabled={loading}
           onClick={activeStop ? onTogglePlay : onStartWalk}
-          className="h-[38px] min-w-[78px] sm:min-w-[92px] px-2.5 sm:px-3 rounded-[8px] border-[1.5px] border-[#0B4F3A] bg-[#0B4F3A] text-[#FAF9F6] hover:bg-[#083D2C] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+          className="h-[38px] min-w-[78px] sm:min-w-[92px] px-2.5 sm:px-3 rounded-[8px] border border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
         >
           {loading ? (
             <Loader2 size={14} className="animate-spin" />
@@ -388,7 +388,7 @@ export function GraphWalkBar({
           aria-label="Next stop"
           disabled={!activeStop || activeIndex >= stops.length - 1}
           onClick={onNext}
-          className="h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FFFFFF] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
+          className="h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] text-[#EBF4FA] hover:border-[#38BDF8]/50 flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0"
         >
           <ChevronRight size={16} />
         </button>
@@ -397,10 +397,10 @@ export function GraphWalkBar({
           type="button"
           aria-label={muted ? "Unmute" : "Mute"}
           onClick={onToggleMute}
-          className={`h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border-[1.5px] flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+          className={`h-[38px] w-[34px] sm:w-[38px] rounded-[8px] border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
             muted
-              ? "border-[#7A2318]/30 bg-[#F8E3DF] text-[#7A2318]"
-              : "border-[#111110]/18 bg-[#FFFFFF] text-[#111110] hover:bg-[#F1EFE9]"
+              ? "border-[#F87171]/40 bg-[#3F1215] text-[#FECACA]"
+              : "border-[#94C5E8]/20 bg-[#0D1924] text-[#EBF4FA] hover:border-[#38BDF8]/50"
           }`}
         >
           {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
@@ -411,7 +411,7 @@ export function GraphWalkBar({
           aria-label="Read full"
           disabled={!activeStop}
           onClick={onPauseAndReadFull}
-          className="h-[38px] px-2 sm:px-3 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FFFFFF] text-[#111110] hover:bg-[#F1EFE9] text-xs font-semibold flex items-center gap-1 sm:gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0 whitespace-nowrap"
+          className="h-[38px] px-2 sm:px-3 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] text-[#EBF4FA] hover:border-[#38BDF8]/50 text-xs font-semibold flex items-center gap-1 sm:gap-1.5 cursor-pointer disabled:opacity-40 disabled:pointer-events-none shrink-0 whitespace-nowrap"
         >
           <BookOpen size={14} />
           <span>Read full</span>
