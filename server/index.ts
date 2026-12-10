@@ -1,4 +1,5 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ override: true });
 import path from "node:path";
 import express from "express";
 import cors from "cors";
@@ -10,6 +11,10 @@ import {
   searchLocations,
 } from "./catalog.js";
 import { runMarketAssessment, type ProgressCallback } from "./researchEngine.js";
+import {
+  buildVisualKnowledgeResponse,
+  normalizeRouteStops,
+} from "./knowledgeGuide.js";
 import {
   OFFICIAL_SOURCE_REGISTRY,
   runPrefetchPipeline,
@@ -429,7 +434,7 @@ app.post("/api/chat/ask", async (req, res) => {
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
   const products = (req.body?.products as ProductSpec[] | undefined) ?? [];
-  const routeStops = (req.body?.routeStops as string[] | undefined) ?? [];
+  const normalizedStops = normalizeRouteStops(req.body?.routeStops);
   const facts = (req.body?.facts as ClarifyingFacts | undefined) ?? {
     isStandalone: true,
     isRefurbished: false,
@@ -447,7 +452,7 @@ app.post("/api/chat/ask", async (req, res) => {
     return;
   }
 
-  const effectiveStops = routeStops.length > 0 ? routeStops : ["nyc"];
+  const effectiveIds = normalizedStops.map((s) => s.id);
   const effectiveProducts: ProductSpec[] =
     products.length > 0
       ? products
@@ -463,9 +468,9 @@ app.post("/api/chat/ask", async (req, res) => {
         ];
 
   const coveredIds = new Set(reports.map((r) => r.jurisdictionId));
-  const missingStops = effectiveStops.filter((id) => !coveredIds.has(id));
+  const missingStops = effectiveIds.filter((id) => !coveredIds.has(id));
   if (missingStops.length > 0 || reports.length === 0) {
-    const assessTarget = reports.length === 0 ? effectiveStops : missingStops;
+    const assessTarget = reports.length === 0 ? effectiveIds : missingStops;
     const assessed = await runMarketAssessment({
       sessionId: sessionId || `tmp_${Date.now()}`,
       product: effectiveProducts[0],
@@ -474,67 +479,49 @@ app.post("/api/chat/ask", async (req, res) => {
     });
     const merged = new Map(reports.map((r) => [r.jurisdictionId, r]));
     for (const r of assessed.reports) merged.set(r.jurisdictionId, r);
-    reports = effectiveStops
+    reports = effectiveIds
       .map((id) => merged.get(id))
       .filter((r): r is import("./types.js").MarketAssessmentReport => Boolean(r));
   }
 
-  const routeChainText = effectiveStops
-    .map((id, idx) => {
-      const role =
-        idx === 0
-          ? "Origin"
-          : idx === effectiveStops.length - 1
-          ? "Final Market"
-          : `Stop ${idx + 1} (Transit / Intermediate)`;
-      const name =
-        JURISDICTION_ATLAS.find((j) => j.id === id)?.name ??
-        reports.find((r) => r.jurisdictionId === id)?.jurisdictionName ??
-        id;
-      return `${idx + 1}. ${name} [${role}]`;
-    })
-    .join(" -> ");
+  const baseline = buildVisualKnowledgeResponse({
+    question,
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports,
+    facts,
+  });
 
-  const rulesContext = reports
-    .map((rep, idx) => {
-      const checksText =
-        rep.activeChecks.length > 0
-          ? rep.activeChecks
-              .map(
-                (c) =>
-                  `  - ${c.title} (Standard: ${c.requiredStandardCode ?? "N/A"}, Status: ${c.outcome}): ${c.reason} [Source: ${c.sourceTitle} | ${c.sourceUrl}]`
-              )
+  const routeRoleContext = baseline.roleStops
+    .map((s, idx) => {
+      const ruleLines =
+        s.rules.length > 0
+          ? s.rules
+              .map((r) => `  - ${r.title} (${r.code}): ${r.whatItIs} [${r.sourceTitle}]`)
               .join("\n")
-          : "  - No mandatory active checklist rules triggered; open-ended preview sources below.";
-      const sourcesText = rep.sources
-        .slice(0, 3)
-        .map((s) => `  * ${s.title}: ${s.url}`)
-        .join("\n");
-      const upcomingText =
-        rep.upcomingProposals.length > 0
-          ? rep.upcomingProposals
-              .map((p) => `  ~ Pending/Upcoming: ${p.title} (${p.summary}) [${p.sourceUrl}]`)
-              .join("\n")
-          : "";
-      return `Stop ${idx + 1}: ${rep.jurisdictionName}\nSummary: ${rep.summary}\nActive Rules:\n${checksText}${upcomingText ? `\nUpcoming:\n${upcomingText}` : ""}\nSources:\n${sourcesText}`;
+          : s.coverage === "unreviewed"
+          ? "  - No product-specific retail rules reviewed in our database yet for this place."
+          : "  - Standard export/transit handling applies (no domestic retail rules triggered for this role).";
+      return `Stop ${idx + 1}: ${s.name} — Role: ${s.roleLabel}\nContext: ${s.summary}\nRelevant rules:\n${ruleLines}`;
     })
     .join("\n\n");
 
   const systemPrompt = [
-    "You are an expert, helpful human-friendly global trade & product compliance guide.",
-    "The user has configured:",
-    `- Products: ${effectiveProducts.map((p) => `${p.name} (${p.type}${p.modelNumber ? `, model ${p.modelNumber}` : ""})`).join("; ")}`,
-    `- Selling channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}, As of: ${facts.asOfDate}`,
-    `- Ordered multi-hop route: ${routeChainText}`,
+    "You are a calm, deeply knowledgeable global trade and product regulations guide.",
+    "The user has set up:",
+    `- Product(s): ${effectiveProducts.map((p) => p.name).join(", ")}`,
+    `- Sales channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}`,
     "",
-    "Verified official compliance facts for every stop on this route:",
-    rulesContext,
+    "Stops and their exact roles (respect every role strictly!):",
+    routeRoleContext,
     "",
-    "Response instructions:",
-    "1. Directly and thoroughly answer ONLY what the user actually asked. Do NOT give unsolicited warnings or lecture them about next steps unless they ask what to do next.",
-    "2. If the user asks 'explain', 'explain pls', or 'explain in more details', give a crystal-clear, well-structured explanation in plain human English using markdown headings and bullet points—covering what the rule/permit/standard actually regulates, why it applies to their product(s) and stops, practical real-world requirements (e.g., export controls, lab testing, customs/transit screening across multi-hop stops), and citing the exact official document names.",
-    "3. Use the conversation history faithfully so follow-ups like 'explain in more details' go genuinely deeper instead of repeating earlier sentences.",
-    "4. Never invent fake laws or fake URLs. Only cite verified facts or clearly distinguish general regulatory background from the verified database items above.",
+    "How to write your answer:",
+    "1. Answer ONLY what the user asked, in warm, calm, well-explained human prose (short readable paragraphs, easy to scan, low cognitive load).",
+    "2. Never drop cryptic shorthand or unexplained acronyms (like CCC, LMT, FEFTA, UL 2849, EAR). Whenever you mention a standard or law, explain plainly what it actually regulates in everyday words.",
+    "3. Pure knowledge only: NEVER check or ask whether the user already has certificates or licenses, NEVER say 'No verified certificate attached', '0 of X checks verified', or 'Blocking item', and NEVER add unsolicited 'Next steps' or action advice unless the user explicitly asks what to do next.",
+    "4. Respect each stop's role strictly: 'Made here' only involves export controls and international shipping safety (not domestic store-shelf laws like China CCC unless they sell locally); 'Transit' only involves bonded transit or strategic-goods transshipment (not local retail rules); 'Sell here' involves local import and retail rules (and if a place isn't reviewed in our database yet, say so honestly while sharing helpful general context).",
+    "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
+    "6. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
   ].join("\n");
 
   const recentHistory = history.slice(-8).map((m) => ({
@@ -552,7 +539,7 @@ app.post("/api/chat/ask", async (req, res) => {
   let modelUsed = "grounded-fallback";
   let provider = "deterministic-fallback";
 
-  // 1. Primary: User-requested InferHub Flash chain (DeepSeek V4.1 Flash SG, GLM 5.3 Flash, MiniMax M3.1 Flash + backups) via Vault
+  // 1. Primary: User-requested InferHub Flash chain via Vault
   const inferhubModels = Array.from(
     new Set([
       cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
@@ -574,8 +561,8 @@ app.post("/api/chat/ask", async (req, res) => {
         body: {
           model: candidateModel,
           messages: llmMessages,
-          temperature: 0.25,
-          max_tokens: 950,
+          temperature: 0.3,
+          max_tokens: 900,
         },
         timeoutMs: 12000,
       });
@@ -591,7 +578,7 @@ app.post("/api/chat/ask", async (req, res) => {
     }
   }
 
-  // 2. Live LLM Failover: Mistral via Vault if InferHub pools are saturated
+  // 2. Live LLM Failover: Mistral via Vault
   if (!answer && cfg.vaultItemMistral) {
     try {
       const r = await octoClient.callViaVaultProxy<{
@@ -602,8 +589,8 @@ app.post("/api/chat/ask", async (req, res) => {
         body: {
           model: "mistral-small-latest",
           messages: llmMessages,
-          temperature: 0.25,
-          max_tokens: 950,
+          temperature: 0.3,
+          max_tokens: 900,
         },
         timeoutMs: 14000,
       });
@@ -614,37 +601,13 @@ app.post("/api/chat/ask", async (req, res) => {
         provider = "mistral-vault";
       }
     } catch {
-      // Fall through to grounded synthesizer
+      // Fall through to grounded knowledge prose
     }
   }
 
-  // 3. Grounded synthesizer fallback if all live AI endpoints time out
+  // 3. Grounded knowledge prose fallback if all live AI endpoints time out
   if (!answer) {
-    answer = reports
-      .map((rep, idx) => {
-        const lines = rep.activeChecks.map(
-          (c) => `- **${c.title}**${c.requiredStandardCode ? ` (${c.requiredStandardCode})` : ""}: ${c.reason}`
-        );
-        return `### Stop ${idx + 1}: ${rep.jurisdictionName}\n${rep.summary}\n${lines.join("\n")}`;
-      })
-      .join("\n\n");
-  }
-
-  const seenUrls = new Set<string>();
-  const sources: Array<{ title: string; url: string }> = [];
-  for (const rep of reports) {
-    for (const c of rep.activeChecks) {
-      if (c.sourceUrl && !seenUrls.has(c.sourceUrl)) {
-        seenUrls.add(c.sourceUrl);
-        sources.push({ title: c.sourceTitle, url: c.sourceUrl });
-      }
-    }
-    for (const s of rep.sources) {
-      if (s.url && !seenUrls.has(s.url)) {
-        seenUrls.add(s.url);
-        sources.push({ title: s.title, url: s.url });
-      }
-    }
+    answer = baseline.prose;
   }
 
   if (sessionId) {
@@ -669,10 +632,13 @@ app.post("/api/chat/ask", async (req, res) => {
 
   res.json({
     answer,
+    visual: baseline.visual,
+    roleStops: baseline.roleStops,
     modelUsed,
     provider,
-    sources: sources.slice(0, 6),
+    sources: baseline.sources.slice(0, 6),
     reports,
+    normalizedStops,
   });
 });
 

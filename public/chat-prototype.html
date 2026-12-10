@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chat Prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --radius: 8px;
+      }
+
+      [data-theme="legora"] {
+        --bg: #faf9f6;
+        --surface: #ffffff;
+        --subtle: #f1efe9;
+        --board: #f6f4ee;
+        --dot: rgba(17, 17, 16, 0.14);
+        --ink: #111110;
+        --ink-2: #3d3c38;
+        --line: rgba(17, 17, 16, 0.18);
+        --shadow: 2px 2px 0 rgba(17, 17, 16, 0.14);
+        --accent: #0b4f3a;
+        --accent-ink: #faf9f6;
+        --origin-bg: #dbe9f5;
+        --origin-ink: #103252;
+        --transit-bg: #f6e4c4;
+        --transit-ink: #4f3205;
+        --sell-bg: #d7ece2;
+        --sell-ink: #083d2c;
+        --user-bg: #eceae2;
+        --user-ink: #111110;
+      }
+
+      [data-theme="obvious"] {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --subtle: #f4f4f1;
+        --board: #fafafa;
+        --dot: rgba(20, 20, 19, 0.14);
+        --ink: #141413;
+        --ink-2: #40403c;
+        --line: rgba(20, 20, 19, 0.18);
+        --shadow: 2px 2px 0 rgba(20, 20, 19, 0.12);
+        --accent: #141413;
+        --accent-ink: #ffffff;
+        --origin-bg: #e1eef9;
+        --origin-ink: #123659;
+        --transit-bg: #f9ead0;
+        --transit-ink: #573604;
+        --sell-bg: #dff1e7;
+        --sell-ink: #0f4531;
+        --user-bg: #f1f1ee;
+        --user-ink: #141413;
+      }
+
+      [data-theme="harvey"] {
+        --bg: #0f0e0d;
+        --surface: #181715;
+        --subtle: #23211e;
+        --board: #141311;
+        --dot: rgba(245, 242, 235, 0.14);
+        --ink: #f5f2eb;
+        --ink-2: #d2ccc0;
+        --line: rgba(245, 242, 235, 0.22);
+        --shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+        --accent: #e6d5b8;
+        --accent-ink: #141210;
+        --origin-bg: #1c2c3d;
+        --origin-ink: #d4e6f8;
+        --transit-bg: #362814;
+        --transit-ink: #f7deb3;
+        --sell-bg: #173026;
+        --sell-ink: #c8eee0;
+        --user-bg: #262421;
+        --user-ink: #f5f2eb;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.65 "Inter", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        transition: background-color 0.25s var(--ease), color 0.25s var(--ease);
+      }
+
+      .serif {
+        font-family: "Instrument Serif", Georgia, serif;
+        font-weight: 400;
+        letter-spacing: -0.015em;
+      }
+
+      .mono {
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+      }
+
+      /* Top Prototype Controls */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .topbar-inner {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 10px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .slab-btn {
+        min-height: 44px;
+        padding: 0 13px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line);
+        background: var(--surface);
+        color: var(--ink);
+        font: 500 13.5px/1 "Inter", sans-serif;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        cursor: pointer;
+        box-shadow: var(--shadow);
+        transition: transform 0.16s var(--ease), background-color 0.2s var(--ease);
+      }
+
+      .slab-btn:active {
+        transform: translate(1px, 1px);
+      }
+
+      .slab-btn.active,
+      .slab-btn.primary {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border-color: var(--accent);
+      }
+
+      .icon-btn {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+      }
+
+      /* Viewport Frame (Desktop vs 390px Phone) */
+      .stage-outer {
+        padding: 20px 16px 40px;
+        display: flex;
+        justify-content: center;
+      }
+
+      .device-frame {
+        width: 100%;
+        max-width: 760px;
+        min-height: 760px;
+        background: var(--bg);
+        border: 1.5px solid var(--line);
+        border-radius: 10px;
+        box-shadow: var(--shadow);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        transition: max-width 0.3s var(--ease);
+      }
+
+      .device-frame.phone {
+        max-width: 390px;
+      }
+
+      /* App Header inside Prototype */
+      .app-head {
+        height: 56px;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--surface);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .app-title {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* Chat Stream */
+      .stream {
+        flex: 1;
+        padding: 20px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        overflow-y: auto;
+      }
+
+      .turn-anim {
+        animation: rise 0.28s var(--ease) both;
+      }
+
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .user-msg {
+        align-self: flex-end;
+        max-width: 86%;
+        padding: 11px 15px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line);
+        background: var(--user-bg);
+        color: var(--user-ink);
+        font-size: 15px;
+        line-height: 1.5;
+      }
+
+      .ai-turn {
+        display: grid;
+        gap: 14px;
+      }
+
+      .ai-prose {
+        display: grid;
+        gap: 10px;
+      }
+
+      .ai-prose h3 {
+        margin: 0;
+        font-size: 26px;
+        line-height: 1.15;
+        color: var(--ink);
+      }
+
+      .ai-prose p {
+        margin: 0;
+        font-size: 15.5px;
+        line-height: 1.7;
+        color: var(--ink-2);
+      }
+
+      .ai-prose strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .code-slab {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--subtle);
+        color: var(--ink);
+        font-size: 12.5px;
+      }
+
+      /* Folded Slab */
+      .folded-bar {
+        padding: 11px 14px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line);
+        background: var(--subtle);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .folded-bar span {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--ink);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* Component 1: Interactive Whiteboard Slab */
+      .wb-card {
+        border-radius: 10px;
+        border: 1.5px solid var(--line);
+        background: var(--board);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .wb-stage {
+        padding: 16px 12px;
+        overflow-x: auto;
+      }
+
+      .wb-svg {
+        width: 100%;
+        min-width: 560px;
+        height: 184px;
+        display: block;
+      }
+
+      .wb-edge {
+        fill: none;
+        stroke: var(--line);
+        stroke-width: 2;
+        stroke-dasharray: 6 5;
+        animation: dashMove 2.4s linear infinite;
+      }
+
+      @keyframes dashMove {
+        to {
+          stroke-dashoffset: -22;
+        }
+      }
+
+      .wb-node {
+        cursor: pointer;
+        transform-box: fill-box;
+        transform-origin: center;
+        transition: transform 0.16s var(--ease);
+      }
+
+      .wb-node:hover {
+        transform: translateY(-2px);
+      }
+
+      .sheet {
+        display: none;
+        padding: 14px 16px;
+        background: var(--surface);
+        border-top: 1.5px solid var(--line);
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .sheet.open {
+        display: flex;
+        animation: rise 0.2s var(--ease) both;
+      }
+
+      /* Component 2: Side-by-Side Comparison Slab */
+      .compare-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+
+      .market-slab {
+        border-radius: 10px;
+        border: 1.5px solid var(--line);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .market-head {
+        width: 100%;
+        min-height: 52px;
+        padding: 12px 14px;
+        border: 0;
+        background: var(--sell-bg);
+        color: var(--sell-ink);
+        font: 600 15px/1.2 "Inter", sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .market-body {
+        padding: 14px;
+        display: grid;
+        gap: 10px;
+        font-size: 14px;
+        color: var(--ink-2);
+      }
+
+      /* Component 3: System Diagram Slab */
+      .anatomy-card {
+        border-radius: 10px;
+        border: 1.5px solid var(--line);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        padding: 16px;
+        display: grid;
+        gap: 12px;
+      }
+
+      .parts-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+
+      .part-slab {
+        min-height: 68px;
+        padding: 10px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line);
+        background: var(--subtle);
+        color: var(--ink);
+        font: 600 13.5px/1.3 "Inter", sans-serif;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .part-slab.selected {
+        background: var(--sell-bg);
+        color: var(--sell-ink);
+      }
+
+      /* Component 4: Branch Toggle Slab */
+      .branch-card {
+        border-radius: 10px;
+        border: 1.5px solid var(--line);
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        padding: 16px;
+        display: grid;
+        gap: 14px;
+      }
+
+      .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      /* Bottom Composer */
+      .composer {
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+        background: var(--surface);
+        display: grid;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .quick-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .input-row {
+        display: flex;
+        gap: 8px;
+      }
+
+      .input-box {
+        flex: 1;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line);
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1 "Inter", sans-serif;
+        outline: none;
+      }
+
+      .input-box:focus {
+        border-color: var(--accent);
+      }
+
+      .src-link {
+        color: var(--ink);
+        font-size: 13.5px;
+        font-weight: 500;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+    </style>
+  </head>
+  <body data-theme="legora">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="group" role="tablist" aria-label="Theme">
+          <button class="slab-btn active" data-theme-btn="legora" type="button">Legora</button>
+          <button class="slab-btn" data-theme-btn="obvious" type="button">Obvious</button>
+          <button class="slab-btn" data-theme-btn="harvey" type="button">Harvey</button>
+        </div>
+
+        <div class="group" aria-label="Viewport">
+          <button class="slab-btn active" id="view-phone" type="button">390px</button>
+          <button class="slab-btn" id="view-desktop" type="button">Desktop</button>
+          <a class="slab-btn icon-btn" href="/moodboard.html" aria-label="Brand board">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <div class="stage-outer">
+      <div class="device-frame phone" id="device-frame">
+        <div class="app-head">
+          <span class="app-title">Global Risk Guide</span>
+          <button class="slab-btn icon-btn" id="reset-btn" type="button" aria-label="Reset">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="stream" id="stream"></div>
+
+        <div class="composer">
+          <div class="quick-row" id="scenario-btns">
+            <button class="slab-btn active" data-scene="route" type="button">Route board</button>
+            <button class="slab-btn" data-scene="compare" type="button">Compare</button>
+            <button class="slab-btn" data-scene="explain" type="button">Explain UL 2849</button>
+            <button class="slab-btn" data-scene="channel" type="button">Online vs B2B</button>
+          </div>
+          <form class="input-row" id="chat-form">
+            <input class="input-box" id="chat-input" aria-label="Ask" />
+            <button class="slab-btn icon-btn primary" type="submit" aria-label="Send">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5"></line>
+                <polyline points="5 12 12 5 19 12"></polyline>
+              </svg>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // Theme switching
+      document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.body.setAttribute("data-theme", btn.dataset.themeBtn);
+          document.querySelectorAll("[data-theme-btn]").forEach((b) =>
+            b.classList.toggle("active", b === btn)
+          );
+        });
+      });
+
+      // Phone / Desktop toggle
+      const frame = document.getElementById("device-frame");
+      const phoneBtn = document.getElementById("view-phone");
+      const deskBtn = document.getElementById("view-desktop");
+      phoneBtn.addEventListener("click", () => {
+        frame.classList.add("phone");
+        phoneBtn.classList.add("active");
+        deskBtn.classList.remove("active");
+      });
+      deskBtn.addEventListener("click", () => {
+        frame.classList.remove("phone");
+        deskBtn.classList.add("active");
+        phoneBtn.classList.remove("active");
+      });
+
+      // Chat Scenarios
+      const SCENES = {
+        route: {
+          user: "What rules apply from China through Singapore to New York?",
+          title: "Route whiteboard",
+          renderBody: (id) => `
+            <div class="ai-prose">
+              <h3 class="serif">Three stops, three different jobs</h3>
+              <p>
+                Because the e-bike is only <strong>made in China</strong> for export, Chinese domestic retail certification does not apply. International carriers require the United Nations lithium-battery transport test <span class="code-slab mono">UN 38.3</span> before air or sea shipment.
+              </p>
+              <p>
+                <strong>Singapore</strong> is a bonded transit stop, so local retail rules stay off. Full store-shelf safety laws start only when you sell in <strong>New York City</strong>.
+              </p>
+            </div>
+            <div class="wb-card">
+              <div class="wb-stage">
+                <svg class="wb-svg" viewBox="0 0 640 184">
+                  <defs>
+                    <pattern id="dots-${id}" width="20" height="20" patternUnits="userSpaceOnUse">
+                      <circle cx="2" cy="2" r="1" fill="var(--dot)" />
+                    </pattern>
+                  </defs>
+                  <rect width="640" height="184" fill="url(#dots-${id})" />
+                  <path class="wb-edge" d="M 164 92 C 194 92, 198 92, 228 92" />
+                  <path class="wb-edge" d="M 380 92 C 410 92, 414 92, 444 92" />
+                  <g class="wb-node" data-wb="cn">
+                    <rect x="12" y="54" width="152" height="76" rx="8" fill="var(--origin-bg)" stroke="var(--line)" stroke-width="1.5" />
+                    <text x="26" y="84" font-size="15" font-weight="600" fill="var(--origin-ink)">China</text>
+                    <text x="26" y="108" font-size="12" font-weight="500" fill="var(--origin-ink)" font-family="JetBrains Mono, monospace">Made · UN 38.3</text>
+                  </g>
+                  <g class="wb-node" data-wb="sg">
+                    <rect x="228" y="54" width="152" height="76" rx="8" fill="var(--transit-bg)" stroke="var(--line)" stroke-width="1.5" />
+                    <text x="242" y="84" font-size="15" font-weight="600" fill="var(--transit-ink)">Singapore</text>
+                    <text x="242" y="108" font-size="12" font-weight="500" fill="var(--transit-ink)">Transit</text>
+                  </g>
+                  <g class="wb-node" data-wb="nyc">
+                    <rect x="444" y="54" width="184" height="76" rx="8" fill="var(--sell-bg)" stroke="var(--line)" stroke-width="1.5" />
+                    <text x="458" y="84" font-size="15" font-weight="600" fill="var(--sell-ink)">New York City</text>
+                    <text x="458" y="108" font-size="12" font-weight="500" fill="var(--sell-ink)" font-family="JetBrains Mono, monospace">Sell · UL 2849</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="sheet" data-sheet="${id}">
+                <p style="margin:0;font-size:14.5px;color:var(--ink);" data-sheet-text="${id}"></p>
+                <button class="slab-btn icon-btn" data-close-sheet="${id}" type="button" aria-label="Close">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+          `,
+          bind: (root, id) => {
+            const copy = {
+              cn: "Made in China for export: domestic Chinese retail CCC does not apply. Carriers require UN 38.3 battery transport testing and standard export paperwork.",
+              sg: "Bonded transit in Singapore: cargo staying in port does not trigger Singapore domestic retail rules.",
+              nyc: "Sold in New York City: NYC Local Law 39 requires UL 2849 electrical-system testing, alongside New York State General Business Law § 495-a for lithium-ion batteries.",
+            };
+            const sheet = root.querySelector(`[data-sheet="${id}"]`);
+            const text = root.querySelector(`[data-sheet-text="${id}"]`);
+            root.querySelectorAll("[data-wb]").forEach((n) => {
+              n.addEventListener("click", () => {
+                text.textContent = copy[n.dataset.wb];
+                sheet.classList.add("open");
+              });
+            });
+            root.querySelector(`[data-close-sheet="${id}"]`)?.addEventListener("click", () => {
+              sheet.classList.remove("open");
+            });
+          },
+        },
+
+        compare: {
+          user: "Compare selling in Germany vs New York City",
+          title: "Germany vs New York",
+          renderBody: () => `
+            <div class="ai-prose">
+              <h3 class="serif">One European framework vs. layered city and state law</h3>
+              <p>
+                In <strong>Germany</strong>, e-bike batteries fall under the European Union’s unified Batteries Regulation, which focuses on Light Means of Transport conformity, CE marking, and producer registration.
+              </p>
+              <p>
+                In <strong>New York City</strong>, rules stack at two levels: the city requires testing of the complete e-bike electrical system, while New York State governs the lithium-ion battery pack itself.
+              </p>
+            </div>
+            <div class="compare-grid">
+              <div class="market-slab">
+                <button class="market-head" data-acc type="button">
+                  <span>Germany</span>
+                  <span class="mono" style="font-size:12px;">EU 2023/1542</span>
+                </button>
+                <div class="market-body">
+                  <span>European Union Batteries Regulation covering Light Means of Transport batteries, CE conformity, and producer registration.</span>
+                  <a class="src-link" href="https://eur-lex.europa.eu/eli/reg/2023/1542/oj" target="_blank" rel="noreferrer">EUR-Lex Regulation 2023/1542</a>
+                </div>
+              </div>
+              <div class="market-slab">
+                <button class="market-head" data-acc type="button">
+                  <span>New York City</span>
+                  <span class="mono" style="font-size:12px;">UL 2849</span>
+                </button>
+                <div class="market-body">
+                  <span>NYC Local Law 39 requires full e-bike electrical system testing alongside New York State General Business Law § 495-a for lithium-ion batteries.</span>
+                  <a class="src-link" href="https://www.nyc.gov/site/dca/about/micromobility-notices.page" target="_blank" rel="noreferrer">NYC Powered Mobility Rules</a>
+                </div>
+              </div>
+            </div>
+          `,
+          bind: () => {},
+        },
+
+        explain: {
+          user: "Explain UL 2849 in plain English",
+          title: "UL 2849 breakdown",
+          renderBody: (id) => `
+            <div class="ai-prose">
+              <h3 class="serif">Testing the whole bike as one electrical system</h3>
+              <p>
+                Many battery fires happen not because a battery cell is bad on its own, but because a mismatched charger overcharges the pack or a drive controller draws unsafe current.
+              </p>
+              <p>
+                <strong>UL 2849</strong> is a safety standard that tests the <strong>battery, charger, and drive system together</strong> as one paired electrical unit. New York City Local Law 39 requires complete e-bikes sold in the city to meet this system-level standard.
+              </p>
+            </div>
+            <div class="anatomy-card">
+              <div class="parts-row" data-parts="${id}">
+                <button class="part-slab selected" data-part="bat" type="button">
+                  <span>Battery</span>
+                  <span class="mono" style="font-size:11.5px;">Pack</span>
+                </button>
+                <button class="part-slab" data-part="chg" type="button">
+                  <span>Charger</span>
+                  <span class="mono" style="font-size:11.5px;">Input</span>
+                </button>
+                <button class="part-slab" data-part="drv" type="button">
+                  <span>Drive</span>
+                  <span class="mono" style="font-size:11.5px;">Motor</span>
+                </button>
+              </div>
+              <p style="margin:0;font-size:14.5px;color:var(--ink-2);" data-part-copy="${id}">
+                Evaluates thermal protection, overcharge cutoffs, and enclosure safety inside the lithium-ion pack.
+              </p>
+            </div>
+          `,
+          bind: (root, id) => {
+            const notes = {
+              bat: "Evaluates thermal protection, overcharge cutoffs, and enclosure safety inside the lithium-ion pack.",
+              chg: "Confirms the external charger stops charging cleanly at full voltage and prevents electrical shock.",
+              drv: "Checks wiring, controller limits, and motor load so the bike stays within safe electrical bounds.",
+            };
+            const out = root.querySelector(`[data-part-copy="${id}"]`);
+            const btns = root.querySelectorAll(`[data-parts="${id}"] button`);
+            btns.forEach((b) => {
+              b.addEventListener("click", () => {
+                btns.forEach((x) => x.classList.toggle("selected", x === b));
+                out.textContent = notes[b.dataset.part];
+              });
+            });
+          },
+        },
+
+        channel: {
+          user: "What changes if I sell wholesale instead of online?",
+          title: "Online vs wholesale",
+          renderBody: (id) => `
+            <div class="ai-prose">
+              <h3 class="serif">Product safety stays the same; listing rules change</h3>
+              <p>
+                Whether you sell directly online or wholesale to retail shops, core hardware safety standards like <span class="code-slab mono">UL 2849</span> still apply. What changes is <strong>who carries the public listing disclosure</strong> and how storefront rules apply.
+              </p>
+            </div>
+            <div class="branch-card">
+              <div class="seg" data-seg="${id}">
+                <button class="slab-btn primary" data-ch="online" type="button">Online</button>
+                <button class="slab-btn" data-ch="b2b" type="button">Wholesale</button>
+              </div>
+              <p style="margin:0;font-size:14.5px;color:var(--ink-2);" data-ch-copy="${id}">
+                Online listings in New York City must publicly display certification details on the product page, and New Jersey’s 2025 law places specific restrictions on direct online e-bike sales.
+              </p>
+            </div>
+          `,
+          bind: (root, id) => {
+            const notes = {
+              online: "Online listings in New York City must publicly display certification details on the product page, and New Jersey’s 2025 law places specific restrictions on direct online e-bike sales.",
+              b2b: "Wholesale buyers and retail dealers request the lab test reports and model-specific conformity documentation before accepting inventory onto their floor.",
+            };
+            const out = root.querySelector(`[data-ch-copy="${id}"]`);
+            const btns = root.querySelectorAll(`[data-seg="${id}"] button`);
+            btns.forEach((b) => {
+              b.addEventListener("click", () => {
+                btns.forEach((x) => x.classList.toggle("primary", x === b));
+                out.textContent = notes[b.dataset.ch];
+              });
+            });
+          },
+        },
+      };
+
+      const stream = document.getElementById("stream");
+      let turnCounter = 0;
+
+      function foldPreviousTurns() {
+        stream.querySelectorAll(".ai-turn[data-open='true']").forEach((turn) => {
+          turn.dataset.open = "false";
+          const body = turn.querySelector(".turn-body");
+          const bar = turn.querySelector(".folded-bar");
+          if (body && bar) {
+            body.style.display = "none";
+            bar.style.display = "flex";
+          }
+        });
+      }
+
+      function addScene(key, customText) {
+        const scene = SCENES[key] || SCENES.route;
+        foldPreviousTurns();
+        turnCounter += 1;
+        const id = `t${turnCounter}`;
+
+        const userEl = document.createElement("div");
+        userEl.className = "user-msg turn-anim";
+        userEl.textContent = customText || scene.user;
+        stream.appendChild(userEl);
+
+        const aiEl = document.createElement("div");
+        aiEl.className = "ai-turn turn-anim";
+        aiEl.dataset.open = "true";
+        aiEl.innerHTML = `
+          <div class="folded-bar" style="display:none;">
+            <span>${scene.title}</span>
+            <button class="slab-btn" data-reopen type="button" style="min-height:36px;padding:0 12px;">Open</button>
+          </div>
+          <div class="turn-body" style="display:grid;gap:14px;">
+            ${scene.renderBody(id)}
+          </div>
+        `;
+        stream.appendChild(aiEl);
+        scene.bind(aiEl, id);
+
+        aiEl.querySelector("[data-reopen]").addEventListener("click", () => {
+          foldPreviousTurns();
+          aiEl.dataset.open = "true";
+          aiEl.querySelector(".turn-body").style.display = "grid";
+          aiEl.querySelector(".folded-bar").style.display = "none";
+        });
+
+        document.querySelectorAll("[data-scene]").forEach((b) =>
+          b.classList.toggle("active", b.dataset.scene === key)
+        );
+        stream.scrollTop = stream.scrollHeight;
+      }
+
+      document.querySelectorAll("[data-scene]").forEach((btn) => {
+        btn.addEventListener("click", () => addScene(btn.dataset.scene));
+      });
+
+      document.getElementById("reset-btn").addEventListener("click", () => {
+        stream.innerHTML = "";
+        addScene("route");
+      });
+
+      document.getElementById("chat-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = document.getElementById("chat-input");
+        const val = input.value.trim();
+        if (!val) return;
+        input.value = "";
+        const lower = val.toLowerCase();
+        const key =
+          lower.includes("compare") || lower.includes("vs")
+            ? "compare"
+            : lower.includes("wholesale") || lower.includes("b2b") || lower.includes("online")
+            ? "channel"
+            : lower.includes("explain") || lower.includes("ul")
+            ? "explain"
+            : "route";
+        addScene(key, val);
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          document.querySelectorAll(".sheet.open").forEach((s) => s.classList.remove("open"));
+        }
+      });
+
+      addScene("route");
+    </script>
+  </body>
+</html>

@@ -177,3 +177,79 @@ export interface BiEvent {
   metadata: Record<string, unknown>;
   createdAt: string;
 }
+
+export type RouteStopRole = "origin" | "transit" | "sell";
+
+export interface RouteStop {
+  id: string;
+  role: RouteStopRole;
+}
+
+export interface VisualWhiteboardNode {
+  id: string;
+  column: number;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  tone: "origin" | "transit" | "sell" | "rule" | "unreviewed";
+  details: string;
+  sourceTitle?: string;
+  sourceUrl?: string;
+}
+
+export interface VisualWhiteboardEdge {
+  from: string;
+  to: string;
+  label?: string;
+}
+
+export interface VisualStopRule {
+  code: string;
+  title: string;
+  whatItIs: string;
+  sourceTitle: string;
+  sourceUrl: string;
+}
+
+export interface VisualStopSummary {
+  jurisdictionId: string;
+  name: string;
+  role: RouteStopRole;
+  roleLabel: string;
+  summary: string;
+  coverage: "reviewed" | "unreviewed";
+  rules: VisualStopRule[];
+}
+
+export interface VisualBlock {
+  type: "whiteboard" | "comparison" | "anatomy" | "branch";
+  title: string;
+  whiteboard?: {
+    nodes: VisualWhiteboardNode[];
+    edges: VisualWhiteboardEdge[];
+  };
+  comparison?: Array<{
+    name: string;
+    roleLabel: string;
+    code: string;
+    explanation: string;
+    coverage: "reviewed" | "unreviewed";
+    sourceTitle?: string;
+    sourceUrl?: string;
+  }>;
+  anatomy?: {
+    parts: Array<{
+      id: string;
+      label: string;
+      code: string;
+      explanation: string;
+    }>;
+  };
+  branch?: {
+    options: Array<{
+      id: string;
+      label: string;
+      explanation: string;
+    }>;
+  };
+}

@@ -3,18 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   ChevronRight,
+  ExternalLink,
   Globe,
   PanelLeft,
   Plus,
-  Share,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import {
-  ActiveRulesCard,
-  ChannelToggleCard,
-  DynamicComparisonCard,
   FoldedTurnPill,
   InlineRouteGlobeCard,
   ProductPickerWidget,
@@ -22,6 +18,7 @@ import {
   UpcomingLawsCard,
 } from "./components/DynamicGuideCards.js";
 import { RichAnswerText } from "./components/RichAnswerText.js";
+import { VisualBlockView } from "./components/VisualBlocks.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
   AnalyticsDashboard,
@@ -31,7 +28,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -44,10 +40,13 @@ import type {
   MarketAssessmentReport,
   ProductSpec,
   ResearchRunResult,
+  RouteStop,
+  RouteStopRole,
+  VisualBlock,
 } from "../server/types.js";
 import type { ProductTemplate } from "../server/catalog.js";
 
-type FollowUpKind = "rules" | "compare" | "llm" | "channel" | "upcoming";
+type FollowUpKind = "llm" | "upcoming";
 
 interface FollowUpTurn {
   id: string;
@@ -55,7 +54,7 @@ interface FollowUpTurn {
   kind: FollowUpKind;
   reports?: MarketAssessmentReport[];
   answer?: string;
-  modelUsed?: string;
+  visual?: VisualBlock;
   sources?: Array<{ title: string; url: string }>;
   folded?: boolean;
 }
@@ -120,10 +119,50 @@ function buildProductSpec(
   };
 }
 
-function defaultStopsForProduct(type: ProductSpec["type"]): string[] {
-  if (type === "semiconductor") return ["tw", "jp", "ae"];
-  if (type === "ebike") return ["ca", "de"];
-  return ["cn", "nyc"];
+function defaultStopsForProduct(type: ProductSpec["type"]): RouteStop[] {
+  if (type === "semiconductor") {
+    return [
+      { id: "tw", role: "origin" },
+      { id: "jp", role: "transit" },
+      { id: "ae", role: "sell" },
+    ];
+  }
+  if (type === "ebike") {
+    return [
+      { id: "cn", role: "origin" },
+      { id: "sg", role: "transit" },
+      { id: "nyc", role: "sell" },
+    ];
+  }
+  return [
+    { id: "cn", role: "origin" },
+    { id: "nyc", role: "sell" },
+  ];
+}
+
+function nextRole(role: RouteStopRole): RouteStopRole {
+  if (role === "origin") return "transit";
+  if (role === "transit") return "sell";
+  return "origin";
+}
+
+function normalizeSavedLocations(locs: string[]): RouteStop[] {
+  if (!locs || locs.length === 0) {
+    return [
+      { id: "cn", role: "origin" },
+      { id: "nyc", role: "sell" },
+    ];
+  }
+  if (locs.length === 1) return [{ id: locs[0], role: "sell" }];
+  return locs.map((id, idx) => ({
+    id,
+    role:
+      idx === 0
+        ? "origin"
+        : idx === locs.length - 1
+        ? "sell"
+        : "transit",
+  }));
 }
 
 export default function App() {
@@ -136,116 +175,91 @@ export default function App() {
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedProducts, setSelectedProducts] = useState<ProductSpec[]>([]);
-  const [routeStops, setRouteStops] = useState<string[]>(["cn", "nyc"]);
+  const [routeStops, setRouteStops] = useState<RouteStop[]>([
+    { id: "cn", role: "origin" },
+    { id: "sg", role: "transit" },
+    { id: "nyc", role: "sell" },
+  ]);
   const [facts, setFacts] = useState<ClarifyingFacts>(DEFAULT_FACTS);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [globeFolded, setGlobeFolded] = useState(false);
-  const [isLive3D, setIsLive3D] = useState(false);
   const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
-  const [busyQuery, setBusyQuery] = useState(false);
   const [chatInput, setChatInput] = useState("");
-  const [popoverNote, setPopoverNote] = useState(
-    "Save or share this guided check"
-  );
+  const [busyQuery, setBusyQuery] = useState(false);
 
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const popoverBtnRef = useRef<HTMLButtonElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  const healthQuery = useQuery({
-    queryKey: ["health"],
-    queryFn: async () => {
-      const r = await fetch("/api/health");
-      return (await r.json()) as {
-        storageBackend?: string;
-        vaultConfigured?: boolean;
-      };
-    },
-  });
-
-  const locationsQuery = useQuery({
+  const locationsQuery = useQuery<{ atlas: JurisdictionSummary[] }>({
     queryKey: ["locations"],
-    queryFn: async () => {
-      const r = await fetch("/api/locations/search");
-      return (await r.json()) as { atlas: JurisdictionSummary[] };
-    },
+    queryFn: async () => (await fetch("/api/locations/search")).json(),
   });
 
-  const sessionsQuery = useQuery({
+  const sessionsQuery = useQuery<{ sessions: ChatSession[] }>({
     queryKey: ["sessions"],
-    queryFn: async () => {
-      const r = await fetch("/api/sessions");
-      return (await r.json()) as { sessions: ChatSession[] };
-    },
+    queryFn: async () => (await fetch("/api/sessions")).json(),
   });
 
-  const ontologyQuery = useQuery({
+  const ontologyQuery = useQuery<OntologyData>({
     queryKey: ["ontology"],
+    queryFn: async () => (await fetch("/api/ontology")).json(),
     enabled: sourcesModalOpen,
-    queryFn: async () => {
-      const r = await fetch("/api/ontology");
-      return (await r.json()) as OntologyData;
-    },
   });
 
-  const analyticsQuery = useQuery({
+  const analyticsQuery = useQuery<AnalyticsSummaryData>({
     queryKey: ["analytics"],
+    queryFn: async () => (await fetch("/api/analytics/summary")).json(),
     enabled: sourcesModalOpen,
-    queryFn: async () => {
-      const r = await fetch("/api/analytics/summary");
-      return (await r.json()) as AnalyticsSummaryData;
-    },
   });
 
   const createSessionMutation = useMutation({
-    mutationFn: async (title: string = "New guide") => {
+    mutationFn: async (title: string) => {
       const res = await fetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title }),
+        body: JSON.stringify({ title, mode: "guest" }),
       });
-      return (await res.json()) as {
-        session: ChatSession;
-        messages: ChatMessage[];
-      };
+      return (await res.json()) as { session: ChatSession };
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
       setActiveSessionId(data.session.id);
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
   });
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPopoverOpen(false);
+        setSidebarOpen(false);
+      }
+    };
     const onDocClick = (e: MouseEvent) => {
-      const target = e.target as Node;
       if (
         popoverOpen &&
         popoverRef.current &&
-        !popoverRef.current.contains(target) &&
-        popoverBtnRef.current &&
-        !popoverBtnRef.current.contains(target)
+        !popoverRef.current.contains(e.target as Node)
       ) {
         setPopoverOpen(false);
       }
     };
+    document.addEventListener("keydown", onKeyDown);
     document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onDocClick);
+    };
   }, [popoverOpen]);
 
   const atlas = locationsQuery.data?.atlas ?? [];
   const sessions = sessionsQuery.data?.sessions ?? [];
   const byId = useMemo(() => new Map(atlas.map((j) => [j.id, j])), [atlas]);
 
-  const productsLabel = useMemo(() => {
-    if (selectedProducts.length === 0) return "Product";
-    return selectedProducts.map((p) => p.name).join(" + ");
-  }, [selectedProducts]);
-
   const routeLabel = useMemo(() => {
-    if (routeStops.length === 0) return "Select route";
+    if (routeStops.length === 0) return "Route";
     return routeStops
-      .map((id) => byId.get(id)?.name.split(",")[0] ?? id)
+      .map((s) => byId.get(s.id)?.name.split(",")[0] ?? s.id)
       .join(" → ");
   }, [byId, routeStops]);
 
@@ -278,7 +292,7 @@ export default function App() {
   };
 
   const fetchAssessments = async (
-    stops: string[],
+    stops: RouteStop[],
     overrideProducts?: ProductSpec[]
   ): Promise<MarketAssessmentReport[]> => {
     const sid = await ensureSessionId();
@@ -286,7 +300,8 @@ export default function App() {
       overrideProducts ??
       (selectedProducts.length > 0
         ? selectedProducts
-        : [buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel)]);
+        : [buildProductSpec(STARTER_PRODUCTS[0], facts.salesChannel)]);
+    const ids = stops.map((s) => s.id);
     const res = await fetch("/api/research/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -294,7 +309,7 @@ export default function App() {
         sessionId: sid,
         product: list[0],
         facts,
-        jurisdictionIds: stops.length > 0 ? stops : ["nyc"],
+        jurisdictionIds: ids.length > 0 ? ids : ["nyc"],
         asyncStream: false,
       }),
     });
@@ -305,7 +320,11 @@ export default function App() {
   const handleStartNewGuide = () => {
     setActiveSessionId(null);
     setSelectedProducts([]);
-    setRouteStops(["cn", "nyc"]);
+    setRouteStops([
+      { id: "cn", role: "origin" },
+      { id: "sg", role: "transit" },
+      { id: "nyc", role: "sell" },
+    ]);
     setFacts(DEFAULT_FACTS);
     setStep(1);
     setGlobeFolded(false);
@@ -319,25 +338,25 @@ export default function App() {
     setActiveSessionId(s.id);
     setSelectedProducts(s.selectedProduct ? [s.selectedProduct] : []);
     setFacts(s.facts ?? DEFAULT_FACTS);
-    setRouteStops(
-      s.selectedLocations.length > 0 ? s.selectedLocations : ["cn", "nyc"]
-    );
+    setRouteStops(normalizeSavedLocations(s.selectedLocations));
     const r = await fetch(`/api/sessions/${s.id}`);
     const data = (await r.json()) as { messages?: ChatMessage[] };
-    const reportMsg = [...(data.messages ?? [])]
-      .reverse()
-      .find((m) => m.kind === "report");
+    const textMsgs = (data.messages ?? []).filter((m) => m.kind === "text");
     if (s.selectedProduct) {
       setStep(3);
       setGlobeFolded(true);
-      if (reportMsg?.payload) {
-        const res = reportMsg.payload as ResearchRunResult;
+      const lastAssistant = [...textMsgs]
+        .reverse()
+        .find((m) => m.role === "assistant");
+      const lastUser = [...textMsgs].reverse().find((m) => m.role === "user");
+      if (lastAssistant) {
         setFollowUps([
           {
             id: `loaded-${Date.now()}`,
-            userText: "What rules apply today?",
-            kind: "rules",
-            reports: res.reports,
+            userText: lastUser?.content ?? "Saved guide",
+            kind: "llm",
+            answer: lastAssistant.content,
+            folded: false,
           },
         ]);
       } else {
@@ -350,7 +369,6 @@ export default function App() {
     }
   };
 
-  // Multi-product Step 1 toggles + custom item addition
   const handleToggleProductTemplate = (tpl: ProductTemplate) => {
     const exists = selectedProducts.some((p) => p.type === tpl.type);
     const next = exists
@@ -386,18 +404,25 @@ export default function App() {
     const sid = await ensureSessionId();
     await syncSessionPatch(sid, {
       selectedProduct: selectedProducts[0],
-      selectedLocations: routeStops,
-      title: `${selectedProducts[0].name} · ${routeStops.join("→").toUpperCase()}`,
+      selectedLocations: routeStops.map((s) => s.id),
+      title: `${selectedProducts[0].name} — ${routeLabel}`,
     });
   };
 
   const handleToggleStop = (id: string) => {
     setRouteStops((prev) => {
-      if (prev.includes(id)) {
-        return prev.length > 1 ? prev.filter((x) => x !== id) : prev;
+      if (prev.some((s) => s.id === id)) {
+        return prev.length > 1 ? prev.filter((s) => s.id !== id) : prev;
       }
-      return [...prev, id];
+      const role: RouteStopRole = prev.length === 0 ? "origin" : "sell";
+      return [...prev, { id, role }];
     });
+  };
+
+  const handleCycleStopRole = (index: number) => {
+    setRouteStops((prev) =>
+      prev.map((s, i) => (i === index ? { ...s, role: nextRole(s.role) } : s))
+    );
   };
 
   const handleRemoveStopAt = (index: number) => {
@@ -414,17 +439,20 @@ export default function App() {
     setSelectedProducts((prev) =>
       prev.some((p) => p.type === spec.type) ? prev : [...prev, spec]
     );
-    const nextStops = routeStops.includes(loc.id)
+    const nextStops: RouteStop[] = routeStops.some((s) => s.id === loc.id)
       ? routeStops
-      : [...routeStops, loc.id];
+      : [
+          ...routeStops,
+          { id: loc.id, role: routeStops.length === 0 ? "origin" : "sell" },
+        ];
     setRouteStops(nextStops);
     if (step < 2) setStep(2);
 
     const sid = await ensureSessionId();
     await syncSessionPatch(sid, {
       selectedProduct: spec,
-      selectedLocations: nextStops,
-      title: `${spec.name} · ${nextStops.join("→").toUpperCase()}`,
+      selectedLocations: nextStops.map((s) => s.id),
+      title: `${spec.name} — ${loc.name.split(",")[0]}`,
     });
   };
 
@@ -434,11 +462,10 @@ export default function App() {
     scrollToBottom();
   };
 
-  // Query-driven visual & live LLM question handler
   const handleAsk = async (
     kind: FollowUpKind,
     userText: string,
-    overrideStops?: string[],
+    overrideStops?: RouteStop[],
     overrideProducts?: ProductSpec[]
   ) => {
     if (busyQuery) return;
@@ -447,18 +474,16 @@ export default function App() {
     setStep(3);
 
     try {
-      const targetStops =
-        overrideStops ??
-        (kind === "compare" && routeStops.length < 2 ? ["de", "jp"] : routeStops);
+      const targetStops = overrideStops ?? routeStops;
 
-      if (kind === "rules" || kind === "compare" || kind === "upcoming") {
+      if (kind === "upcoming") {
         const reports = await fetchAssessments(targetStops, overrideProducts);
         setFollowUps((prev) => [
           ...prev.map((turn) => ({ ...turn, folded: true })),
           {
             id: `turn_${Date.now()}`,
             userText,
-            kind,
+            kind: "upcoming",
             reports,
             folded: false,
           },
@@ -467,16 +492,6 @@ export default function App() {
         return;
       }
 
-      if (kind === "channel") {
-        setFollowUps((prev) => [
-          ...prev.map((turn) => ({ ...turn, folded: true })),
-          { id: `turn_${Date.now()}`, userText, kind: "channel", folded: false },
-        ]);
-        scrollToBottom();
-        return;
-      }
-
-      // Real live LLM call via POST /api/chat/ask with full conversation memory!
       const sid = await ensureSessionId();
       const cachedReports =
         [...followUps].reverse().find((t) => t.reports?.length)?.reports ?? [];
@@ -484,14 +499,7 @@ export default function App() {
         const out: Array<{ role: "user" | "assistant"; content: string }> = [
           { role: "user", content: t.userText },
         ];
-        if (t.answer) {
-          out.push({ role: "assistant", content: t.answer });
-        } else if (t.reports?.length) {
-          out.push({
-            role: "assistant",
-            content: t.reports.map((r) => `${r.jurisdictionName}: ${r.summary}`).join(" | "),
-          });
-        }
+        if (t.answer) out.push({ role: "assistant", content: t.answer });
         return out;
       });
 
@@ -510,7 +518,7 @@ export default function App() {
       });
       const json = (await res.json()) as {
         answer?: string;
-        modelUsed?: string;
+        visual?: VisualBlock;
         sources?: Array<{ title: string; url: string }>;
         reports?: MarketAssessmentReport[];
       };
@@ -523,8 +531,8 @@ export default function App() {
           kind: "llm",
           answer:
             json.answer ??
-            "Could not reach the live assistant right now. Try again in a moment.",
-          modelUsed: json.modelUsed,
+            "Could not reach the assistant right now. Try again in a moment.",
+          visual: json.visual,
           sources: json.sources,
           reports: json.reports,
           folded: false,
@@ -536,7 +544,6 @@ export default function App() {
     }
   };
 
-  // Bottom Composer Submit
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = chatInput.trim();
@@ -544,8 +551,6 @@ export default function App() {
     setChatInput("");
 
     const lower = q.toLowerCase();
-
-    // Ensure at least one product context exists
     let activeProds = selectedProducts;
     if (activeProds.length === 0) {
       const match =
@@ -560,146 +565,45 @@ export default function App() {
       setSelectedProducts(activeProds);
     }
 
-    // Only use specialized UI widgets when explicitly asked for comparison table or channel toggle;
-    // ALL explanation & general questions go straight to the real live LLM!
-    if (
-      (lower.includes("compare") || /\bvs\b/.test(lower)) &&
-      !lower.includes("explain")
-    ) {
-      const parsed: string[] = [];
-      if (lower.includes("taiwan")) parsed.push("tw");
-      if (lower.includes("china")) parsed.push("cn");
-      if (lower.includes("singapore")) parsed.push("sg");
-      if (lower.includes("germany") || lower.includes("eu")) parsed.push("de");
-      if (lower.includes("japan")) parsed.push("jp");
-      if (lower.includes("nyc") || lower.includes("new york"))
-        parsed.push("nyc");
-      if (lower.includes("uae")) parsed.push("ae");
-      if (lower.includes("california") || lower.includes("ca"))
-        parsed.push("ca");
-      await handleAsk(
-        "compare",
-        q,
-        parsed.length >= 2 ? parsed : undefined,
-        activeProds
-      );
-      return;
-    }
-
-    if (
-      (lower.includes("wholesale") && lower.includes("online")) ||
-      lower === "online vs wholesale?"
-    ) {
-      await handleAsk("channel", q, undefined, activeProds);
-      return;
-    }
-
     await handleAsk("llm", q, undefined, activeProds);
   };
 
+  const primaryType = selectedProducts[0]?.type ?? "ebike";
+
   return (
-    <div className="min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-[#0E0E10] text-[#F4F4F6] overflow-hidden relative">
-      {/* Calm Minimal Top Bar */}
-      <header className="h-14 shrink-0 border-b border-white/[0.07] px-3 sm:px-5 flex items-center justify-between gap-2 bg-[#0E0E10] z-20 relative">
+    <div className="min-h-[100dvh] h-[100dvh] w-full flex flex-col bg-[#FAF9F6] text-[#111110] overflow-hidden relative">
+      {/* Minimal Legora Header */}
+      <header className="h-14 shrink-0 border-b border-[#111110]/15 px-4 flex items-center justify-between gap-2 bg-[#FFFFFF] z-20 relative">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             aria-label="Open menu"
             onClick={() => setSidebarOpen((v) => !v)}
-            className="h-8 w-8 rounded-lg border border-white/[0.08] bg-[#18181B] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+            className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer shrink-0"
           >
-            <PanelLeft size={16} />
+            <PanelLeft size={17} />
           </button>
-          <span className="text-sm font-semibold tracking-tight truncate">
+          <button
+            type="button"
+            onClick={handleStartNewGuide}
+            className="text-base font-semibold tracking-tight text-[#111110] truncate cursor-pointer"
+          >
             Global Risk Guide
-          </span>
-          {step >= 2 && (
-            <span className="hidden sm:inline-flex text-xs px-2.5 py-0.5 rounded-full border border-white/[0.08] bg-[#18181B] text-zinc-400 truncate max-w-[300px]">
-              {routeLabel}
-            </span>
-          )}
+          </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-white/[0.08] bg-[#18181B] text-zinc-400">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isLive3D ? "bg-emerald-400" : "bg-zinc-600"
-              }`}
-            />
-            <span>{isLive3D ? "3D live" : "3D idle"}</span>
-          </span>
-
+        <div className="flex items-center gap-2 relative" ref={popoverRef}>
           <button
             type="button"
-            aria-label="Share route"
-            onClick={() => {
-              setPopoverOpen(true);
-              setPopoverNote("Route link & checklist ready");
-            }}
-            className="h-8 w-8 rounded-full text-zinc-300 hover:bg-[#18181B] hover:text-white flex items-center justify-center cursor-pointer"
-          >
-            <Share size={15} />
-          </button>
-
-          <button
-            ref={popoverBtnRef}
-            type="button"
-            aria-label="Outputs and Sources menu"
+            aria-label="Options"
             onClick={() => setPopoverOpen((v) => !v)}
-            className={`h-8 w-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
-              popoverOpen
-                ? "border-emerald-400/50 bg-[#242426] text-emerald-300"
-                : "border-white/[0.09] bg-[#242426] text-zinc-200 hover:text-white"
-            }`}
+            className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
           >
-            <SlidersHorizontal size={15} />
+            <SlidersHorizontal size={16} />
           </button>
-        </div>
 
-        {/* Minimalist Floating Outputs / Sources Popover */}
-        {popoverOpen && (
-          <div
-            ref={popoverRef}
-            className="absolute right-3 sm:right-5 top-14 w-72 rounded-[20px] border border-white/[0.09] bg-[#242426] p-4 shadow-2xl z-40 grid gap-2.5 fade-slide-in"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-200">
-                Outputs
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setPopoverOpen(false);
-                  handleAsk("compare", "Compare my stops side by side");
-                }}
-                className="h-6 w-6 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
-                aria-label="Create comparison output"
-              >
-                <Plus size={14} />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPopoverOpen(false);
-                handleAsk("rules", "What rules apply today?");
-              }}
-              className="text-left text-xs text-zinc-400 hover:text-zinc-200 pb-2.5 border-b border-white/[0.08] cursor-pointer"
-            >
-              {popoverNote}
-            </button>
-
-            <div className="flex items-center justify-between pt-0.5">
-              <span className="text-xs font-semibold text-zinc-200">
-                Sources
-              </span>
-              <span className="text-[11px] text-emerald-400">
-                {healthQuery.data?.storageBackend ? "Connected" : "Ready"}
-              </span>
-            </div>
-
-            <div className="grid gap-1">
+          {popoverOpen && (
+            <div className="absolute right-0 top-12 w-60 rounded-[10px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] p-2.5 shadow-[3px_3px_0_rgba(17,17,16,0.14)] grid gap-1.5 z-40 fade-slide-in">
               <button
                 type="button"
                 onClick={() => {
@@ -707,31 +611,11 @@ export default function App() {
                   setSourcesTab("sources");
                   setSourcesModalOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  <span>Official gov portals</span>
-                </span>
-                <ChevronRight size={14} className="text-zinc-500" />
+                <span>Sources &amp; Ontology</span>
+                <ChevronRight size={14} className="text-[#3D3C38]" />
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPopoverOpen(false);
-                  setSourcesTab("sources");
-                  setSourcesModalOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-sky-400" />
-                  <span>Live web lookup</span>
-                </span>
-                <ChevronRight size={14} className="text-zinc-500" />
-              </button>
-
               <button
                 type="button"
                 onClick={() => {
@@ -739,161 +623,105 @@ export default function App() {
                   setSourcesTab("charts");
                   setSourcesModalOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-zinc-400" />
-                  <span>Saved knowledge & charts</span>
-                </span>
-                <ChevronRight size={14} className="text-zinc-500" />
+                <span>Analytics</span>
+                <ChevronRight size={14} className="text-[#3D3C38]" />
               </button>
+              <a
+                href="/moodboard.html"
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setPopoverOpen(false)}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#0B4F3A] hover:bg-[#F1EFE9]"
+              >
+                <span>Brand Board</span>
+                <ExternalLink size={14} />
+              </a>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
-      {/* Openable Slide-Over Left Sidebar */}
+      {/* Slide-Over Sessions Drawer */}
       {sidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30"
-          onClick={() => setSidebarOpen(false)}
-          aria-hidden="true"
-        />
-      )}
-      <aside
-        className={`fixed top-0 bottom-0 left-0 w-72 bg-[#141417] border-r border-white/[0.08] z-40 p-3.5 flex flex-col gap-3 transition-transform duration-200 ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"
-        }`}
-        aria-label="Navigation sidebar"
-      >
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-semibold text-zinc-100">
-            Global Risk Guide
-          </span>
-          <button
-            type="button"
-            aria-label="Close menu"
+        <>
+          <div
             onClick={() => setSidebarOpen(false)}
-            className="h-8 w-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
-          >
-            <X size={16} />
-          </button>
-        </div>
+            className="fixed inset-0 bg-[#111110]/35 z-30"
+          />
+          <aside className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-[#FFFFFF] border-r-[1.5px] border-[#111110]/20 z-40 flex flex-col p-4 gap-3 shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-[#111110]">
+                Saved guides
+              </span>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setSidebarOpen(false)}
+                className="h-9 w-9 rounded-[8px] border border-[#111110]/18 flex items-center justify-center text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
 
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className="w-full justify-start"
-          onClick={handleStartNewGuide}
-        >
-          <Plus size={14} />
-          <span>New guide</span>
-        </Button>
-
-        <div className="text-xs font-medium text-zinc-500 px-1 pt-1">
-          Multi-Hop Examples
-        </div>
-        <div className="grid gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarOpen(false);
-              setSelectedProducts([
-                buildProductSpec(STARTER_PRODUCTS[3], facts.salesChannel),
-              ]);
-              setRouteStops(["tw", "jp", "ae"]);
-              setStep(2);
-              setGlobeFolded(false);
-              setFollowUps([]);
-            }}
-            className="text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/[0.06] cursor-pointer truncate"
-          >
-            AI Chip · Taiwan → Japan → UAE
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarOpen(false);
-              setSelectedProducts([
-                buildProductSpec(STARTER_PRODUCTS[1], facts.salesChannel),
-              ]);
-              setRouteStops(["cn", "sg", "de", "nyc"]);
-              setStep(2);
-              setGlobeFolded(false);
-              setFollowUps([]);
-            }}
-            className="text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/[0.06] cursor-pointer truncate"
-          >
-            Battery · China → SG → DE → NYC
-          </button>
-        </div>
-
-        <div className="text-xs font-medium text-zinc-500 px-1 pt-2">
-          Recent Guides
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto grid gap-1 content-start">
-          {sessions.slice(0, 12).map((s) => (
-            <button
-              key={s.id}
+            <Button
               type="button"
-              onClick={() => handleOpenSavedSession(s)}
-              className={`text-left px-2.5 py-2 rounded-lg text-xs truncate cursor-pointer ${
-                s.id === activeSessionId
-                  ? "bg-[#18181B] text-white"
-                  : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-              }`}
+              variant="brand"
+              className="w-full justify-start"
+              onClick={handleStartNewGuide}
             >
-              {s.title}
-            </button>
-          ))}
-        </div>
+              <Plus size={15} />
+              <span>New guide</span>
+            </Button>
 
-        <div className="border-t border-white/[0.08] pt-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarOpen(false);
-              setSourcesTab("sources");
-              setSourcesModalOpen(true);
-            }}
-            className="w-full text-left px-2.5 py-2 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05] cursor-pointer"
-          >
-            Sources & Workspace Data
-          </button>
-        </div>
-      </aside>
+            <div className="flex-1 overflow-y-auto grid gap-1.5 content-start">
+              {sessions.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => handleOpenSavedSession(s)}
+                  className={`w-full text-left px-3 py-2.5 rounded-[8px] text-xs font-medium truncate cursor-pointer border transition-colors ${
+                    s.id === activeSessionId
+                      ? "bg-[#D7ECE2] text-[#083D2C] border-[#083D2C]/25"
+                      : "bg-[#FAF9F6] text-[#111110] border-[#111110]/12 hover:bg-[#F1EFE9]"
+                  }`}
+                >
+                  {s.title}
+                </button>
+              ))}
+            </div>
+          </aside>
+        </>
+      )}
 
-      {/* Main Dynamic Visual Chat Thread */}
+      {/* Calm Single-Column Chat Stream */}
       <main
         ref={scrollRef}
-        className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-6"
+        className="flex-1 overflow-y-auto px-4 py-6 sm:py-8"
       >
-        <div className="max-w-3xl mx-auto grid gap-5">
-          {/* Onboarding Step 1: Multi-product + Custom Items */}
-          <ProductPickerWidget
-            products={STARTER_PRODUCTS}
-            selectedProducts={selectedProducts}
-            onToggleTemplate={handleToggleProductTemplate}
-            onAddCustomProduct={handleAddCustomProduct}
-            onRemoveProduct={handleRemoveProduct}
-            onContinue={handleProceedToGlobe}
-            hasAdvanced={step >= 2}
-          />
+        <div className="max-w-3xl mx-auto grid gap-6">
+          {/* Step 1: Product Picker */}
+          {step === 1 && (
+            <ProductPickerWidget
+              products={STARTER_PRODUCTS}
+              selectedProducts={selectedProducts}
+              onToggleTemplate={handleToggleProductTemplate}
+              onAddCustomProduct={handleAddCustomProduct}
+              onRemoveProduct={handleRemoveProduct}
+              onContinue={handleProceedToGlobe}
+              hasAdvanced={false}
+            />
+          )}
 
-          {/* Onboarding Step 2: Inline Multi-Hop 3D Globe (auto-folds on Step 3!) */}
-          {step >= 2 && selectedProducts.length > 0 && (
+          {/* Step 2: Role-Aware 3D Globe (Folds automatically at Step 3) */}
+          {step >= 2 && (
             <>
-              <div className="justify-self-end rounded-2xl rounded-br-sm border border-white/[0.08] bg-[#242426] px-4 py-2 text-xs sm:text-sm font-medium text-zinc-100 fade-slide-in">
-                {productsLabel}
-              </div>
-
               {globeFolded ? (
                 <FoldedTurnPill
                   icon="globe"
-                  title={`Route (${routeStops.length} stops): ${routeLabel}`}
-                  meta="3D paused"
-                  actionLabel="Reopen 3D ↗"
+                  title={routeLabel}
+                  actionLabel="Open map"
                   onExpand={() => setGlobeFolded(false)}
                 />
               ) : (
@@ -904,178 +732,157 @@ export default function App() {
                   quickProducts={STARTER_PRODUCTS}
                   onSetRouteStops={setRouteStops}
                   onToggleStop={handleToggleStop}
+                  onCycleStopRole={handleCycleStopRole}
                   onRemoveStopAt={handleRemoveStopAt}
                   onAddCustomProduct={handleAddCustomProduct}
                   onRemoveProduct={handleRemoveProduct}
-                  onSelectProductQuick={(tpl) =>
+                  onSelectProductQuick={(tpl) => {
+                    const spec = buildProductSpec(tpl, facts.salesChannel);
                     setSelectedProducts((prev) =>
-                      prev.some((p) => p.type === tpl.type)
+                      prev.some((p) => p.type === spec.type)
                         ? prev
-                        : [...prev, buildProductSpec(tpl, facts.salesChannel)]
-                    )
-                  }
+                        : [...prev, spec]
+                    );
+                  }}
                   onDropProductAtJurisdiction={handleDropProductAtJurisdiction}
                   onContinue={handleContinueFromGlobe}
-                  onActiveStateChange={setIsLive3D}
                 />
               )}
             </>
           )}
 
-          {/* Onboarding Step 3: Calm Ready Prompt */}
-          {step >= 3 && selectedProducts.length > 0 && (
+          {/* Step 3: Clean Quick Prompts when ready */}
+          {step >= 3 && followUps.length === 0 && !busyQuery && (
             <ReadyPromptBar
-              productsLabel={productsLabel}
-              routeLabel={routeLabel}
+              primaryProductType={primaryType}
               busyQuery={busyQuery}
               onAskChip={(kind, label) => handleAsk(kind, label)}
             />
           )}
 
-          {/* Live AI & Query-Driven Turns */}
+          {/* Dynamic Visual + Prose Conversation Turns */}
           {followUps.map((turn) => (
-            <div key={turn.id} className="grid gap-3">
-              <div className="justify-self-end rounded-2xl rounded-br-sm border border-white/[0.08] bg-[#242426] px-4 py-2 text-xs sm:text-sm font-medium text-zinc-100 fade-slide-in">
-                {turn.userText}
+            <div key={turn.id} className="grid gap-4">
+              <div className="flex justify-end">
+                <div className="max-w-[85%] rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#ECEAE2] px-4 py-2.5 text-[15px] text-[#111110]">
+                  {turn.userText}
+                </div>
               </div>
 
               {turn.folded ? (
                 <FoldedTurnPill
                   icon="list"
-                  title={turn.userText}
-                  actionLabel="Open ▾"
+                  title={turn.visual?.title ?? turn.userText}
+                  actionLabel="Open"
                   onExpand={() =>
                     setFollowUps((prev) =>
-                      prev.map((x) =>
-                        x.id === turn.id ? { ...x, folded: false } : x
+                      prev.map((t) =>
+                        t.id === turn.id
+                          ? { ...t, folded: false }
+                          : { ...t, folded: true }
                       )
                     )
                   }
                 />
-              ) : turn.kind === "llm" && turn.answer ? (
-                <RichAnswerText
-                  answer={turn.answer}
-                  modelUsed={turn.modelUsed}
-                  sources={turn.sources}
-                />
-              ) : turn.kind === "rules" && turn.reports ? (
-                <ActiveRulesCard
-                  reports={turn.reports}
-                  productName={productsLabel}
-                  onFollowUp={(kind, label) => handleAsk(kind, label)}
-                />
-              ) : turn.kind === "compare" && turn.reports ? (
-                <DynamicComparisonCard
-                  reports={turn.reports}
-                  onOpenOnGlobe={() => {
-                    if (turn.reports) {
-                      setRouteStops(turn.reports.map((r) => r.jurisdictionId));
-                    }
-                    setGlobeFolded(false);
-                  }}
-                  onFollowUp={(kind, label) => handleAsk(kind, label)}
-                />
-              ) : turn.kind === "channel" ? (
-                <ChannelToggleCard
-                  product={selectedProducts[0] ?? null}
-                  channel={facts.salesChannel}
-                  onSelectChannel={(ch) => {
-                    setFacts((f) => ({ ...f, salesChannel: ch }));
-                    if (activeSessionId) {
-                      syncSessionPatch(activeSessionId, {
-                        facts: { ...facts, salesChannel: ch },
-                      });
-                    }
-                  }}
-                />
-              ) : turn.kind === "upcoming" && turn.reports ? (
-                <UpcomingLawsCard reports={turn.reports} />
-              ) : null}
+              ) : (
+                <div className="grid gap-4">
+                  {turn.kind === "upcoming" && turn.reports && (
+                    <UpcomingLawsCard reports={turn.reports} />
+                  )}
+                  {turn.kind === "llm" && turn.answer && (
+                    <>
+                      <RichAnswerText
+                        text={turn.answer}
+                        sources={turn.sources}
+                      />
+                      {turn.visual && <VisualBlockView block={turn.visual} />}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 
           {busyQuery && (
-            <div className="inline-flex items-center gap-2 text-xs text-emerald-400 py-1">
-              <Sparkles size={14} className="animate-pulse" />
-              <span>Thinking with live rules and route context...</span>
+            <div className="flex items-center gap-2 text-sm text-[#3D3C38] fade-slide-in">
+              <Globe size={15} className="text-[#0B4F3A] animate-spin" />
+              <span>Working</span>
             </div>
           )}
         </div>
       </main>
 
-      {/* Floating Bottom Pill Composer */}
-      <footer className="shrink-0 px-3 sm:px-6 pt-2 pb-[calc(14px+env(safe-area-inset-bottom))] bg-gradient-to-t from-[#0E0E10] via-[#0E0E10] to-transparent">
-        <form
-          onSubmit={handleSendChat}
-          className="max-w-3xl mx-auto flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#18181B] pl-4 pr-1.5 py-1.5 shadow-xl"
-        >
-          <input
-            aria-label="Ask anything about your products or route"
-            placeholder="Ask anything (e.g., explain Japan FEFTA pls, what happens at stop 2?)..."
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500"
-          />
-          <button
-            type="submit"
-            aria-label="Send message"
-            disabled={!chatInput.trim() || busyQuery}
-            className="h-8 w-8 rounded-full bg-emerald-400 text-emerald-950 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
-          >
-            <ArrowUp size={16} />
-          </button>
-        </form>
+      {/* Bottom Composer */}
+      <footer className="shrink-0 px-4 py-3 bg-[#FFFFFF] border-t border-[#111110]/15">
+        <div className="max-w-3xl mx-auto grid gap-2.5">
+          {step >= 3 && followUps.length > 0 && !busyQuery && (
+            <ReadyPromptBar
+              primaryProductType={primaryType}
+              busyQuery={busyQuery}
+              onAskChip={(kind, label) => handleAsk(kind, label)}
+            />
+          )}
+          <form onSubmit={handleSendChat} className="flex items-center gap-2">
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              aria-label="Ask"
+              className="flex-1 min-h-[44px] rounded-[8px] border-[1.5px] border-[#111110]/22 bg-[#FAF9F6] px-3.5 text-[15px] text-[#111110] outline-none focus:border-[#0B4F3A]"
+            />
+            <Button
+              type="submit"
+              variant="brand"
+              size="icon"
+              disabled={!chatInput.trim() || busyQuery}
+              aria-label="Send"
+            >
+              <ArrowUp size={17} />
+            </Button>
+          </form>
+        </div>
       </footer>
 
-      {/* Optional Tucked-Away Sources & Charts Dialog */}
+      {/* Sources & Analytics Dialog */}
       <Dialog open={sourcesModalOpen} onOpenChange={setSourcesModalOpen}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-[#FAF9F6] border-[1.5px] border-[#111110]/20 text-[#111110] rounded-[10px]">
           <DialogHeader>
-            <DialogTitle>Sources & Saved Data</DialogTitle>
-            <DialogDescription>
-              Official feeds, live knowledge graph, and workspace charts.
-            </DialogDescription>
+            <DialogTitle className="font-serif-display text-2xl text-[#111110]">
+              Sources &amp; Ontology
+            </DialogTitle>
           </DialogHeader>
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-            <Tabs
-              value={sourcesTab}
-              onValueChange={(v) => setSourcesTab(v as "sources" | "charts")}
-            >
-              <TabsList className="mb-4">
-                <TabsTrigger value="sources">Official Sources & Graph</TabsTrigger>
-                <TabsTrigger value="charts">Activity Charts</TabsTrigger>
-              </TabsList>
-              <TabsContent value="sources">
-                <OntologyPane
-                  data={ontologyQuery.data ?? null}
-                  onRefresh={async () => {
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["ontology"] }),
-                      queryClient.invalidateQueries({ queryKey: ["analytics"] }),
-                    ]);
-                  }}
-                />
-              </TabsContent>
-              <TabsContent value="charts">
-                <AnalyticsDashboard
-                  analytics={analyticsQuery.data ?? null}
-                  atlas={atlas}
-                  storageBackend={healthQuery.data?.storageBackend}
-                  vaultConfigured={healthQuery.data?.vaultConfigured}
-                  onOpenGlobe={() => {
-                    setSourcesModalOpen(false);
-                    setStep(2);
-                    setGlobeFolded(false);
-                  }}
-                  onGoToGraph={() => setSourcesTab("sources")}
-                  onStartNewChat={() => {
-                    setSourcesModalOpen(false);
-                    handleStartNewGuide();
-                  }}
-                />
-              </TabsContent>
-            </Tabs>
-          </div>
+          <Tabs
+            value={sourcesTab}
+            onValueChange={(v) => setSourcesTab(v as "sources" | "charts")}
+          >
+            <TabsList className="bg-[#F1EFE9] border border-[#111110]/15">
+              <TabsTrigger value="sources">Ontology</TabsTrigger>
+              <TabsTrigger value="charts">Analytics</TabsTrigger>
+            </TabsList>
+            <TabsContent value="sources" className="mt-3">
+              <OntologyPane
+                data={ontologyQuery.data ?? null}
+                onRefresh={async () => {
+                  await queryClient.invalidateQueries({ queryKey: ["ontology"] });
+                }}
+              />
+            </TabsContent>
+            <TabsContent value="charts" className="mt-3">
+              <AnalyticsDashboard
+                analytics={analyticsQuery.data ?? null}
+                atlas={atlas}
+                onOpenGlobe={() => {
+                  setSourcesModalOpen(false);
+                  setStep(2);
+                  setGlobeFolded(false);
+                }}
+                onStartNewChat={() => {
+                  setSourcesModalOpen(false);
+                  handleStartNewGuide();
+                }}
+                onGoToGraph={() => setSourcesTab("sources")}
+              />
+            </TabsContent>
+          </Tabs>
         </DialogContent>
       </Dialog>
     </div>

@@ -1,117 +1,108 @@
-import { Fragment } from "react";
-import { ExternalLink, Sparkles } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 
-function renderInlineFormatting(text: string) {
+function renderInline(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+    if (part.startsWith("**") && part.endsWith("**")) {
       return (
-        <strong key={idx} className="font-semibold text-zinc-100">
+        <strong key={idx} className="font-semibold text-[#111110]">
           {part.slice(2, -2)}
         </strong>
       );
     }
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+    if (part.startsWith("`") && part.endsWith("`")) {
       return (
-        <span
+        <code
           key={idx}
-          className="px-1.5 py-0.5 rounded bg-zinc-800/90 text-emerald-300 text-xs font-medium"
+          className="font-mono-code px-1.5 py-0.5 rounded-[6px] bg-[#F1EFE9] text-[#111110] text-xs border border-[#111110]/18"
         >
           {part.slice(1, -1)}
-        </span>
+        </code>
       );
     }
-    return <Fragment key={idx}>{part}</Fragment>;
+    return <span key={idx}>{part}</span>;
   });
 }
 
 export function RichAnswerText({
-  answer,
-  modelUsed,
+  text,
   sources,
 }: {
-  answer: string;
+  text: string;
   modelUsed?: string;
   sources?: Array<{ title: string; url: string }>;
 }) {
-  const lines = answer.split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyBase: number) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul
+        key={`ul-${keyBase}`}
+        className="my-1.5 pl-5 grid gap-1.5 list-disc text-[#3D3C38]"
+      >
+        {listItems.map((item, i) => (
+          <li key={i} className="text-[15.5px] leading-[1.7]">
+            {renderInline(item)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((raw, idx) => {
+    const line = raw.trim();
+    if (!line) {
+      flushList(idx);
+      return;
+    }
+
+    if (line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ")) {
+      flushList(idx);
+      const headingText = line.replace(/^#{1,3}\s+/, "");
+      blocks.push(
+        <h3
+          key={`h-${idx}`}
+          className="font-serif-display text-[26px] leading-[1.15] text-[#111110] mt-2 first:mt-0 mb-0.5"
+        >
+          {headingText}
+        </h3>
+      );
+      return;
+    }
+
+    if (line.startsWith("- ") || line.startsWith("* ") || /^\d+\.\s+/.test(line)) {
+      listItems.push(line.replace(/^(-|\*|\d+\.)\s+/, ""));
+      return;
+    }
+
+    flushList(idx);
+    blocks.push(
+      <p key={`p-${idx}`} className="m-0 text-[15.5px] text-[#3D3C38] leading-[1.72]">
+        {renderInline(line)}
+      </p>
+    );
+  });
+  flushList(lines.length);
 
   return (
-    <div className="grid gap-2.5 text-sm leading-relaxed text-zinc-200 fade-slide-in">
-      <div className="grid gap-1.5">
-        {lines.map((rawLine, idx) => {
-          const line = rawLine.trim();
-          if (!line) return <div key={idx} className="h-1" />;
+    <div className="grid gap-2.5 fade-slide-in">
+      <div className="grid gap-2">{blocks}</div>
 
-          if (line.startsWith("### ")) {
-            return (
-              <h4
-                key={idx}
-                className="text-sm font-semibold text-zinc-100 mt-1.5"
-              >
-                {renderInlineFormatting(line.slice(4))}
-              </h4>
-            );
-          }
-          if (line.startsWith("## ") || line.startsWith("# ")) {
-            const clean = line.replace(/^#+\s*/, "");
-            return (
-              <h3
-                key={idx}
-                className="text-base font-semibold text-zinc-100 mt-2"
-              >
-                {renderInlineFormatting(clean)}
-              </h3>
-            );
-          }
-          if (/^[-*•]\s+/.test(line)) {
-            return (
-              <div key={idx} className="flex items-start gap-2 pl-1">
-                <span className="text-emerald-400 mt-0.5 shrink-0">•</span>
-                <span className="text-[13.5px] text-zinc-300">
-                  {renderInlineFormatting(line.replace(/^[-*•]\s+/, ""))}
-                </span>
-              </div>
-            );
-          }
-          const numMatch = line.match(/^(\d+\.)\s+(.*)$/);
-          if (numMatch) {
-            return (
-              <div key={idx} className="flex items-start gap-2 pl-1">
-                <span className="text-emerald-400 font-semibold text-xs mt-0.5 shrink-0">
-                  {numMatch[1]}
-                </span>
-                <span className="text-[13.5px] text-zinc-300">
-                  {renderInlineFormatting(numMatch[2])}
-                </span>
-              </div>
-            );
-          }
-          return (
-            <p key={idx} className="m-0 text-[13.5px] sm:text-sm text-zinc-200">
-              {renderInlineFormatting(line)}
-            </p>
-          );
-        })}
-      </div>
-
-      {((sources && sources.length > 0) || modelUsed) && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          {modelUsed && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
-              <Sparkles size={11} className="text-emerald-400" />
-              <span>{modelUsed}</span>
-            </span>
-          )}
-          {sources?.slice(0, 4).map((s) => (
+      {sources && sources.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {sources.slice(0, 4).map((src) => (
             <a
-              key={s.url}
-              href={s.url}
+              key={src.url}
+              href={src.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-xs text-sky-400 hover:border-sky-400/50 hover:text-sky-300 transition-colors"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2 hover:text-[#083D2C]"
             >
-              <span className="truncate max-w-[200px]">{s.title}</span>
+              <span>{src.title}</span>
               <ExternalLink size={11} />
             </a>
           ))}

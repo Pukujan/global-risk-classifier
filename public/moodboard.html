@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Brand Board</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --radius: 8px;
+      }
+
+      [data-theme="legora"] {
+        --bg: #faf9f6;
+        --surface: #ffffff;
+        --subtle: #f1efe9;
+        --board: #f6f4ee;
+        --dot: rgba(17, 17, 16, 0.14);
+        --ink: #111110;
+        --ink-2: #3d3c38;
+        --line: #111110;
+        --line-soft: rgba(17, 17, 16, 0.18);
+        --shadow: 2px 2px 0 rgba(17, 17, 16, 0.14);
+        --accent: #0b4f3a;
+        --accent-ink: #faf9f6;
+        --origin-bg: #dbe9f5;
+        --origin-ink: #103252;
+        --transit-bg: #f6e4c4;
+        --transit-ink: #4f3205;
+        --sell-bg: #d7ece2;
+        --sell-ink: #083d2c;
+      }
+
+      [data-theme="obvious"] {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --subtle: #f4f4f1;
+        --board: #fafafa;
+        --dot: rgba(20, 20, 19, 0.14);
+        --ink: #141413;
+        --ink-2: #40403c;
+        --line: #141413;
+        --line-soft: rgba(20, 20, 19, 0.18);
+        --shadow: 2px 2px 0 rgba(20, 20, 19, 0.12);
+        --accent: #141413;
+        --accent-ink: #ffffff;
+        --origin-bg: #e1eef9;
+        --origin-ink: #123659;
+        --transit-bg: #f9ead0;
+        --transit-ink: #573604;
+        --sell-bg: #dff1e7;
+        --sell-ink: #0f4531;
+      }
+
+      [data-theme="harvey"] {
+        --bg: #0f0e0d;
+        --surface: #181715;
+        --subtle: #23211e;
+        --board: #141311;
+        --dot: rgba(245, 242, 235, 0.14);
+        --ink: #f5f2eb;
+        --ink-2: #d2ccc0;
+        --line: #f5f2eb;
+        --line-soft: rgba(245, 242, 235, 0.22);
+        --shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+        --accent: #e6d5b8;
+        --accent-ink: #141210;
+        --origin-bg: #1c2c3d;
+        --origin-ink: #d4e6f8;
+        --transit-bg: #362814;
+        --transit-ink: #f7deb3;
+        --sell-bg: #173026;
+        --sell-ink: #c8eee0;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 16px/1.65 "Inter", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        transition: background-color 0.3s var(--ease), color 0.3s var(--ease);
+      }
+
+      .serif {
+        font-family: "Instrument Serif", Georgia, serif;
+        font-weight: 400;
+        letter-spacing: -0.015em;
+      }
+
+      .mono {
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+      }
+
+      .bar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line-soft);
+      }
+
+      .bar-inner {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .tabs {
+        display: flex;
+        gap: 6px;
+      }
+
+      .slab-btn {
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line-soft);
+        background: var(--surface);
+        color: var(--ink);
+        font: 500 14px/1 "Inter", sans-serif;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        cursor: pointer;
+        box-shadow: var(--shadow);
+        transition: transform 0.18s var(--ease), background-color 0.2s var(--ease);
+      }
+
+      .slab-btn:active {
+        transform: translate(1px, 1px);
+      }
+
+      .slab-btn.active,
+      .slab-btn.primary {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border-color: var(--accent);
+      }
+
+      .icon-btn {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+      }
+
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 28px 16px 72px;
+        display: grid;
+        gap: 32px;
+      }
+
+      /* In-place (i) drawer */
+      .info-drawer {
+        display: none;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line-soft);
+        background: var(--surface);
+        padding: 16px 18px;
+        box-shadow: var(--shadow);
+      }
+
+      .info-drawer.open {
+        display: block;
+        animation: dropIn 0.24s var(--ease) both;
+      }
+
+      @keyframes dropIn {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      /* Swatches */
+      .swatches {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 12px;
+      }
+
+      .swatch {
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line-soft);
+        box-shadow: var(--shadow);
+        padding: 16px 14px;
+        min-height: 92px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        cursor: pointer;
+        text-align: left;
+        transition: transform 0.18s var(--ease);
+      }
+
+      .swatch:hover {
+        transform: translateY(-2px);
+      }
+
+      .swatch strong {
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .swatch span {
+        font-size: 12px;
+      }
+
+      /* Whiteboard Slab */
+      .board-wrap {
+        border-radius: 10px;
+        border: 1.5px solid var(--line-soft);
+        background: var(--board);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .board-top {
+        padding: 12px 14px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line-soft);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .role-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .role-slab {
+        min-height: 40px;
+        padding: 0 12px;
+        border-radius: var(--radius);
+        border: 1.5px solid var(--line-soft);
+        font: 600 13px/1 "Inter", sans-serif;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        transition: transform 0.16s var(--ease);
+      }
+
+      .role-slab:active {
+        transform: scale(0.97);
+      }
+
+      .r-origin {
+        background: var(--origin-bg);
+        color: var(--origin-ink);
+      }
+
+      .r-transit {
+        background: var(--transit-bg);
+        color: var(--transit-ink);
+      }
+
+      .r-sell {
+        background: var(--sell-bg);
+        color: var(--sell-ink);
+      }
+
+      .stage {
+        padding: 22px 14px;
+        overflow-x: auto;
+      }
+
+      .wb-svg {
+        width: 100%;
+        min-width: 720px;
+        height: 200px;
+        display: block;
+      }
+
+      .wb-edge {
+        fill: none;
+        stroke: var(--line-soft);
+        stroke-width: 2;
+        stroke-dasharray: 6 5;
+        animation: dashMove 2.4s linear infinite;
+      }
+
+      .wb-edge.draw {
+        stroke-dasharray: 380;
+        stroke-dashoffset: 380;
+        animation: edgeDraw 0.65s var(--ease) forwards;
+      }
+
+      @keyframes dashMove {
+        to {
+          stroke-dashoffset: -22;
+        }
+      }
+
+      @keyframes edgeDraw {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      .wb-node {
+        cursor: pointer;
+        transform-box: fill-box;
+        transform-origin: center;
+        transition: transform 0.18s var(--ease);
+      }
+
+      .wb-node:hover {
+        transform: translateY(-2px);
+      }
+
+      .wb-node.pop {
+        opacity: 0;
+        animation: nodeIn 0.42s var(--ease) forwards;
+      }
+
+      @keyframes nodeIn {
+        from {
+          opacity: 0;
+          transform: translateY(8px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .node-sheet {
+        display: none;
+        padding: 16px 18px;
+        background: var(--surface);
+        border-top: 1.5px solid var(--line-soft);
+      }
+
+      .node-sheet.open {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+        animation: dropIn 0.22s var(--ease) both;
+      }
+
+      /* Prose Slab */
+      .prose-slab {
+        border-radius: 10px;
+        border: 1.5px solid var(--line-soft);
+        background: var(--surface);
+        padding: 24px;
+        box-shadow: var(--shadow);
+        display: grid;
+        gap: 14px;
+      }
+
+      .prose-slab h2 {
+        margin: 0;
+        font-size: 32px;
+        line-height: 1.12;
+      }
+
+      .prose-slab p {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.72;
+        color: var(--ink-2);
+      }
+
+      .prose-slab strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .code-slab {
+        display: inline-block;
+        padding: 1px 7px;
+        border-radius: 6px;
+        border: 1px solid var(--line-soft);
+        background: var(--subtle);
+        color: var(--ink);
+        font-size: 13px;
+      }
+
+      /* Fold Slab */
+      .fold-slab {
+        border-radius: 10px;
+        border: 1.5px solid var(--line-soft);
+        background: var(--surface);
+        padding: 14px 16px;
+        box-shadow: var(--shadow);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+    </style>
+  </head>
+  <body data-theme="legora">
+    <header class="bar">
+      <div class="bar-inner">
+        <div class="tabs" role="tablist" aria-label="Theme">
+          <button class="slab-btn active" data-set="legora" type="button">Legora</button>
+          <button class="slab-btn" data-set="obvious" type="button">Obvious</button>
+          <button class="slab-btn" data-set="harvey" type="button">Harvey</button>
+        </div>
+
+        <div style="display: flex; gap: 8px;">
+          <button class="slab-btn icon-btn" id="info-btn" type="button" aria-label="Brand notes">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+          </button>
+          <a class="slab-btn icon-btn" href="/" aria-label="App">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="info-drawer" id="info-drawer">
+        <p id="info-copy" style="margin: 0; font-size: 15px; color: var(--ink-2);"></p>
+      </section>
+
+      <section class="swatches" id="swatches" aria-label="Palette"></section>
+
+      <section class="board-wrap" aria-label="Whiteboard">
+        <div class="board-top">
+          <div class="role-row" id="roles"></div>
+          <button class="slab-btn icon-btn primary" id="replay-btn" type="button" aria-label="Replay">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+          </button>
+        </div>
+
+        <div class="stage">
+          <svg class="wb-svg" viewBox="0 0 860 200">
+            <defs>
+              <pattern id="wb-dots" width="20" height="20" patternUnits="userSpaceOnUse">
+                <circle cx="2" cy="2" r="1" fill="var(--dot)" />
+              </pattern>
+            </defs>
+            <rect width="860" height="200" fill="url(#wb-dots)" />
+            <path class="wb-edge" d="M 186 100 C 222 100, 224 100, 260 100" />
+            <path class="wb-edge" d="M 434 100 C 470 100, 472 100, 508 100" />
+            <path class="wb-edge" d="M 682 100 C 708 100, 712 58, 732 58" />
+            <path class="wb-edge" d="M 682 100 C 708 100, 712 142, 732 142" />
+
+            <g class="wb-node" data-id="cn" style="animation-delay: 0.04s;">
+              <rect x="12" y="60" width="174" height="80" rx="8" fill="var(--origin-bg)" stroke="var(--line-soft)" stroke-width="1.5" />
+              <text x="26" y="92" font-size="16" font-weight="600" fill="var(--origin-ink)">China</text>
+              <text x="26" y="116" font-size="12.5" font-weight="500" fill="var(--origin-ink)" font-family="JetBrains Mono, monospace">Made · UN 38.3</text>
+            </g>
+
+            <g class="wb-node" data-id="sg" style="animation-delay: 0.16s;">
+              <rect x="260" y="60" width="174" height="80" rx="8" fill="var(--transit-bg)" stroke="var(--line-soft)" stroke-width="1.5" />
+              <text x="274" y="92" font-size="16" font-weight="600" fill="var(--transit-ink)">Singapore</text>
+              <text x="274" y="116" font-size="12.5" font-weight="500" fill="var(--transit-ink)">Transit</text>
+            </g>
+
+            <g class="wb-node" data-id="nyc" style="animation-delay: 0.28s;">
+              <rect x="508" y="60" width="174" height="80" rx="8" fill="var(--sell-bg)" stroke="var(--line-soft)" stroke-width="1.5" />
+              <text x="522" y="92" font-size="16" font-weight="600" fill="var(--sell-ink)">New York</text>
+              <text x="522" y="116" font-size="12.5" font-weight="500" fill="var(--sell-ink)">Sell</text>
+            </g>
+
+            <g class="wb-node" data-id="ul2849" style="animation-delay: 0.4s;">
+              <rect x="732" y="24" width="116" height="68" rx="8" fill="var(--surface)" stroke="var(--line-soft)" stroke-width="1.5" />
+              <text x="746" y="54" font-size="13" font-weight="600" fill="var(--ink)" font-family="JetBrains Mono, monospace">UL 2849</text>
+              <text x="746" y="74" font-size="12.5" fill="var(--ink-2)">E-bike</text>
+            </g>
+
+            <g class="wb-node" data-id="ny495a" style="animation-delay: 0.5s;">
+              <rect x="732" y="108" width="116" height="68" rx="8" fill="var(--surface)" stroke="var(--line-soft)" stroke-width="1.5" />
+              <text x="746" y="138" font-size="13" font-weight="600" fill="var(--ink)" font-family="JetBrains Mono, monospace">NY 495-a</text>
+              <text x="746" y="158" font-size="12.5" fill="var(--ink-2)">Battery</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="node-sheet" id="node-sheet">
+          <p id="node-copy" style="margin: 0; font-size: 15px; color: var(--ink); max-width: 740px;"></p>
+          <button class="slab-btn icon-btn" id="close-sheet" type="button" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <article class="prose-slab">
+        <h2 class="serif">Complete e-bike from China to New York City</h2>
+        <p>
+          Because the bike is only <strong>made in China</strong> for export, domestic Chinese store-shelf
+          certification does not apply. International carriers require the United Nations lithium-battery
+          transport test <span class="code-slab mono">UN 38.3</span> before air or ocean shipment.
+        </p>
+        <p>
+          Selling inside <strong>New York City</strong> brings local electrical-system law into play.
+          The city requires independent testing of the battery, charger, and drive system together under
+          <span class="code-slab mono">UL 2849</span>, alongside New York State’s lithium-ion battery law.
+        </p>
+      </article>
+
+      <section class="fold-slab">
+        <strong id="fold-label" style="font-size: 14px; font-weight: 600;">Whiteboard</strong>
+        <button class="slab-btn" id="fold-btn" type="button">Fold</button>
+      </section>
+    </main>
+
+    <script>
+      const DATA = {
+        legora: {
+          info: "Ivory paper, Instrument Serif headings, deep heritage green accent, crisp 8px slabs with ink borders.",
+          swatches: [
+            { name: "Paper", hex: "#FAF9F6", bg: "#FAF9F6", ink: "#111110" },
+            { name: "Ink", hex: "#111110", bg: "#111110", ink: "#FAF9F6" },
+            { name: "Heritage", hex: "#0B4F3A", bg: "#0B4F3A", ink: "#FAF9F6" },
+            { name: "Made", hex: "#103252", bg: "#DBE9F5", ink: "#103252" },
+            { name: "Transit", hex: "#4F3205", bg: "#F6E4C4", ink: "#4F3205" },
+            { name: "Sell", hex: "#083D2C", bg: "#D7ECE2", ink: "#083D2C" },
+          ],
+        },
+        obvious: {
+          info: "Pure white studio canvas, monochrome charcoal controls, color reserved strictly for map and whiteboard roles.",
+          swatches: [
+            { name: "Canvas", hex: "#FFFFFF", bg: "#FFFFFF", ink: "#141413" },
+            { name: "Stone", hex: "#F4F4F1", bg: "#F4F4F1", ink: "#141413" },
+            { name: "Charcoal", hex: "#141413", bg: "#141413", ink: "#FFFFFF" },
+            { name: "Made", hex: "#123659", bg: "#E1EEF9", ink: "#123659" },
+            { name: "Transit", hex: "#573604", bg: "#F9EAD0", ink: "#573604" },
+            { name: "Sell", hex: "#0F4531", bg: "#DFF1E7", ink: "#0F4531" },
+          ],
+        },
+        harvey: {
+          info: "Warm near-black obsidian, alabaster ink, champagne brass primary accent, high-contrast mineral slabs.",
+          swatches: [
+            { name: "Obsidian", hex: "#0F0E0D", bg: "#0F0E0D", ink: "#F5F2EB" },
+            { name: "Basalt", hex: "#181715", bg: "#181715", ink: "#F5F2EB" },
+            { name: "Brass", hex: "#E6D5B8", bg: "#E6D5B8", ink: "#141210" },
+            { name: "Made", hex: "#D4E6F8", bg: "#1C2C3D", ink: "#D4E6F8" },
+            { name: "Transit", hex: "#F7DEB3", bg: "#362814", ink: "#F7DEB3" },
+            { name: "Sell", hex: "#C8EEE0", bg: "#173026", ink: "#C8EEE0" },
+          ],
+        },
+      };
+
+      function setTheme(k) {
+        document.body.setAttribute("data-theme", k);
+        const d = DATA[k];
+        document.getElementById("info-copy").textContent = d.info;
+        document.getElementById("swatches").innerHTML = d.swatches
+          .map(
+            (s) =>
+              `<button type="button" class="swatch" data-hex="${s.hex}" style="background:${s.bg};color:${s.ink};">
+                <strong>${s.name}</strong>
+                <span class="mono">${s.hex}</span>
+              </button>`
+          )
+          .join("");
+        document.querySelectorAll(".swatch").forEach((el) => {
+          el.addEventListener("click", () => {
+            navigator.clipboard?.writeText(el.dataset.hex);
+          });
+        });
+        document.querySelectorAll("[data-set]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.set === k);
+        });
+      }
+
+      document.querySelectorAll("[data-set]").forEach((b) =>
+        b.addEventListener("click", () => setTheme(b.dataset.set))
+      );
+      setTheme("legora");
+
+      document.getElementById("info-btn").addEventListener("click", () => {
+        document.getElementById("info-drawer").classList.toggle("open");
+      });
+
+      const stops = [
+        { name: "China", role: "origin" },
+        { name: "Singapore", role: "transit" },
+        { name: "New York", role: "sell" },
+      ];
+      const ROLES = {
+        origin: { label: "Made", cls: "r-origin", next: "transit" },
+        transit: { label: "Transit", cls: "r-transit", next: "sell" },
+        sell: { label: "Sell", cls: "r-sell", next: "origin" },
+      };
+
+      function renderRoles() {
+        const el = document.getElementById("roles");
+        el.innerHTML = stops
+          .map((s, i) => {
+            const r = ROLES[s.role];
+            return `<button type="button" class="role-slab ${r.cls}" data-i="${i}">${s.name} — ${r.label}</button>`;
+          })
+          .join("");
+        el.querySelectorAll("button").forEach((b) =>
+          b.addEventListener("click", () => {
+            const i = Number(b.dataset.i);
+            stops[i].role = ROLES[stops[i].role].next;
+            renderRoles();
+          })
+        );
+      }
+      renderRoles();
+
+      const DETAILS = {
+        cn: "Manufactured in China for export: domestic Chinese retail certification (CCC) does not apply. International carriers require UN 38.3 lithium-battery transport testing.",
+        sg: "Bonded transit through Singapore does not trigger domestic retail rules. Standard transit customs and carrier dangerous-goods acceptance apply.",
+        nyc: "Selling inside New York City triggers local electrical-system certification and state lithium-ion battery rules.",
+        ul2849: "UL 2849 tests the complete e-bike electrical system (battery, charger, and drive unit together), required by New York City Local Law 39.",
+        ny495a: "New York State General Business Law § 495-a governs lithium-ion battery safety standards and restricts unsafe second-use packs.",
+      };
+
+      const sheet = document.getElementById("node-sheet");
+      const copy = document.getElementById("node-copy");
+
+      document.querySelectorAll(".wb-node").forEach((n) => {
+        n.addEventListener("click", () => {
+          copy.textContent = DETAILS[n.dataset.id] || "";
+          sheet.classList.add("open");
+        });
+      });
+
+      document.getElementById("close-sheet").addEventListener("click", () => {
+        sheet.classList.remove("open");
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          sheet.classList.remove("open");
+          document.getElementById("info-drawer").classList.remove("open");
+        }
+      });
+
+      document.getElementById("replay-btn").addEventListener("click", () => {
+        document.querySelectorAll(".wb-node").forEach((n) => {
+          n.classList.remove("pop");
+          void n.getBoundingClientRect();
+          n.classList.add("pop");
+        });
+        document.querySelectorAll(".wb-edge").forEach((e) => {
+          e.classList.remove("draw");
+          void e.getBoundingClientRect();
+          e.classList.add("draw");
+        });
+        setTimeout(() => {
+          document.querySelectorAll(".wb-edge").forEach((e) => e.classList.remove("draw"));
+        }, 750);
+      });
+
+      let folded = false;
+      const boardWrap = document.querySelector(".board-wrap");
+      const foldBtn = document.getElementById("fold-btn");
+      foldBtn.addEventListener("click", () => {
+        folded = !folded;
+        boardWrap.style.display = folded ? "none" : "block";
+        foldBtn.textContent = folded ? "Open" : "Fold";
+      });
+    </script>
+  </body>
+</html>

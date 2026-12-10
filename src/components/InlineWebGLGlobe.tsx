@@ -19,12 +19,12 @@ import {
   Plus,
   RotateCcw,
 } from "lucide-react";
-import type { JurisdictionSummary } from "../../server/types.js";
+import type { JurisdictionSummary, RouteStop } from "../../server/types.js";
 import type { ProductTemplate } from "../../server/catalog.js";
 
 interface InlineWebGLGlobeProps {
   atlas: JurisdictionSummary[];
-  routeStops: string[];
+  routeStops: RouteStop[];
   quickProducts: ProductTemplate[];
   statusByJurisdiction?: Record<string, string>;
   onToggleStop: (id: string) => void;
@@ -34,6 +34,73 @@ interface InlineWebGLGlobeProps {
     loc: JurisdictionSummary
   ) => void;
   onActiveStateChange?: (isLive3D: boolean) => void;
+}
+
+const ROLE_PIN_COLOR: Record<RouteStop["role"], string> = {
+  origin: "#4D8AC0",
+  transit: "#D9A45B",
+  sell: "#3FA37A",
+};
+
+function computeRouteLegs(
+  stops: Array<{ stop: RouteStop; loc: JurisdictionSummary }>
+): Array<{ from: JurisdictionSummary; to: JurisdictionSummary; color: [string, string] }> {
+  const origins = stops.filter((s) => s.stop.role === "origin");
+  const transits = stops.filter((s) => s.stop.role === "transit");
+  const sells = stops.filter((s) => s.stop.role === "sell");
+  const legs: Array<{
+    from: JurisdictionSummary;
+    to: JurisdictionSummary;
+    color: [string, string];
+  }> = [];
+
+  if (origins.length > 0 && transits.length === 0 && sells.length >= 2) {
+    // Fan out from origin to each selling market
+    for (const sell of sells) {
+      legs.push({
+        from: origins[0].loc,
+        to: sell.loc,
+        color: ["#4D8AC0", "#3FA37A"],
+      });
+    }
+    return legs;
+  }
+
+  if (origins.length > 0 && transits.length > 0 && sells.length > 0) {
+    legs.push({
+      from: origins[0].loc,
+      to: transits[0].loc,
+      color: ["#4D8AC0", "#D9A45B"],
+    });
+    for (let i = 0; i < transits.length - 1; i++) {
+      legs.push({
+        from: transits[i].loc,
+        to: transits[i + 1].loc,
+        color: ["#D9A45B", "#D9A45B"],
+      });
+    }
+    const lastT = transits[transits.length - 1].loc;
+    for (const sell of sells) {
+      legs.push({
+        from: lastT,
+        to: sell.loc,
+        color: ["#D9A45B", "#3FA37A"],
+      });
+    }
+    return legs;
+  }
+
+  for (let i = 0; i < stops.length - 1; i++) {
+    legs.push({
+      from: stops[i].loc,
+      to: stops[i + 1].loc,
+      color: [
+        ROLE_PIN_COLOR[stops[i].stop.role],
+        ROLE_PIN_COLOR[stops[i + 1].stop.role],
+      ],
+    });
+  }
+  return legs;
 }
 
 type ViewMode = "3d" | "2d";
@@ -110,13 +177,17 @@ export function InlineWebGLGlobe({
     [atlas]
   );
   const byId = useMemo(() => new Map(atlas.map((j) => [j.id, j])), [atlas]);
-  const stopObjs = useMemo(
+  const resolvedStops = useMemo(
     () =>
       routeStops
-        .map((id) => byId.get(id))
-        .filter((x): x is JurisdictionSummary => Boolean(x)),
+        .map((stop) => {
+          const loc = byId.get(stop.id);
+          return loc ? { stop, loc } : null;
+        })
+        .filter((x): x is { stop: RouteStop; loc: JurisdictionSummary } => Boolean(x)),
     [routeStops, byId]
   );
+  const stopObjs = useMemo(() => resolvedStops.map((r) => r.loc), [resolvedStops]);
   const originLoc = stopObjs[0] ?? selectableAtlas[0];
 
   const onToggleStopRef = useRef(onToggleStop);
@@ -159,10 +230,10 @@ export function InlineWebGLGlobe({
       });
 
       const oceanMat = new THREE.MeshPhongMaterial({
-        color: "#0e1a2b",
-        emissive: "#050a12",
-        specular: "#22466e",
-        shininess: 18,
+        color: "#152331",
+        emissive: "#0a1118",
+        specular: "#2c465e",
+        shininess: 16,
       });
 
       instance
@@ -171,13 +242,13 @@ export function InlineWebGLGlobe({
         .backgroundColor("rgba(0,0,0,0)")
         .globeMaterial(oceanMat)
         .showAtmosphere(true)
-        .atmosphereColor("#38bdf8")
-        .atmosphereAltitude(0.18)
+        .atmosphereColor("#7AA2C9")
+        .atmosphereAltitude(0.15)
         .hexPolygonsData(countriesGeo.features)
         .hexPolygonResolution(3)
         .hexPolygonMargin(0.32)
         .hexPolygonAltitude(0.008)
-        .hexPolygonColor(() => "#365573")
+        .hexPolygonColor(() => "#365066")
         .pointAltitude((d) =>
           (d as { isSelected?: boolean }).isSelected ? 0.032 : 0.012
         )
@@ -185,9 +256,8 @@ export function InlineWebGLGlobe({
           (d as { isSelected?: boolean }).isSelected ? 0.55 : 0.38
         )
         .pointColor((d) => {
-          const item = d as { isOrigin?: boolean; isSelected?: boolean; color?: string };
-          if (item.isOrigin) return "#38bdf8";
-          if (item.isSelected) return item.color ?? "#34d399";
+          const item = d as { isSelected?: boolean; color?: string };
+          if (item.isSelected) return item.color ?? "#3FA37A";
           return "#7a90a8";
         })
         .onPointClick((pt) => {
@@ -300,66 +370,48 @@ export function InlineWebGLGlobe({
     }
   }, [viewMode]);
 
-  // Sync sequential multi-hop arcs, pulsing rings & numbered stop labels into globe.gl
+  // Sync role-aware multi-hop / fan-out arcs, pulsing rings & stop labels into globe.gl
   useEffect(() => {
     const g = globeRef.current;
     if (!g || viewMode !== "3d") return;
 
-    const stopIndexMap = new Map(routeStops.map((id, idx) => [id, idx]));
-    const lastIdx = routeStops.length - 1;
+    const stopMap = new Map(routeStops.map((s) => [s.id, s]));
 
     const pointItems = selectableAtlas.map((loc) => {
-      const idx = stopIndexMap.get(loc.id);
-      const isStop = idx !== undefined;
+      const stop = stopMap.get(loc.id);
+      const isStop = Boolean(stop);
       let color = "#7a90a8";
-      if (isStop) {
-        if (idx === 0) color = "#38bdf8";
-        else if (idx === lastIdx) color = "#34d399";
-        else color = "#a78bfa";
-      }
-      if (statusByJurisdiction?.[loc.id] === "safety_alert") color = "#f87171";
+      if (stop) color = ROLE_PIN_COLOR[stop.role];
+      if (statusByJurisdiction?.[loc.id] === "safety_alert") color = "#D9776C";
       return {
         loc,
         lat: loc.lat,
         lng: loc.lon,
-        isOrigin: idx === 0,
         isSelected: isStop,
         color,
       };
     });
 
-    const legPalettes: Array<[string, string]> = [
-      ["#38bdf8", "#34d399"],
-      ["#34d399", "#a78bfa"],
-      ["#a78bfa", "#fbbf24"],
-    ];
-
-    const arcItems: Array<{
-      startLat: number;
-      startLng: number;
-      endLat: number;
-      endLng: number;
-      color: [string, string];
-    }> = [];
-    for (let i = 0; i < stopObjs.length - 1; i++) {
-      const from = stopObjs[i];
-      const to = stopObjs[i + 1];
-      if (Math.abs(from.lon - to.lon) > 0.2 || Math.abs(from.lat - to.lat) > 0.2) {
-        arcItems.push({
-          startLat: from.lat,
-          startLng: from.lon,
-          endLat: to.lat,
-          endLng: to.lon,
-          color: legPalettes[i % legPalettes.length],
-        });
-      }
-    }
+    const legs = computeRouteLegs(resolvedStops);
+    const arcItems = legs
+      .filter(
+        (leg) =>
+          Math.abs(leg.from.lon - leg.to.lon) > 0.2 ||
+          Math.abs(leg.from.lat - leg.to.lat) > 0.2
+      )
+      .map((leg) => ({
+        startLat: leg.from.lat,
+        startLng: leg.from.lon,
+        endLat: leg.to.lat,
+        endLng: leg.to.lon,
+        color: leg.color,
+      }));
 
     const ringItems = stopObjs.map((s) => ({ lat: s.lat, lng: s.lon }));
-    const labelItems = stopObjs.map((s, idx) => ({
-      lat: s.lat,
-      lng: s.lon,
-      code: `${idx + 1}·${s.code}`,
+    const labelItems = resolvedStops.map((r) => ({
+      lat: r.loc.lat,
+      lng: r.loc.lon,
+      code: r.loc.code,
     }));
 
     g.pointsData(pointItems)
@@ -382,7 +434,7 @@ export function InlineWebGLGlobe({
         750
       );
     }
-  }, [viewMode, selectableAtlas, routeStops, stopObjs, statusByJurisdiction]);
+  }, [viewMode, selectableAtlas, routeStops, resolvedStops, stopObjs, statusByJurisdiction]);
 
   // Non-passive wheel handler prevents outer chat scroll while zooming in both 3D & 2D modes
   useEffect(() => {
@@ -621,58 +673,58 @@ export function InlineWebGLGlobe({
     }
   };
 
-  // Precompute 2D sequential multi-hop arcs
+  // Precompute 2D role-aware arcs (fan-out or transit spine)
   const flatArcs = useMemo(() => {
-    if (viewMode !== "2d" || stopObjs.length < 2) return [];
-    const arcs: Array<{ key: string; d: string; color: string }> = [];
-    const legColors = ["#34d399", "#a78bfa", "#fbbf24"];
-    for (let i = 0; i < stopObjs.length - 1; i++) {
-      const from = stopObjs[i];
-      const to = stopObjs[i + 1];
-      const interp = geoInterpolate([from.lon, from.lat], [to.lon, to.lat]);
+    if (viewMode !== "2d" || resolvedStops.length < 2) return [];
+    const legs = computeRouteLegs(resolvedStops);
+    return legs.map((leg, i) => {
+      const interp = geoInterpolate([leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]);
       const coords = Array.from({ length: 24 }, (_, idx) => interp(idx / 23));
-      arcs.push({
-        key: `${from.id}-${to.id}-${i}`,
+      return {
+        key: `${leg.from.id}-${leg.to.id}-${i}`,
         d:
           flatPathGen({
             type: "LineString",
             coordinates: coords,
           } as unknown as GeoPermissibleObjects) ?? "",
-        color: legColors[i % legColors.length],
-      });
-    }
-    return arcs;
-  }, [viewMode, stopObjs]);
+        color: leg.color[1],
+      };
+    });
+  }, [viewMode, resolvedStops]);
+
+  const stopRoleById = useMemo(
+    () => new Map(routeStops.map((s) => [s.id, s.role])),
+    [routeStops]
+  );
 
   return (
     <div className="grid gap-2.5">
-      {/* Compact Drag-to-Globe Chip Bar + Zoom/View Controls */}
+      {/* Compact Drag-to-Globe Slabs + Zoom/View Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-zinc-400 mr-0.5">Drag onto globe:</span>
           {quickProducts.map((tpl) => (
             <button
               key={tpl.id}
               type="button"
               onPointerDown={(e) => startChipPointerDrag(e, tpl)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-zinc-800 bg-zinc-950/90 text-xs text-zinc-200 hover:border-emerald-400/60 select-none cursor-grab active:cursor-grabbing touch-none"
+              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-xs font-medium text-[#111110] hover:bg-[#F1EFE9] select-none cursor-grab active:cursor-grabbing touch-none"
             >
-              <GripVertical size={11} className="text-zinc-500" />
+              <GripVertical size={11} className="text-[#3D3C38]" />
               <span>{tpl.name}</span>
             </button>
           ))}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="inline-flex rounded-full border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+          <div className="inline-flex rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] p-0.5 text-xs">
             <button
               type="button"
               disabled={!webglReady}
               onClick={() => setViewMode("3d")}
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors ${
                 viewMode === "3d"
-                  ? "bg-emerald-500/20 text-emerald-300 font-semibold"
-                  : "text-zinc-400 hover:text-zinc-200"
+                  ? "bg-[#0B4F3A] text-[#FAF9F6] font-semibold"
+                  : "text-[#3D3C38] hover:text-[#111110]"
               } disabled:opacity-40`}
             >
               <GlobeIcon size={12} />
@@ -684,10 +736,10 @@ export function InlineWebGLGlobe({
                 setViewMode("2d");
                 setZoomPct(Math.round(flatZoom * 100));
               }}
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors ${
                 viewMode === "2d"
-                  ? "bg-emerald-500/20 text-emerald-300 font-semibold"
-                  : "text-zinc-400 hover:text-zinc-200"
+                  ? "bg-[#0B4F3A] text-[#FAF9F6] font-semibold"
+                  : "text-[#3D3C38] hover:text-[#111110]"
               }`}
             >
               <MapIcon size={12} />
@@ -699,14 +751,14 @@ export function InlineWebGLGlobe({
             type="button"
             aria-label="Zoom out"
             onClick={() => handleZoomStep(-1)}
-            className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="h-8 w-8 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
           >
             <Minus size={12} />
           </button>
           <button
             type="button"
             onClick={handleResetView}
-            className="h-7 px-2 rounded-lg border border-zinc-800 bg-zinc-950 text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+            className="h-8 px-2 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-xs font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
           >
             {zoomPct}%
           </button>
@@ -714,7 +766,7 @@ export function InlineWebGLGlobe({
             type="button"
             aria-label="Zoom in"
             onClick={() => handleZoomStep(1)}
-            className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="h-8 w-8 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
           >
             <Plus size={12} />
           </button>
@@ -722,14 +774,14 @@ export function InlineWebGLGlobe({
             type="button"
             aria-label="Reset view"
             onClick={handleResetView}
-            className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer"
+            className="h-8 w-8 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
           >
             <RotateCcw size={12} />
           </button>
         </div>
       </div>
 
-      {/* Inline WebGL 3D Globe / 2D Flat Map Viewport */}
+      {/* Inline 3D Globe / 2D Flat Map Viewport */}
       <div
         ref={viewportRef}
         onDragOver={(e) => e.preventDefault()}
@@ -750,18 +802,16 @@ export function InlineWebGLGlobe({
             // Ignore unrelated drops
           }
         }}
-        className={`relative w-full h-[270px] sm:h-[325px] rounded-2xl border overflow-hidden transition-colors select-none ${
+        className={`relative w-full h-[270px] sm:h-[325px] rounded-[10px] border-[1.5px] overflow-hidden transition-colors select-none ${
           dragGhost?.overGlobe
-            ? "border-emerald-400 ring-2 ring-emerald-400/35"
-            : "border-zinc-800/90"
+            ? "border-[#0B4F3A] ring-2 ring-[#0B4F3A]/30"
+            : "border-[#111110]/20"
         }`}
         style={{
-          background:
-            "radial-gradient(circle at 50% 45%, #111c2e 0%, #090c12 72%, #07090d 100%)",
+          backgroundColor: "#131E29",
           touchAction: "none",
         }}
       >
-        {/* Keep both 3D WebGL & 2D SVG containers mounted cleanly as siblings so toggling never triggers DOM reconciliation mismatch */}
         <div
           className={
             viewMode === "3d"
@@ -784,14 +834,14 @@ export function InlineWebGLGlobe({
           onPointerCancel={handle2dPointerUp}
         >
           <svg viewBox={viewBox.text} className="w-full h-full block">
-            <path d={flatGraticulePath} fill="none" stroke="rgba(148,163,184,0.1)" strokeWidth={0.6} />
+            <path d={flatGraticulePath} fill="none" stroke="rgba(250,249,246,0.09)" strokeWidth={0.6} />
             <g>
               {flatCountryPaths.map((c) => (
                 <path
                   key={c.key}
                   d={c.d}
-                  fill="#213448"
-                  stroke="#3b5673"
+                  fill="#26394B"
+                  stroke="#3E5870"
                   strokeWidth={0.65}
                 />
               ))}
@@ -810,17 +860,10 @@ export function InlineWebGLGlobe({
             {selectableAtlas.map((loc) => {
               const pt = flatProjection([loc.lon, loc.lat]);
               if (!pt) return null;
-              const hopIdx = routeStops.indexOf(loc.id);
-              const isStop = hopIdx !== -1;
-              const isLast = hopIdx === routeStops.length - 1;
+              const role = stopRoleById.get(loc.id);
+              const isStop = Boolean(role);
               const r = (isStop ? 6.5 : 4.5) * clamp(viewBox.w / MAP_WIDTH, 0.45, 1);
-              const fill = !isStop
-                ? "#1e293b"
-                : hopIdx === 0
-                ? "#38bdf8"
-                : isLast
-                ? "#34d399"
-                : "#a78bfa";
+              const fill = role ? ROLE_PIN_COLOR[role] : "#4A6178";
               return (
                 <g
                   key={loc.id}
@@ -834,7 +877,7 @@ export function InlineWebGLGlobe({
                   <circle
                     r={r}
                     fill={fill}
-                    stroke="#090d16"
+                    stroke="#131E29"
                     strokeWidth={1.4}
                   />
                   {isStop && (
@@ -843,9 +886,9 @@ export function InlineWebGLGlobe({
                       textAnchor="middle"
                       fontSize={10 * clamp(viewBox.w / MAP_WIDTH, 0.5, 1)}
                       fontWeight={700}
-                      fill="#f4f4f6"
+                      fill="#FAF9F6"
                     >
-                      {hopIdx + 1}·{loc.code}
+                      {loc.code}
                     </text>
                   )}
                 </g>
@@ -855,27 +898,19 @@ export function InlineWebGLGlobe({
         </div>
 
         {dropNotice && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/60 text-xs font-medium text-emerald-300 shadow-lg">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-[8px] bg-[#0B4F3A] border border-[#FAF9F6]/20 text-xs font-medium text-[#FAF9F6] shadow-md">
             {dropNotice}
           </div>
         )}
-
-        <div className="pointer-events-none absolute right-2.5 bottom-2.5 px-2.5 py-1 rounded-lg border border-zinc-800/80 bg-zinc-950/75 text-xs text-zinc-400">
-          {viewMode === "3d"
-            ? "Scroll to zoom · Drag to spin · Drop chip on a country"
-            : "Scroll to zoom · Drag to pan · Drop chip on a country"}
-        </div>
       </div>
 
-      {/* Floating Drag Ghost Pill */}
+      {/* Floating Drag Ghost Slab */}
       {dragGhost && (
         <div
-          className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-full border border-emerald-400 bg-zinc-900/95 text-xs font-semibold text-emerald-300 shadow-2xl -translate-x-1/2 -translate-y-full"
+          className="fixed z-50 pointer-events-none px-3 py-1.5 rounded-[8px] border-[1.5px] border-[#0B4F3A] bg-[#0B4F3A] text-xs font-semibold text-[#FAF9F6] shadow-lg -translate-x-1/2 -translate-y-full"
           style={{ left: dragGhost.x, top: dragGhost.y - 10 }}
         >
-          {dragGhost.overGlobe
-            ? `Drop ${dragGhost.tpl.name} here`
-            : dragGhost.tpl.name}
+          {dragGhost.tpl.name}
         </div>
       )}
     </div>

@@ -1,7 +1,34 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --subtle: #f1efe9;
+  --board: #f6f4ee;
+  --dot: rgba(17, 17, 16, 0.14);
+  --ink: #111110;
+  --ink-2: #3d3c38;
+  --line: rgba(17, 17, 16, 0.18);
+  --line-strong: rgba(17, 17, 16, 0.34);
+  --shadow: 2px 2px 0 rgba(17, 17, 16, 0.12);
+  --accent: #0b4f3a;
+  --accent-hover: #083d2c;
+  --accent-ink: #faf9f6;
+  --origin-bg: #dbe9f5;
+  --origin-ink: #103252;
+  --origin-dot: #235c8d;
+  --transit-bg: #f6e4c4;
+  --transit-ink: #4f3205;
+  --transit-dot: #a86c14;
+  --sell-bg: #d7ece2;
+  --sell-ink: #083d2c;
+  --sell-dot: #0b4f3a;
+  --unrev-bg: #efece4;
+  --unrev-ink: #3d3c38;
+  --alert-bg: #f8e3df;
+  --alert-ink: #7a2318;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -18,9 +45,9 @@
 
   body {
     margin: 0;
-    background: #0e0e10;
-    color: #f4f4f6;
-    font: 14px/1.55 "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -32,8 +59,25 @@
   }
 }
 
+.font-serif-display {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.slab-card {
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
 .fade-slide-in {
-  animation: fadeSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeSlideIn 0.25s var(--ease) both;
 }
 
 .globe-arc-flow {
