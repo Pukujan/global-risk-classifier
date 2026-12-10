@@ -639,6 +639,15 @@ export class OctoClient {
       return existing;
     }
 
+    // Prefer saved long-lived 15-day working passes first (zero extra Vault round-trip, never breaks after 24h)
+    if (!opts?.authScheme && !opts?.authHeader) {
+      const preMinted = this.getPreMintedLease(itemId);
+      if (preMinted) {
+        this.leaseCache.set(cacheKey, preMinted);
+        return preMinted;
+      }
+    }
+
     if (this.cfg.vaultGrant) {
       const res = await this.request<{
         rawSecret?: string;
@@ -668,10 +677,10 @@ export class OctoClient {
       }
     }
 
-    const preMinted = this.getPreMintedLease(itemId);
-    if (preMinted) {
-      this.leaseCache.set(cacheKey, preMinted);
-      return preMinted;
+    const preMintedFallback = this.getPreMintedLease(itemId);
+    if (preMintedFallback) {
+      this.leaseCache.set(cacheKey, preMintedFallback);
+      return preMintedFallback;
     }
     return null;
   }

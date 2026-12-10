@@ -144,6 +144,8 @@ export type AppMachineEvent =
       setStops?: RouteStop[];
       setProducts?: ProductSpec[];
       focusLocationId?: string | null;
+      switchWorkspace?: SpatialWorkspace;
+      openVrRoom?: boolean;
     }
   | { type: "SET_FACTS"; facts: ClarifyingFacts }
   | { type: "START_WALK"; firstStopId: string }
@@ -418,6 +420,13 @@ export const appMachine = setup({
     },
     APPLY_CHAT_ACTIONS: {
       actions: assign(({ context, event }) => ({
+        workspace: event.switchWorkspace ?? context.workspace,
+        overviewOpen:
+          event.openVrRoom !== undefined
+            ? event.openVrRoom
+            : event.switchWorkspace
+            ? false
+            : context.overviewOpen,
         routeStops: event.setStops
           ? dedupeStops(event.setStops)
           : context.routeStops,

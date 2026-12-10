@@ -58,7 +58,9 @@ import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
+import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
 import { useGyroscope } from "./components/spatial/useGyroscope.js";
+import type { A2UIChoiceCard } from "../server/tanstackAiStream.js";
 import {
   buildHubOverride,
   LiveHubDock,
@@ -123,7 +125,9 @@ interface FollowUpTurn {
   reports?: MarketAssessmentReport[];
   roleStops?: VisualStopSummary[];
   answer?: string;
+  streaming?: boolean;
   visual?: VisualBlock;
+  choices?: A2UIChoiceCard[];
   sources?: Array<{ title: string; url: string }>;
   folded?: boolean;
   walkStopId?: string;
@@ -839,7 +843,21 @@ export default function App() {
         return out;
       });
 
-      const res = await fetch("/api/chat/ask", {
+      const turnId = `turn_${Date.now()}`;
+      setFollowUps((prev) => [
+        ...prev.map((turn) => ({ ...turn, folded: true })),
+        {
+          id: turnId,
+          userText,
+          kind: "llm",
+          answer: "",
+          streaming: true,
+          folded: false,
+        },
+      ]);
+      scrollChatToBottom();
+
+      const res = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -850,9 +868,24 @@ export default function App() {
           facts,
           history: historyPayload,
           cachedReports,
+          spatialState: {
+            workspace,
+            overviewOpen,
+            hubOverrides,
+          },
         }),
       });
-      const json = (await res.json()) as {
+
+      if (!res.ok || !res.body) {
+        throw new Error("Stream unavailable");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = "";
+      let streamedText = "";
+
+      const applyCompletePayload = (json: {
         answer?: string;
         visual?: VisualBlock;
         roleStops?: VisualStopSummary[];
@@ -862,51 +895,118 @@ export default function App() {
         stopsInferred?: boolean;
         productsInferred?: boolean;
         effectiveProducts?: ProductSpec[];
+        choices?: A2UIChoiceCard[];
         uiActions?: {
           setStops?: RouteStop[];
           setProducts?: ProductSpec[];
           focusLocationId?: string | null;
+          switchWorkspace?: SpatialWorkspace;
+          openVrRoom?: boolean;
         };
+      }) => {
+        const nextStops =
+          json.uiActions?.setStops ??
+          (json.stopsInferred && json.normalizedStops
+            ? json.normalizedStops
+            : undefined);
+        const nextProducts =
+          json.uiActions?.setProducts ??
+          (json.productsInferred && json.effectiveProducts
+            ? json.effectiveProducts
+            : undefined);
+        const nextFocus = json.uiActions?.focusLocationId;
+        const nextWorkspace = json.uiActions?.switchWorkspace;
+        const nextVrRoom = json.uiActions?.openVrRoom;
+
+        if (
+          nextStops ||
+          nextProducts ||
+          nextFocus !== undefined ||
+          nextWorkspace ||
+          nextVrRoom !== undefined
+        ) {
+          send({
+            type: "APPLY_CHAT_ACTIONS",
+            setStops: nextStops,
+            setProducts: nextProducts,
+            focusLocationId: nextFocus,
+            switchWorkspace: nextWorkspace,
+            openVrRoom: nextVrRoom,
+          });
+        }
+        queryClient.invalidateQueries({ queryKey: ["sessions"] });
+
+        setFollowUps((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? {
+                  ...t,
+                  streaming: false,
+                  answer:
+                    json.answer ||
+                    streamedText ||
+                    "Could not reach the assistant right now. Try again in a moment.",
+                  visual: json.visual,
+                  choices: json.choices,
+                  roleStops: json.roleStops,
+                  sources: json.sources,
+                  reports: json.reports,
+                }
+              : t
+          )
+        );
+        scrollChatToBottom();
       };
 
-      const nextStops =
-        json.uiActions?.setStops ??
-        (json.stopsInferred && json.normalizedStops
-          ? json.normalizedStops
-          : undefined);
-      const nextProducts =
-        json.uiActions?.setProducts ??
-        (json.productsInferred && json.effectiveProducts
-          ? json.effectiveProducts
-          : undefined);
-      const nextFocus = json.uiActions?.focusLocationId;
-      if (nextStops || nextProducts || nextFocus !== undefined) {
-        send({
-          type: "APPLY_CHAT_ACTIONS",
-          setStops: nextStops,
-          setProducts: nextProducts,
-          focusLocationId: nextFocus,
-        });
-      }
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      const processEventBlock = (block: string) => {
+        const lines = block.split("\n");
+        let evName = "message";
+        let dataStr = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+        }
+        if (!dataStr) return;
+        try {
+          const payload = JSON.parse(dataStr);
+          if (evName === "meta" && Array.isArray(payload.roleStops)) {
+            setFollowUps((prev) =>
+              prev.map((t) =>
+                t.id === turnId ? { ...t, roleStops: payload.roleStops } : t
+              )
+            );
+          } else if (evName === "delta" && typeof payload.delta === "string") {
+            streamedText += payload.delta;
+            const snapshot = streamedText;
+            setFollowUps((prev) =>
+              prev.map((t) =>
+                t.id === turnId ? { ...t, answer: snapshot } : t
+              )
+            );
+            scrollChatToBottom();
+          } else if (evName === "complete") {
+            applyCompletePayload(payload);
+          }
+        } catch {
+          // Ignore partial SSE JSON chunks
+        }
+      };
 
-      setFollowUps((prev) => [
-        ...prev.map((turn) => ({ ...turn, folded: true })),
-        {
-          id: `turn_${Date.now()}`,
-          userText,
-          kind: "llm",
-          answer:
-            json.answer ??
-            "Could not reach the assistant right now. Try again in a moment.",
-          visual: json.visual,
-          roleStops: json.roleStops,
-          sources: json.sources,
-          reports: json.reports,
-          folded: false,
-        },
-      ]);
-      scrollChatToBottom();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const parts = sseBuffer.split("\n\n");
+        sseBuffer = parts.pop() ?? "";
+        for (const part of parts) {
+          if (part.trim()) processEventBlock(part);
+        }
+      }
+      if (sseBuffer.trim()) processEventBlock(sseBuffer);
+
+      setFollowUps((prev) =>
+        prev.map((t) => (t.id === turnId && t.streaming ? { ...t, streaming: false } : t))
+      );
     } finally {
       setBusyQuery(false);
     }
@@ -1130,6 +1230,7 @@ export default function App() {
       rightOccupied={rightOccupied}
       isCompact={isCompact}
       gyroRootRef={gyro.rootRef}
+      gyroRef={gyro.gyroRef}
       gyroEnabled={gyro.enabled}
       gestureCue={
         activeDragHub
@@ -1137,10 +1238,14 @@ export default function App() {
           : gestureCue
       }
       stats={cockpitStats}
+      sessionsCount={sessions.length}
       onSwitchWorkspace={(ws) =>
         send({ type: "SWITCH_WORKSPACE", workspace: ws })
       }
       onOpenChat={() => send({ type: "OPEN_CHAT" })}
+      onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
+      onQuickAsk={(q) => handleAsk("llm", q)}
+      onQuickAddHub={(hubId) => handleDropHubOnRoute(hubId, "origin")}
       onSetOverview={(open) => send({ type: "SET_OVERVIEW", open })}
       onEmitCue={setGestureCue}
       stage={
@@ -1373,7 +1478,7 @@ export default function App() {
               }`}
             >
               <LayoutGrid size={14} />
-              <span className="hidden xl:inline">3D Room</span>
+              <span className="hidden xl:inline">360° VR</span>
             </button>
           </nav>
 
@@ -1688,6 +1793,55 @@ export default function App() {
                               text={turn.answer}
                               sources={turn.sources}
                             />
+                            {turn.choices && turn.choices.length > 0 && (
+                              <A2UIChoiceDeck
+                                choices={turn.choices}
+                                onLoadInBlueprint={(choice) => {
+                                  const nextProd: ProductSpec = {
+                                    id: `prod-custom-${choice.productName
+                                      .toLowerCase()
+                                      .replace(/[^a-z0-9]+/g, "-")}`,
+                                    name: choice.productName,
+                                    type: "custom",
+                                    isStandalone: true,
+                                    salesChannel: facts.salesChannel,
+                                  };
+                                  send({
+                                    type: "APPLY_CHAT_ACTIONS",
+                                    setProducts: [nextProd],
+                                    switchWorkspace: "blueprint",
+                                  });
+                                  setGestureCue(
+                                    `3D Blueprint → ${choice.productName}`
+                                  );
+                                  window.setTimeout(
+                                    () => setGestureCue(null),
+                                    2200
+                                  );
+                                }}
+                                onDeepDive={(choice) => {
+                                  const nextProd: ProductSpec = {
+                                    id: `prod-custom-${choice.productName
+                                      .toLowerCase()
+                                      .replace(/[^a-z0-9]+/g, "-")}`,
+                                    name: choice.productName,
+                                    type: "custom",
+                                    isStandalone: true,
+                                    salesChannel: facts.salesChannel,
+                                  };
+                                  send({
+                                    type: "SET_PRODUCTS",
+                                    products: [nextProd],
+                                  });
+                                  handleAsk(
+                                    "llm",
+                                    `Break down the component sourcing hubs, tariffs, and import/export regulations for ${choice.productName} across my route`,
+                                    undefined,
+                                    [nextProd]
+                                  );
+                                }}
+                              />
+                            )}
                             {turn.visual && (
                               <div className="rounded-[10px] overflow-hidden bg-[#FAF9F6] text-[#111110] p-1">
                                 <VisualBlockView block={turn.visual} />

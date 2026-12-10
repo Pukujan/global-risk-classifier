@@ -12,6 +12,8 @@ import {
   Network,
 } from "lucide-react";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
+import type { GyroState } from "./useGyroscope.js";
+import { VRRoom360 } from "./VRRoom360.js";
 
 export interface CockpitPreviewStats {
   productName: string;
@@ -33,11 +35,16 @@ interface SpatialCockpitProps {
   rightOccupied?: boolean;
   isCompact: boolean;
   gyroRootRef: React.RefObject<HTMLDivElement>;
+  gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
   gestureCue: string | null;
   stats: CockpitPreviewStats;
+  sessionsCount: number;
   onSwitchWorkspace: (ws: SpatialWorkspace) => void;
   onOpenChat: () => void;
+  onOpenProjects: () => void;
+  onQuickAsk: (question: string) => void;
+  onQuickAddHub: (hubId: string) => void;
   onSetOverview: (open: boolean) => void;
   onEmitCue: (cue: string | null) => void;
   stage: ReactNode;
@@ -94,18 +101,22 @@ export function SpatialCockpit({
   rightOccupied = false,
   isCompact,
   gyroRootRef,
+  gyroRef,
   gyroEnabled,
   gestureCue,
   stats,
+  sessionsCount,
   onSwitchWorkspace,
   onOpenChat,
+  onOpenProjects,
+  onQuickAsk,
+  onQuickAddHub,
   onSetOverview,
   onEmitCue,
   stage,
   children,
 }: SpatialCockpitProps) {
   const [transitionDir, setTransitionDir] = useState<string>("");
-  const [hoveredScreen, setHoveredScreen] = useState<string | null>(null);
   const swipeAccumRef = useRef({ dx: 0, dy: 0, lockedUntil: 0, timer: 0 });
   const prevWorkspaceRef = useRef<SpatialWorkspace>(workspace);
 
@@ -402,24 +413,26 @@ export function SpatialCockpit({
             </button>
           )}
 
-          {/* Overhead Top Angled Display: Analytics / Globe */}
-          <button
-            type="button"
-            onClick={() => onSwitchWorkspace(topTarget.id)}
-            className="vr-wing vr-wing-top pointer-events-auto group"
-            aria-label={`Switch to ${topTarget.label}`}
-          >
-            <TopIcon
-              size={12}
-              className="text-[#F59E0B] group-hover:text-[#00F59B] transition-colors shrink-0"
-            />
-            <span className="text-[11px] font-semibold text-[#EBF4FA]">
-              {topTarget.label}
-            </span>
-            <span className="font-mono-code text-[10px] text-[#90A8BC]">
-              {topTarget.metric}
-            </span>
-          </button>
+          {/* Overhead Top Angled Display: Analytics / Globe (hidden when side panel shifts stage) */}
+          {!leftOccupied && !rightOccupied && (
+            <button
+              type="button"
+              onClick={() => onSwitchWorkspace(topTarget.id)}
+              className="vr-wing vr-wing-top pointer-events-auto group"
+              aria-label={`Switch to ${topTarget.label}`}
+            >
+              <TopIcon
+                size={12}
+                className="text-[#F59E0B] group-hover:text-[#00F59B] transition-colors shrink-0"
+              />
+              <span className="text-[11px] font-semibold text-[#EBF4FA]">
+                {topTarget.label}
+              </span>
+              <span className="font-mono-code text-[10px] text-[#90A8BC]">
+                {topTarget.metric}
+              </span>
+            </button>
+          )}
 
           {/* Diagonal Upper-Right Angled Screen: 3D Graph / Globe */}
           {!rightOccupied && (
@@ -444,210 +457,34 @@ export function SpatialCockpit({
       )}
 
       {/* =====================================================================
-          FULL 3D VR COCKPIT OVERVIEW (All 5 Screens Suspended Around You)
+          REAL 360° VR/AR SPHERICAL ROOM (React Three Fiber + Drei)
          ===================================================================== */}
       {overviewOpen && (
-        <div
-          data-vr-overview="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onSetOverview(false);
+        <VRRoom360
+          workspace={workspace}
+          stats={stats}
+          gyroRef={gyroRef}
+          gyroEnabled={gyroEnabled}
+          sessionsCount={sessionsCount}
+          onEnterWorkspace={(ws) => {
+            onSwitchWorkspace(ws);
+            onSetOverview(false);
           }}
-          className="fixed inset-0 z-30 pt-[62px] pb-6 px-4 flex items-center justify-center vr-overview-backdrop fade-slide-in"
-        >
-          <div className="vr-overview-stage relative w-full max-w-[1140px] h-[min(78vh,640px)]">
-            {/* TOP OVERHEAD SCREEN — Analytics & Outlook */}
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredScreen("analytics")}
-              onMouseLeave={() => setHoveredScreen(null)}
-              onClick={() => {
-                onSwitchWorkspace("analytics");
-                onSetOverview(false);
-              }}
-              className={`vr-deck-card vr-deck-top ${
-                workspace === "analytics" ? "vr-deck-active" : ""
-              } ${hoveredScreen === "analytics" ? "vr-deck-hover" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]">
-                  <Activity size={14} className="text-[#F59E0B]" />
-                  <span>Analytics · Overhead</span>
-                </span>
-                <span className="font-mono-code text-[10px] text-[#90A8BC]">
-                  4
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 pt-2">
-                <div className="rounded-[7px] bg-[#04080B]/70 border border-[#00F59B]/25 px-2.5 py-1.5 text-left">
-                  <div className="font-mono-code text-base font-semibold text-[#00F59B]">
-                    {stats.activeRules}
-                  </div>
-                  <div className="text-[10px] text-[#90A8BC]">Rules</div>
-                </div>
-                <div className="rounded-[7px] bg-[#04080B]/70 border border-[#F87171]/25 px-2.5 py-1.5 text-left">
-                  <div className="font-mono-code text-base font-semibold text-[#F87171]">
-                    {stats.liveRecalls}
-                  </div>
-                  <div className="text-[10px] text-[#90A8BC]">Recalls</div>
-                </div>
-                <div className="rounded-[7px] bg-[#04080B]/70 border border-[#F59E0B]/25 px-2.5 py-1.5 text-left">
-                  <div className="font-mono-code text-base font-semibold text-[#F59E0B]">
-                    {stats.upcomingCount}
-                  </div>
-                  <div className="text-[10px] text-[#90A8BC]">Upcoming</div>
-                </div>
-              </div>
-            </button>
-
-            {/* LEFT ANGLED WING — Research Chat */}
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredScreen("chat")}
-              onMouseLeave={() => setHoveredScreen(null)}
-              onClick={() => {
-                onSetOverview(false);
-                onOpenChat();
-              }}
-              className={`vr-deck-card vr-deck-left ${
-                chatOpen ? "vr-deck-active" : ""
-              } ${hoveredScreen === "chat" ? "vr-deck-hover" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00F59B]">
-                  <MessageSquare size={14} />
-                  <span>Research Chat</span>
-                </span>
-                <span className="font-mono-code text-[10px] text-[#90A8BC]">
-                  Left
-                </span>
-              </div>
-              <div className="mt-3 text-left grid gap-1.5">
-                <div className="text-sm font-semibold text-[#EBF4FA] truncate">
-                  {stats.productName}
-                </div>
-                <p className="m-0 text-xs text-[#90A8BC] line-clamp-3 leading-relaxed">
-                  {stats.latestChatLine}
-                </p>
-              </div>
-            </button>
-
-            {/* CENTER STAGE — 3D Global Route */}
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredScreen("globe")}
-              onMouseLeave={() => setHoveredScreen(null)}
-              onClick={() => {
-                onSwitchWorkspace("globe");
-                onSetOverview(false);
-              }}
-              className={`vr-deck-card vr-deck-center ${
-                workspace === "globe" ? "vr-deck-active" : ""
-              } ${hoveredScreen === "globe" ? "vr-deck-hover" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00F59B]">
-                  <Globe size={15} />
-                  <span>3D Globe · Center</span>
-                </span>
-                <span className="font-mono-code text-[10px] text-[#90A8BC]">
-                  1
-                </span>
-              </div>
-
-              {/* Minimal holographic orbit emblem */}
-              <div className="my-auto flex flex-col items-center justify-center py-3">
-                <div className="relative h-24 w-24 flex items-center justify-center">
-                  <div className="absolute inset-0 rounded-full border border-[#38BDF8]/45 vr-slow-spin" />
-                  <div className="absolute inset-2.5 rounded-full border border-dashed border-[#00F59B]/55 vr-reverse-spin" />
-                  <div className="h-12 w-12 rounded-full bg-radial from-[#38BDF8]/30 to-[#081118] border border-[#7DD3FC]/40 flex items-center justify-center">
-                    <Globe size={22} className="text-[#7DD3FC]" />
-                  </div>
-                </div>
-                <div className="mt-3 font-mono-code text-sm font-semibold text-[#EBF4FA]">
-                  {stats.routeLabel}
-                </div>
-                <div className="text-[11px] text-[#90A8BC]">
-                  {stats.stopCount} active stops
-                </div>
-              </div>
-            </button>
-
-            {/* RIGHT ANGLED WING — 3D Blueprint */}
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredScreen("blueprint")}
-              onMouseLeave={() => setHoveredScreen(null)}
-              onClick={() => {
-                onSwitchWorkspace("blueprint");
-                onSetOverview(false);
-              }}
-              className={`vr-deck-card vr-deck-right ${
-                workspace === "blueprint" ? "vr-deck-active" : ""
-              } ${hoveredScreen === "blueprint" ? "vr-deck-hover" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#38BDF8]">
-                  <Box size={14} />
-                  <span>3D Blueprint</span>
-                </span>
-                <span className="font-mono-code text-[10px] text-[#90A8BC]">
-                  2
-                </span>
-              </div>
-              <div className="mt-3 text-left grid gap-2">
-                <div className="text-sm font-semibold text-[#EBF4FA] truncate">
-                  {stats.productName}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div className="rounded-[7px] bg-[#04080B]/70 border border-[#38BDF8]/25 px-2.5 py-1.5">
-                    <div className="font-mono-code text-base font-semibold text-[#38BDF8]">
-                      {stats.partCount}
-                    </div>
-                    <div className="text-[10px] text-[#90A8BC]">Parts</div>
-                  </div>
-                  <div className="rounded-[7px] bg-[#04080B]/70 border border-[#00F59B]/25 px-2.5 py-1.5">
-                    <div className="font-mono-code text-base font-semibold text-[#00F59B]">
-                      3D
-                    </div>
-                    <div className="text-[10px] text-[#90A8BC]">Explode</div>
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {/* DIAGONAL UPPER-RIGHT SCREEN — 3D Supply Network Graph */}
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredScreen("graph")}
-              onMouseLeave={() => setHoveredScreen(null)}
-              onClick={() => {
-                onSwitchWorkspace("graph");
-                onSetOverview(false);
-              }}
-              className={`vr-deck-card vr-deck-diag ${
-                workspace === "graph" ? "vr-deck-active" : ""
-              } ${hoveredScreen === "graph" ? "vr-deck-hover" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC]">
-                  <Network size={14} className="text-[#00F59B]" />
-                  <span>3D Graph · Diagonal</span>
-                </span>
-                <span className="font-mono-code text-[10px] text-[#90A8BC]">
-                  3
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <span className="font-mono-code text-lg font-semibold text-[#EBF4FA]">
-                  {stats.nodeCount}
-                </span>
-                <span className="text-[11px] text-[#90A8BC]">
-                  orbital nodes
-                </span>
-              </div>
-            </button>
-          </div>
-        </div>
+          onOpenChat={() => {
+            onSetOverview(false);
+            onOpenChat();
+          }}
+          onOpenProjects={() => {
+            onSetOverview(false);
+            onOpenProjects();
+          }}
+          onQuickAsk={(q) => {
+            onSetOverview(false);
+            onQuickAsk(q);
+          }}
+          onQuickAddHub={onQuickAddHub}
+          onExit={() => onSetOverview(false)}
+        />
       )}
 
       {/* Ephemeral Whisper-Quiet Gesture Mode Cue (ONLY visible while holding modifier or dragging) */}

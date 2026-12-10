@@ -28,6 +28,11 @@ import {
   analyzeSupplyChainDynamic,
 } from "./supplyChainEngine.js";
 import {
+  extractDirectivesAndChoices,
+  streamWithTanStackAI,
+  type A2UIChoiceCard,
+} from "./tanstackAiStream.js";
+import {
   fetchFormattedOpenFeed,
   OFFICIAL_SOURCE_REGISTRY,
   runPrefetchPipeline,
@@ -1502,71 +1507,47 @@ app.post("/api/chat/ask", async (req, res) => {
     maxTokens: 1100,
   });
 
-  // Parse and strip optional [[UI_CONTEXT: ...]] directive returned by the live AI
+  // Parse and strip optional [[UI_CONTEXT:...]] and [[A2UI_CHOICES:...]] directives returned by the live AI
+  const validAtlasIds = new Set(JURISDICTION_ATLAS.map((j) => j.id));
+  const parsedMeta = extractDirectivesAndChoices(llmRes.content, validAtlasIds);
   let finalNormalizedStops = normalizedStops;
   let finalStopsInferred = stopsInferred;
   let finalProducts = effectiveProducts;
   let finalProductsInferred = productsInferred;
-  let rawAnswer = llmRes.content;
+  let rawAnswer = parsedMeta.cleanText;
+  const a2uiChoices: A2UIChoiceCard[] = parsedMeta.choices;
 
-  if (rawAnswer) {
-    const ctxMatch = rawAnswer.match(/\[\[UI_CONTEXT:\s*([^\]]+)\]\]/i);
-    if (ctxMatch) {
-      rawAnswer = rawAnswer.replace(ctxMatch[0], "").trim();
-      const body = ctxMatch[1];
-      const prodPart = body.match(/product\s*=\s*([^|\]]+)/i)?.[1]?.trim();
-      const stopsPart = body.match(/stops\s*=\s*([^|\]]+)/i)?.[1]?.trim();
-
-      if (prodPart && prodPart.length >= 2 && prodPart.length <= 60 && !finalProductsInferred) {
-        const cleanName = prodPart.replace(/^["']|["']$/g, "").trim();
-        if (cleanName && cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
-          finalProducts = [
-            {
-              id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-              name: cleanName,
-              type: "custom",
-              isStandalone: true,
-              salesChannel: facts.salesChannel,
-            },
-          ];
-          finalProductsInferred = true;
-        }
-      }
-
-      if (stopsPart && !finalStopsInferred) {
-        const validAtlasIds = new Set(JURISDICTION_ATLAS.map((j) => j.id));
-        const parsedStops: RouteStop[] = [];
-        for (const token of stopsPart.split(",")) {
-          const [rawId, rawRole] = token.trim().split(":");
-          const id = (rawId ?? "").trim().toLowerCase();
-          if (!validAtlasIds.has(id) || parsedStops.some((s) => s.id === id)) continue;
-          const role: RouteStopRole =
-            rawRole === "origin" || rawRole === "transit" || rawRole === "sell"
-              ? rawRole
-              : parsedStops.length === 0
-              ? "origin"
-              : "sell";
-          parsedStops.push({ id, role });
-        }
-        if (parsedStops.length >= 1) {
-          finalNormalizedStops = parsedStops;
-          finalStopsInferred = true;
-        }
-      }
+  if (parsedMeta.directive.product && !finalProductsInferred) {
+    const cleanName = parsedMeta.directive.product;
+    if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
+      finalProducts = [
+        {
+          id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: cleanName,
+          type: "custom",
+          isStandalone: true,
+          salesChannel: facts.salesChannel,
+        },
+      ];
+      finalProductsInferred = true;
     }
   }
+  if (parsedMeta.directive.stops && parsedMeta.directive.stops.length >= 1 && !finalStopsInferred) {
+    finalNormalizedStops = parsedMeta.directive.stops;
+    finalStopsInferred = true;
+  }
 
-  // Never dump an unrelated E-bike template if live AI was temporarily unavailable on an unrelated topic
-  const questionMentionsActive =
-    finalProductsInferred ||
-    /\b(e-?bike|battery|batteries|charger|chip|semiconductor|ul\s*2849|ul\s*2271|ccc|un\s*38\.3|route|stops)\b/i.test(
+  // Never dump an unrelated customs stub for open-ended strategy/innovation or custom topics if live AI is unreachable
+  const isReviewedCoreQuestion =
+    !hasCustomProduct &&
+    /\b(e-?bike|battery|batteries|charger|chip|semiconductor|ul\s*2849|ul\s*2271|ccc|un\s*38\.3)\b/i.test(
       question
     );
   const answer =
     rawAnswer ||
-    (questionMentionsActive
+    (isReviewedCoreQuestion
       ? baseline.prose
-      : "### Live research assistant is temporarily busy\n\nI couldn't reach the live research model just now to answer your question properly. Please try sending your question again in a moment.");
+      : "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model just now to answer your question in depth. Try sending your question again in a moment, or check that your Octo Vault working passes are active.");
   const modelUsed = llmRes.modelUsed;
   const provider = llmRes.provider;
 
@@ -1664,6 +1645,8 @@ app.post("/api/chat/ask", async (req, res) => {
     setStops?: RouteStop[];
     setProducts?: ProductSpec[];
     focusLocationId?: string | null;
+    switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
+    openVrRoom?: boolean;
   } = {};
   if (finalStopsInferred) {
     uiActions.setStops = finalNormalizedStops;
@@ -1673,6 +1656,12 @@ app.post("/api/chat/ask", async (req, res) => {
   }
   if (focusLocationId !== undefined) {
     uiActions.focusLocationId = focusLocationId;
+  }
+  if (parsedMeta.directive.switchWorkspace) {
+    uiActions.switchWorkspace = parsedMeta.directive.switchWorkspace;
+  }
+  if (parsedMeta.directive.openVrRoom) {
+    uiActions.openVrRoom = true;
   }
 
   res.json({
@@ -1689,8 +1678,289 @@ app.post("/api/chat/ask", async (req, res) => {
     productsInferred: finalProductsInferred,
     effectiveProducts: finalProducts,
     supplyChain: finalSupplyChain,
+    choices: a2uiChoices,
     uiActions,
   });
+});
+
+/**
+ * TanStack AI Live Streaming Chat + AG-UI Shared Spatial State + Google A2UI Interactive Choice Cards
+ */
+app.post("/api/chat/stream", async (req, res) => {
+  const traceStartMs = Date.now();
+  const sessionId = String(req.body?.sessionId ?? "").trim();
+  const question = String(req.body?.question ?? "").trim();
+  const baseStops = normalizeRouteStops(req.body?.routeStops);
+  const { stops: normalizedStops, inferred: stopsInferred } =
+    inferStopsFromQuestion(question, baseStops);
+  const facts = normalizeFactsInput(req.body?.facts);
+  const history =
+    (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
+  const cachedReports =
+    (req.body?.cachedReports as MarketAssessmentReport[] | undefined) ?? [];
+  const spatialState = (req.body?.spatialState ?? {}) as {
+    workspace?: string;
+    overviewOpen?: boolean;
+    hubOverrides?: Record<string, { hubName?: string; tariffPct?: number }>;
+  };
+
+  if (!question) {
+    res.status(400).json({ error: "question is required" });
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const { products: effectiveProducts, inferred: productsInferred } =
+    inferProductsFromQuestion(question, baseProducts, facts.salesChannel);
+
+  const reports = await ensureAssessedReports({
+    sessionId,
+    products: effectiveProducts,
+    stops: normalizedStops,
+    facts,
+    cachedReports,
+  });
+  const preliminaryBaseline = buildVisualKnowledgeResponse({
+    question,
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports,
+    facts,
+  });
+
+  const hasCustomProduct = effectiveProducts.some((p) => p.type === "custom");
+  const hasUnreviewedStop =
+    preliminaryBaseline.roleStops.some((s) => s.coverage === "unreviewed") ||
+    normalizedStops.some(
+      (s) => !JURISDICTION_ATLAS.find((j) => j.id === s.id)?.reviewedChecklist
+    );
+
+  // Send immediate inferred context so the UI feels instant
+  sendEvent("meta", {
+    roleStops: preliminaryBaseline.roleStops,
+    effectiveProducts,
+    normalizedStops,
+  });
+
+  let liveSnippets: ColdStartSnippet[] = [];
+  if (hasCustomProduct || hasUnreviewedStop) {
+    liveSnippets = await runColdStartWebLookup({
+      products: effectiveProducts,
+      roleStops: preliminaryBaseline.roleStops,
+      question,
+    });
+  }
+  const liveWebUsed = liveSnippets.length > 0;
+
+  const baseline = liveWebUsed
+    ? buildVisualKnowledgeResponse({
+        question,
+        products: effectiveProducts,
+        stops: normalizedStops,
+        reports,
+        facts,
+        liveSnippets,
+      })
+    : preliminaryBaseline;
+
+  const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
+  const supplyChain = analyzeSupplyChain({
+    products: effectiveProducts,
+    stops: normalizedStops,
+  });
+
+  const overrideSummary = spatialState.hubOverrides
+    ? Object.entries(spatialState.hubOverrides)
+        .map(([k, v]) => `${k} -> ${v.hubName ?? "Custom"} (~${v.tariffPct ?? 8}%)`)
+        .join(", ")
+    : "";
+
+  const systemPrompt = [
+    "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
+    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.map((p) => p.name).join(", ")}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
+    "",
+    "Route stops and roles:",
+    routeRoleContext,
+    "",
+    `Upstream supply summary: ${supplyChain.recommendedSummary}`,
+    liveWebUsed
+      ? `Live web snippets:\n${liveSnippets.map((s, i) => `${i + 1}. ${s.title} (${s.url}) — ${s.snippet}`).join("\n")}`
+      : "",
+    "",
+    "How to respond:",
+    "1. Answer the user's ACTUAL question directly, deeply, and practically — whether it is about cutting-edge product innovation, missing technology gaps (e.g., autonomous agricultural machinery for India), sourcing & tariffs, or global product regulations.",
+    "2. Write in clear, warm, human prose (short scannable paragraphs, one concise ### heading). Never use cryptic shorthand without explaining it in everyday words.",
+    "3. Pure knowledge only: never audit whether the user already holds licenses or add unsolicited next-step checklists unless asked.",
+    "4. Respect stop roles strictly: 'Made here' = export/shipping safety only; 'Transit' = bonded transit/transshipment only; 'Sell here' = local import/retail rules.",
+    "5. Whenever the user asks an open-ended, exploratory, brainstorming, innovation, or broad category question (like agricultural machinery, robotics, energy hardware, or 'what do you recommend'), append ONE single-line JSON block at the very end so the app renders interactive 3D choice cards: [[A2UI_CHOICES: [{\"title\":\"Short Concept Name\",\"tag\":\"Category\",\"summary\":\"1 sentence why it solves a real gap\",\"keyAngle\":\"Key sourcing or compliance advantage\",\"productName\":\"Exact Short Product Name\"}]]] (give 3 distinct, concrete options).",
+    "6. Whenever the user introduces a new product, country, or explicitly asks to open/switch a screen (globe, blueprint, graph, analytics, vr), append ONE metadata line at the very end using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role> | view=<optional screen>]]",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const recentHistory = history.slice(-8).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const streamed = await streamWithTanStackAI({
+    systemPrompt,
+    messages: [...recentHistory, { role: "user", content: question }],
+    temperature: 0.35,
+    maxTokens: 1650,
+    onDelta: (delta) => {
+      sendEvent("delta", { delta });
+    },
+  });
+
+  const validAtlasIds = new Set(JURISDICTION_ATLAS.map((j) => j.id));
+  const parsedDirectives = extractDirectivesAndChoices(streamed.fullText, validAtlasIds);
+
+  let finalNormalizedStops = normalizedStops;
+  let finalStopsInferred = stopsInferred;
+  let finalProducts = effectiveProducts;
+  let finalProductsInferred = productsInferred;
+
+  if (parsedDirectives.directive.product && !finalProductsInferred) {
+    const cleanName = parsedDirectives.directive.product;
+    if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
+      finalProducts = [
+        {
+          id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: cleanName,
+          type: "custom",
+          isStandalone: true,
+          salesChannel: facts.salesChannel,
+        },
+      ];
+      finalProductsInferred = true;
+    }
+  }
+  if (
+    parsedDirectives.directive.stops &&
+    parsedDirectives.directive.stops.length >= 1 &&
+    !finalStopsInferred
+  ) {
+    finalNormalizedStops = parsedDirectives.directive.stops;
+    finalStopsInferred = true;
+  }
+
+  const answer =
+    parsedDirectives.cleanText ||
+    "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model right now. Try sending your question again in a moment.";
+
+  const finalBaseline =
+    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+      ? buildVisualKnowledgeResponse({
+          question,
+          products: finalProducts,
+          stops: finalNormalizedStops,
+          reports,
+          facts,
+          liveSnippets,
+        })
+      : baseline;
+  const finalSupplyChain =
+    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+      ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
+      : supplyChain;
+
+  const uiActions: {
+    setStops?: RouteStop[];
+    setProducts?: ProductSpec[];
+    focusLocationId?: string | null;
+    switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
+    openVrRoom?: boolean;
+  } = {};
+  if (finalStopsInferred) uiActions.setStops = finalNormalizedStops;
+  if (finalProductsInferred) uiActions.setProducts = finalProducts;
+  if (parsedDirectives.directive.switchWorkspace) {
+    uiActions.switchWorkspace = parsedDirectives.directive.switchWorkspace;
+  }
+  if (parsedDirectives.directive.openVrRoom) {
+    uiActions.openVrRoom = true;
+  }
+
+  void octoClient.recordOtelSpan({
+    name: "chat.stream",
+    startTimeMs: traceStartMs,
+    endTimeMs: Date.now(),
+    spanKind: "LLM",
+    attributes: {
+      "llm.model_name": streamed.modelUsed,
+      "grc.provider": streamed.provider,
+      "grc.live_web_used": String(liveWebUsed),
+      "grc.a2ui_choices": String(parsedDirectives.choices.length),
+      "grc.stops": finalNormalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
+      "grc.products": finalProducts.map((p) => p.name).join(","),
+      "input.value": question,
+      "output.value": answer.slice(0, 900),
+    },
+    ok: Boolean(parsedDirectives.cleanText),
+  });
+
+  if (sessionId) {
+    const now = new Date().toISOString();
+    await storage.addMessage({
+      id: `msg_${Date.now()}_u`,
+      sessionId,
+      role: "user",
+      kind: "text",
+      content: question,
+      createdAt: now,
+    });
+    await storage.addMessage({
+      id: `msg_${Date.now() + 1}_a`,
+      sessionId,
+      role: "assistant",
+      kind: "text",
+      content: answer,
+      createdAt: new Date().toISOString(),
+    });
+    const existingSession = await storage.getSession(sessionId);
+    if (existingSession) {
+      const genericTitle = /^(new guide|complete e-bike|untitled session)$/i.test(
+        existingSession.title.trim()
+      );
+      const cleanTitle =
+        question.length > 54 ? `${question.slice(0, 51).trim()}...` : question;
+      await storage.saveSession({
+        ...existingSession,
+        title: genericTitle ? cleanTitle : existingSession.title,
+        selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
+        selectedLocations: finalNormalizedStops.map((s) => s.id),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  sendEvent("complete", {
+    answer,
+    visual: finalBaseline.visual,
+    roleStops: finalBaseline.roleStops,
+    modelUsed: streamed.modelUsed,
+    provider: streamed.provider,
+    liveWebUsed,
+    sources: finalBaseline.sources.slice(0, 6),
+    reports,
+    normalizedStops: finalNormalizedStops,
+    stopsInferred: finalStopsInferred,
+    productsInferred: finalProductsInferred,
+    effectiveProducts: finalProducts,
+    supplyChain: finalSupplyChain,
+    choices: parsedDirectives.choices,
+    uiActions,
+  });
+  res.end();
 });
 
 app.post("/api/supply-chain/analyze", async (req, res) => {

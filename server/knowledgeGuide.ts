@@ -940,21 +940,50 @@ export async function runColdStartWebLookup(params: {
       ? primaryProduct
       : [stopPhrase, primaryProduct].filter(Boolean).join(" ");
 
-  const words = (primaryProduct || "battery")
-    .replace(/[^a-zA-Z0-9\s-]/g, " ")
-    .trim()
+  const US_IDS = new Set(["us", "nyc", "nys", "ca", "tx", "nj"]);
+  const hasUsStop = params.roleStops.some((s) => US_IDS.has(s.jurisdictionId));
+
+  const GENERIC_WORDS = new Set([
+    "machinery",
+    "machine",
+    "equipment",
+    "device",
+    "devices",
+    "system",
+    "systems",
+    "product",
+    "products",
+    "tool",
+    "tools",
+    "hardware",
+    "smart",
+    "complete",
+    "custom",
+    "technology",
+    "industrial",
+  ]);
+  const distinctiveWords = (primaryProduct || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 3);
-  const cpscKeyword = words[words.length - 1] ?? "battery";
+    .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+  const cpscKeyword = distinctiveWords[0] ?? "";
+
+  const isSnippetRelevant = (title: string, snippet: string): boolean => {
+    if (distinctiveWords.length === 0) return false;
+    const hay = `${title} ${snippet}`.toLowerCase();
+    return distinctiveWords.some((w) => hay.includes(w));
+  };
 
   const controller = new AbortController();
   const outerAbortTimer = setTimeout(() => controller.abort(), 4700);
 
   const fedRegTask = async (): Promise<ColdStartSnippet[]> => {
+    if (!hasUsStop || distinctiveWords.length === 0) return [];
     try {
       const url = `https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=${encodeURIComponent(
         searchTerm
-      )}&per_page=2`;
+      )}&per_page=3`;
       const res = await fetch(url, {
         headers: { "User-Agent": COLD_START_UA, Accept: "application/json" },
         signal: controller.signal,
@@ -970,7 +999,12 @@ export async function runColdStartWebLookup(params: {
         }>;
       };
       return (json.results ?? [])
-        .filter((d) => d.title && d.html_url)
+        .filter(
+          (d) =>
+            d.title &&
+            d.html_url &&
+            isSnippetRelevant(d.title, d.abstract || "")
+        )
         .slice(0, 2)
         .map((d) => ({
           title: `Federal Register · ${d.title}`,
@@ -986,6 +1020,7 @@ export async function runColdStartWebLookup(params: {
   };
 
   const cpscTask = async (): Promise<ColdStartSnippet[]> => {
+    if (!hasUsStop || !cpscKeyword) return [];
     try {
       const url = `https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=${encodeURIComponent(
         cpscKeyword
@@ -1003,7 +1038,12 @@ export async function runColdStartWebLookup(params: {
       }>;
       if (!Array.isArray(arr)) return [];
       return arr
-        .filter((r) => r.Title && r.URL)
+        .filter(
+          (r) =>
+            r.Title &&
+            r.URL &&
+            isSnippetRelevant(r.Title, r.Description || "")
+        )
         .slice(0, 1)
         .map((r) => ({
           title: `CPSC Recall Notice · ${r.Title}`,
