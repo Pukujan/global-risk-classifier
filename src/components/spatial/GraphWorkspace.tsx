@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { MapPin, MessageSquare, RotateCw } from "lucide-react";
+import type { JurisdictionSummary, RouteStop } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import {
   Disclosure,
@@ -12,9 +13,10 @@ import {
 interface GraphNode {
   id: string;
   label: string;
-  kind: "core" | "component" | "material" | "hub";
+  kind: "core" | "component" | "material" | "route" | "preview";
   originId?: string;
   originName?: string;
+  roleLabel?: string;
   score: number;
   tariffPct: number;
   riskScore: number;
@@ -26,10 +28,16 @@ interface GraphNode {
 
 export function GraphWorkspace({
   supplyChain,
+  routeStops,
+  previewStops,
+  byId,
   onLocateOrigin,
   onAskAboutNode,
 }: {
   supplyChain: SupplyChainAnalysis | null;
+  routeStops: RouteStop[];
+  previewStops: RouteStop[] | null;
+  byId: Map<string, JurisdictionSummary>;
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskAboutNode: (question: string) => void;
 }) {
@@ -58,6 +66,7 @@ export function GraphWorkspace({
       color: "#EBF4FA",
     });
 
+    // Ring 1: Live Parts & Ring 2: Raw Materials
     const comps = supplyChain?.components ?? [];
     comps.forEach((c, i) => {
       const angle = (i / Math.max(1, comps.length)) * Math.PI * 2;
@@ -70,22 +79,22 @@ export function GraphWorkspace({
         label: c.component,
         kind: "component",
         originId: c.primaryOriginId,
-        originName: c.primaryOriginName,
+        originName: c.whereToSource,
         score: Math.max(40, 100 - Math.round(risk * 0.4)),
-        tariffPct: c.primaryOriginId === "cn" ? 25 : 6,
+        tariffPct: c.primaryOriginId === "cn" ? 25 : 8,
         riskScore: risk,
-        note: `${c.tariffNote}. ${c.logisticsNote}.`,
+        note: `${c.whereToSource}. ${c.tariffNote}.`,
         pos: new THREE.Vector3(
-          Math.cos(angle) * 1.9,
-          0.42 * Math.sin(angle * 2),
-          Math.sin(angle) * 1.9
+          Math.cos(angle) * 1.95,
+          0.55 + 0.3 * Math.sin(angle * 2),
+          Math.sin(angle) * 1.95
         ),
         color: "#38BDF8",
       });
       links.push(["node-core", c.id]);
 
       c.rawMaterials.slice(0, 2).forEach((m, mIdx) => {
-        const mAngle = angle + (mIdx === 0 ? -0.38 : 0.38);
+        const mAngle = angle + (mIdx === 0 ? -0.36 : 0.36);
         const mId = `${c.id}-m-${mIdx}`;
         const rVal =
           m.riskLevel === "high" ? 86 : m.riskLevel === "medium" ? 54 : 24;
@@ -98,11 +107,11 @@ export function GraphWorkspace({
           score: 100 - rVal,
           tariffPct: m.originId === "cn" ? 25 : 5,
           riskScore: rVal,
-          note: `Upstream raw input sourced primarily in ${m.origin} with ${m.riskLevel} concentration risk.`,
+          note: `Raw input sourced primarily from ${m.origin} (${m.riskLevel} concentration risk).`,
           pos: new THREE.Vector3(
-            Math.cos(mAngle) * 3.3,
-            mIdx === 0 ? 0.95 : -0.82,
-            Math.sin(mAngle) * 3.3
+            Math.cos(mAngle) * 3.35,
+            mIdx === 0 ? 1.25 : 0.15,
+            Math.sin(mAngle) * 3.35
           ),
           color: m.riskLevel === "high" ? "#F87171" : "#F59E0B",
         });
@@ -110,45 +119,80 @@ export function GraphWorkspace({
       });
     });
 
-    (supplyChain?.hubComparisons ?? []).slice(0, 4).forEach((h, hIdx, arr) => {
-      const hAngle = (hIdx / Math.max(1, arr.length)) * Math.PI * 2 + 0.5;
+    // Ring 3 (Lower Orbital Plane): LIVE Active Route Stops (and Golden Preview Stops if active!)
+    const activeSet = previewStops && previewStops.length > 0 ? previewStops : routeStops;
+    const isPreviewMode = Boolean(previewStops && previewStops.length > 0);
+    const hubByJurisdiction = new Map(
+      (supplyChain?.hubComparisons ?? []).map((h) => [h.jurisdictionId, h])
+    );
+
+    activeSet.forEach((stop, idx) => {
+      const loc = byId.get(stop.id);
+      const hub = hubByJurisdiction.get(stop.id);
+      const shortName = loc?.name.split(",")[0] ?? stop.id.toUpperCase();
+      const angle = (idx / Math.max(1, activeSet.length)) * Math.PI * 2 + 0.45;
+      const roleLabel =
+        stop.role === "origin"
+          ? "Made here"
+          : stop.role === "transit"
+          ? "Transit hub"
+          : "Sell market";
+      const nodeId = `route-${stop.id}-${idx}`;
       list.push({
-        id: h.id,
-        label: h.name,
-        kind: "hub",
-        originId: h.jurisdictionId,
-        originName: h.name,
-        score: h.overallScore,
-        tariffPct: h.estimatedTariffPct,
-        riskScore: 100 - h.regulatoryEase,
-        transitDays: h.transitDaysToUs,
-        note: h.tradeoff,
+        id: nodeId,
+        label: `${shortName} (${stop.role === "origin" ? "Made" : stop.role === "transit" ? "Transit" : "Sell"})`,
+        kind: isPreviewMode ? "preview" : "route",
+        originId: stop.id,
+        originName: loc?.name ?? shortName,
+        roleLabel,
+        score: hub?.overallScore ?? (stop.role === "sell" ? 80 : 78),
+        tariffPct: hub?.estimatedTariffPct ?? (stop.id === "cn" ? 25 : 8),
+        riskScore: hub ? 100 - hub.regulatoryEase : 35,
+        transitDays: hub?.transitDaysToUs,
+        note:
+          hub?.tradeoff ??
+          `${shortName} is active in your ${isPreviewMode ? "previewed" : "current"} route as ${roleLabel}.`,
         pos: new THREE.Vector3(
-          Math.cos(hAngle) * 2.65,
+          Math.cos(angle) * 2.6,
           -1.45,
-          Math.sin(hAngle) * 2.65
+          Math.sin(angle) * 2.6
         ),
-        color: "#00F59B",
+        color: isPreviewMode
+          ? "#F59E0B"
+          : stop.role === "origin"
+          ? "#38BDF8"
+          : stop.role === "transit"
+          ? "#F59E0B"
+          : "#00F59B",
       });
-      links.push(["node-core", h.id]);
+      links.push(["node-core", nodeId]);
+      if (idx > 0) {
+        links.push([`route-${activeSet[idx - 1].id}-${idx - 1}`, nodeId]);
+      }
     });
 
     return { nodes: list, edges: links };
-  }, [supplyChain]);
+  }, [supplyChain, routeStops, previewStops, byId]);
+
+  useEffect(() => {
+    if (!nodes.some((n) => n.id === selectedId)) {
+      setSelectedId("node-core");
+    }
+  }, [nodes, selectedId]);
 
   const activeNode =
     nodes.find((n) => n.id === selectedId) ?? nodes[0] ?? null;
 
   const connectedNodes = useMemo(() => {
     if (!activeNode) return [];
-    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const byNode = new Map(nodes.map((n) => [n.id, n]));
     const neighborIds = new Set<string>();
     for (const [a, b] of edges) {
       if (a === activeNode.id) neighborIds.add(b);
       if (b === activeNode.id) neighborIds.add(a);
     }
     return Array.from(neighborIds)
-      .map((id) => byId.get(id))
+      .map((id) => byNode.get(id))
       .filter((n): n is GraphNode => Boolean(n));
   }, [activeNode, nodes, edges]);
 
@@ -161,7 +205,7 @@ export function GraphWorkspace({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 120);
-    camera.position.set(0, 0.9, 8.2);
+    camera.position.set(0, 0.9, 8.4);
     camera.lookAt(0, 0, 0);
 
     let renderer: THREE.WebGLRenderer;
@@ -185,18 +229,22 @@ export function GraphWorkspace({
     >();
     const byNodeId = new Map(nodes.map((n) => [n.id, n]));
 
-    // Subtle orbital reference rings
-    for (const r of [1.9, 2.65, 3.35]) {
-      const rg = new THREE.TorusGeometry(r, 0.01, 6, 84);
+    for (const [r, y] of [
+      [1.95, 0.55],
+      [3.35, 0.7],
+      [2.6, -1.45],
+    ]) {
+      const rg = new THREE.TorusGeometry(r, 0.012, 6, 84);
       const rm = new THREE.MeshBasicMaterial({
-        color: "#38BDF8",
+        color: y < 0 ? "#00F59B" : "#38BDF8",
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
       });
       geos.push(rg);
       mats.push(rm);
       const ring = new THREE.Mesh(rg, rm);
       ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
       root.add(ring);
     }
 
@@ -204,10 +252,8 @@ export function GraphWorkspace({
       const radius =
         node.kind === "core"
           ? 0.42
-          : node.kind === "component"
+          : node.kind === "component" || node.kind === "route" || node.kind === "preview"
           ? 0.26
-          : node.kind === "hub"
-          ? 0.24
           : 0.17;
       const geo = new THREE.IcosahedronGeometry(radius, 1);
       const mat = new THREE.MeshBasicMaterial({
@@ -222,8 +268,7 @@ export function GraphWorkspace({
       mesh.position.copy(node.pos);
       root.add(mesh);
 
-      // Generous invisible click sphere so tapping 3D spheres feels effortless
-      const hitGeo = new THREE.SphereGeometry(radius * 1.9, 10, 10);
+      const hitGeo = new THREE.SphereGeometry(radius * 2.0, 10, 10);
       const hitMat = new THREE.MeshBasicMaterial({
         transparent: true,
         opacity: 0,
@@ -253,7 +298,6 @@ export function GraphWorkspace({
       nodeMeshes.set(node.id, { mesh, halo });
     }
 
-    // Glowing connecting beams
     const lineCoords: number[] = [];
     for (const [aId, bId] of edges) {
       const a = byNodeId.get(aId);
@@ -269,7 +313,7 @@ export function GraphWorkspace({
     const lineMat = new THREE.LineBasicMaterial({
       color: "#38BDF8",
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.36,
     });
     geos.push(lineGeo);
     mats.push(lineMat);
@@ -286,7 +330,7 @@ export function GraphWorkspace({
     let prevY = 0;
     let rotY = 0.4;
     let rotX = 0.22;
-    let camZ = 8.2;
+    let camZ = 8.4;
 
     const pickNode = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -360,7 +404,6 @@ export function GraphWorkspace({
 
       renderer.render(scene, camera);
 
-      // Update live 3D-projected node labels directly in DOM
       const layer = labelsLayerRef.current;
       if (layer) {
         const w = container.clientWidth;
@@ -376,8 +419,13 @@ export function GraphWorkspace({
           worldPos.project(camera);
           const x = (worldPos.x * 0.5 + 0.5) * w;
           const y = (-worldPos.y * 0.5 + 0.5) * h;
-          const visible = worldPos.z < 1 && x > 10 && x < w - 10 && y > 10 && y < h - 10;
-          el.style.opacity = visible ? (node.id === selectedIdRef.current ? "1" : "0.78") : "0";
+          const visible =
+            worldPos.z < 1 && x > 10 && x < w - 10 && y > 10 && y < h - 10;
+          el.style.opacity = visible
+            ? node.id === selectedIdRef.current
+              ? "1"
+              : "0.8"
+            : "0";
           el.style.transform = `translate3d(${x.toFixed(1)}px, ${(y - 18).toFixed(1)}px, 0) translate(-50%, -100%)`;
         }
       }
@@ -413,7 +461,7 @@ export function GraphWorkspace({
   return (
     <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-3 px-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
       {/* Full-Screen Clickable 3D Node Constellation */}
-      <div className="relative flex-1 min-h-[300px] rounded-[12px] border border-[#94C5E8]/18 bg-[#050C14] overflow-hidden">
+      <div className="relative flex-1 min-h-[290px] rounded-[12px] border border-[#94C5E8]/18 bg-[#050C14] overflow-hidden">
         <div ref={mountRef} className="w-full h-full" />
 
         {/* Live 3D-tracked Clickable Labels hovering over every glowing 3D sphere */}
@@ -432,6 +480,8 @@ export function GraphWorkspace({
                 className={`pointer-events-auto absolute top-0 left-0 px-2 py-0.5 rounded-[6px] border text-[10px] font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-colors ${
                   isSel
                     ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B] font-semibold"
+                    : n.kind === "preview"
+                    ? "border-[#F59E0B]/60 bg-[#3B2609]/85 text-[#FDE68A]"
                     : "border-[#94C5E8]/25 bg-[#081118]/80 text-[#EBF4FA] hover:border-[#38BDF8]"
                 }`}
               >
@@ -447,7 +497,7 @@ export function GraphWorkspace({
         </div>
       </div>
 
-      {/* Orbit-Ops Visual Telemetry Panel (Zero Paragraph Walls!) */}
+      {/* Orbit-Ops Visual Telemetry Panel */}
       <aside className="w-full lg:w-[400px] max-h-[44vh] lg:max-h-none rounded-[12px] spatial-glass flex flex-col overflow-hidden shrink-0">
         <div className="px-4 py-3 border-b border-[#94C5E8]/15 flex items-center justify-between gap-2 shrink-0">
           <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
@@ -467,7 +517,6 @@ export function GraphWorkspace({
 
         {activeNode && (
           <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
-            {/* Circular Gauges */}
             <div className="flex items-start justify-around gap-2">
               <MetricGauge
                 value={activeNode.score}
@@ -511,12 +560,14 @@ export function GraphWorkspace({
                     ? "Sub-assembly"
                     : activeNode.kind === "material"
                     ? "Raw material"
-                    : "Assembly hub"
+                    : activeNode.kind === "preview"
+                    ? "Preview route"
+                    : activeNode.roleLabel ?? "Active route"
                 }
                 accent
               />
               <Readout
-                label={activeNode.transitDays ? "Transit to U.S." : "Origin"}
+                label={activeNode.transitDays ? "Transit to U.S." : "Location"}
                 value={
                   activeNode.transitDays
                     ? `~${activeNode.transitDays} days`
@@ -525,7 +576,6 @@ export function GraphWorkspace({
               />
             </div>
 
-            {/* Connected Nodes as Clickable Meter Bars */}
             {connectedNodes.length > 0 && (
               <div className="grid gap-2">
                 <span className="text-xs font-semibold text-[#EBF4FA]">
@@ -538,7 +588,7 @@ export function GraphWorkspace({
                     value={cn.score}
                     detail={`${cn.score}/100`}
                     tone={
-                      cn.kind === "hub"
+                      cn.kind === "route" || cn.kind === "preview"
                         ? "accent"
                         : cn.kind === "material"
                         ? "warn"

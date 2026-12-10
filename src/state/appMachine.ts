@@ -330,8 +330,10 @@ export const appMachine = setup({
       }),
     },
     SET_PREVIEW_ROUTE: {
-      actions: assign(({ event }) => ({
+      actions: assign(({ context, event }) => ({
         previewStops: event.stops ? dedupeStops(event.stops) : null,
+        workspace: event.stops ? "globe" : context.workspace,
+        chatFullscreen: event.stops ? false : context.chatFullscreen,
         focusLocationId: null,
       })),
     },

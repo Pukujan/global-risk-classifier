@@ -210,9 +210,9 @@ export function inferProductsFromQuestion(
     return { products: inferred, inferred: true };
   }
 
-  // Detect common non-ebike hardware / electronics categories so a stale e-bike selection never hijacks them
+  // Catch custom unseen products cleanly so any user query works end-to-end
   const customMatch = q.match(
-    /\b(drones?|robotics?|robots?|solar panels?|smartwatch(?:es)?|wearables?|medical devices?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?)\b/
+    /\b(drones?|robotics?|robots?|solar panels?|solar inverters?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?)\b/
   );
   if (customMatch) {
     const label =
@@ -229,6 +229,34 @@ export function inferProductsFromQuestion(
       ],
       inferred: true,
     };
+  }
+
+  // Catch phrasing like "build/make/sell <custom product> in ..."
+  const verbPhrase = q.match(
+    /\b(?:build|make|manufacture|assemble|sell|ship|import|source)\s+(?:a\s+|an\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 -]{2,28}?)\s+(?:from|in|to|into|across|for)\b/
+  );
+  if (verbPhrase) {
+    const candidate = verbPhrase[1].trim();
+    if (
+      candidate.length >= 3 &&
+      !/^(them|it|this|that|goods|items|products|things|units|stock|inventory|company|business|pipeline|route|best pipeline)$/.test(
+        candidate
+      )
+    ) {
+      const label = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+      return {
+        products: [
+          {
+            id: `prod-custom-${candidate.replace(/\s+/g, "-")}`,
+            name: label,
+            type: "custom",
+            isStandalone: true,
+            salesChannel,
+          },
+        ],
+        inferred: true,
+      };
+    }
   }
 
   return { products: fallbackProducts, inferred: false };
@@ -306,6 +334,10 @@ export function inferStopsFromQuestion(
     [/\btexas\b/, "tx"],
     [/\btoronto\b|\bcanada\b/, "toronto"],
     [/\blondon\b|\buk\b/, "london"],
+    [/\bvietnam\b|\bhaiphong\b|\bho chi minh\b/, "vn"],
+    [/\bmexico\b|\bmonterrey\b|\bguadalajara\b/, "mx"],
+    [/\bmalaysia\b|\bpenang\b/, "my"],
+    [/\bindia\b|\bbengaluru\b|\bchennai\b/, "in"],
   ];
 
   const found: Array<{ id: string; pos: number }> = [];

@@ -409,7 +409,7 @@ export default function App() {
   const supplyChainQuery = useQuery<SupplyChainAnalysis>({
     queryKey: [
       "supply-chain",
-      selectedProducts.map((p) => p.type).join(","),
+      selectedProducts.map((p) => `${p.type}:${p.name}`).join(","),
       routeStops.map((s) => `${s.id}:${s.role}`).join(","),
     ],
     queryFn: async () => {
@@ -943,7 +943,6 @@ export default function App() {
   };
 
   const primaryType = effectiveProducts[0]?.type ?? "ebike";
-  const isSemiconductor = primaryType === "semiconductor";
   const inRoute = selectedLoc
     ? routeStops.some((s) => s.id === selectedLoc.id)
     : false;
@@ -974,7 +973,7 @@ export default function App() {
       {workspace === "blueprint" && (
         <BlueprintWorkspace
           supplyChain={supplyChainQuery.data ?? null}
-          isSemiconductor={isSemiconductor}
+          loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }
@@ -985,6 +984,9 @@ export default function App() {
       {workspace === "graph" && (
         <GraphWorkspace
           supplyChain={supplyChainQuery.data ?? null}
+          routeStops={routeStops}
+          previewStops={previewStops}
+          byId={byId}
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }
@@ -1442,14 +1444,17 @@ export default function App() {
                                       <div className="flex items-center gap-1.5">
                                         <button
                                           type="button"
-                                          onClick={() =>
+                                          onClick={() => {
                                             send({
                                               type: "SET_PREVIEW_ROUTE",
                                               stops: isPreviewing
                                                 ? null
                                                 : alt.stops,
-                                            })
-                                          }
+                                            });
+                                            if (!isPreviewing && isCompact) {
+                                              send({ type: "CLOSE_PANEL" });
+                                            }
+                                          }}
                                           className="px-2.5 py-1 rounded-[6px] border border-[#94C5E8]/25 bg-[#081118] text-xs font-semibold text-[#EBF4FA] hover:border-[#38BDF8] cursor-pointer"
                                         >
                                           {isPreviewing

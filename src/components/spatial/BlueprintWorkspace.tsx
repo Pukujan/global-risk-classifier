@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Expand, MapPin, MessageSquare, RotateCw } from "lucide-react";
+import { Expand, Layers, MapPin, MessageSquare, RotateCw, Wrench } from "lucide-react";
 import type {
   ComponentOriginItem,
+  HoloPartShape,
   SupplyChainAnalysis,
 } from "../../../server/supplyChainEngine.js";
 import {
@@ -59,9 +60,19 @@ function addWirePart(
   parent.add(hit);
 }
 
+function geometryForShape(shape: HoloPartShape): THREE.BufferGeometry {
+  if (shape === "ring") return new THREE.TorusGeometry(1.15, 0.16, 10, 32);
+  if (shape === "cylinder") return new THREE.CylinderGeometry(0.65, 0.65, 0.42, 18);
+  if (shape === "core") return new THREE.OctahedronGeometry(0.62, 1);
+  if (shape === "frame") return new THREE.BoxGeometry(2.3, 0.28, 1.7);
+  if (shape === "box") return new THREE.BoxGeometry(1.5, 0.34, 1.15);
+  return new THREE.BoxGeometry(2.1, 0.12, 1.55); // plate
+}
+
 function buildBlueprintModel(
   scene: THREE.Scene,
-  isSemiconductor: boolean
+  preset: "ebike" | "semiconductor" | "procedural",
+  components: ComponentOriginItem[]
 ): {
   root: THREE.Group;
   parts: PartRig[];
@@ -73,8 +84,7 @@ function buildBlueprintModel(
   const geos: THREE.BufferGeometry[] = [];
   const extraMats: THREE.Material[] = [];
 
-  if (!isSemiconductor) {
-    // 1. Alloy Frame & Wheels (comp-frame)
+  if (preset === "ebike") {
     const frameGroup = new THREE.Group();
     const frameMats: THREE.LineBasicMaterial[] = [];
     const frameHits: THREE.Mesh[] = [];
@@ -123,7 +133,6 @@ function buildBlueprintModel(
       hitMeshes: frameHits,
     });
 
-    // 2. Lithium-Ion Battery Pack (comp-cells)
     const batGroup = new THREE.Group();
     const batMats: THREE.LineBasicMaterial[] = [];
     const batHits: THREE.Mesh[] = [];
@@ -162,7 +171,6 @@ function buildBlueprintModel(
       hitMeshes: batHits,
     });
 
-    // 3. Rear Hub Motor & Controller (comp-motor)
     const motorGroup = new THREE.Group();
     const motorMats: THREE.LineBasicMaterial[] = [];
     const motorHits: THREE.Mesh[] = [];
@@ -197,31 +205,13 @@ function buildBlueprintModel(
       lineMats: motorMats,
       hitMeshes: motorHits,
     });
-  } else {
-    // Silicon Chip & Hardware Module
+  } else if (preset === "semiconductor") {
     const pcbGroup = new THREE.Group();
     const pcbMats: THREE.LineBasicMaterial[] = [];
     const pcbHits: THREE.Mesh[] = [];
-    addWirePart(
-      new THREE.BoxGeometry(2.9, 0.16, 2.1),
-      "#F59E0B",
-      "comp-pcb",
-      pcbGroup,
-      pcbMats,
-      pcbHits,
-      geos
-    );
+    addWirePart(new THREE.BoxGeometry(2.9, 0.16, 2.1), "#F59E0B", "comp-pcb", pcbGroup, pcbMats, pcbHits, geos);
     for (let i = -3; i <= 3; i++) {
-      addWirePart(
-        new THREE.BoxGeometry(2.5, 0.24, 0.07),
-        "#FBBF24",
-        "comp-pcb",
-        pcbGroup,
-        pcbMats,
-        pcbHits,
-        geos,
-        [0, -0.22, i * 0.26]
-      );
+      addWirePart(new THREE.BoxGeometry(2.5, 0.24, 0.07), "#FBBF24", "comp-pcb", pcbGroup, pcbMats, pcbHits, geos, [0, -0.22, i * 0.26]);
     }
     pcbGroup.position.set(0, -0.58, 0);
     root.add(pcbGroup);
@@ -237,27 +227,10 @@ function buildBlueprintModel(
     const osatGroup = new THREE.Group();
     const osatMats: THREE.LineBasicMaterial[] = [];
     const osatHits: THREE.Mesh[] = [];
-    addWirePart(
-      new THREE.BoxGeometry(1.9, 0.14, 1.5),
-      "#00F59B",
-      "comp-osat",
-      osatGroup,
-      osatMats,
-      osatHits,
-      geos
-    );
+    addWirePart(new THREE.BoxGeometry(1.9, 0.14, 1.5), "#00F59B", "comp-osat", osatGroup, osatMats, osatHits, geos);
     for (const x of [-0.64, 0.64]) {
       for (const z of [-0.36, 0.36]) {
-        addWirePart(
-          new THREE.BoxGeometry(0.3, 0.24, 0.48),
-          "#7CFFC9",
-          "comp-osat",
-          osatGroup,
-          osatMats,
-          osatHits,
-          geos,
-          [x, 0.18, z]
-        );
+        addWirePart(new THREE.BoxGeometry(0.3, 0.24, 0.48), "#7CFFC9", "comp-osat", osatGroup, osatMats, osatHits, geos, [x, 0.18, z]);
       }
     }
     osatGroup.position.set(0, -0.1, 0);
@@ -274,27 +247,10 @@ function buildBlueprintModel(
     const dieGroup = new THREE.Group();
     const dieMats: THREE.LineBasicMaterial[] = [];
     const dieHits: THREE.Mesh[] = [];
-    addWirePart(
-      new THREE.BoxGeometry(0.95, 0.18, 0.95),
-      "#38BDF8",
-      "comp-wafer",
-      dieGroup,
-      dieMats,
-      dieHits,
-      geos
-    );
+    addWirePart(new THREE.BoxGeometry(0.95, 0.18, 0.95), "#38BDF8", "comp-wafer", dieGroup, dieMats, dieHits, geos);
     for (const x of [-0.24, 0.24]) {
       for (const z of [-0.24, 0.24]) {
-        addWirePart(
-          new THREE.BoxGeometry(0.24, 0.2, 0.24),
-          "#BAE6FD",
-          "comp-wafer",
-          dieGroup,
-          dieMats,
-          dieHits,
-          geos,
-          [x, 0.05, z]
-        );
+        addWirePart(new THREE.BoxGeometry(0.24, 0.2, 0.24), "#BAE6FD", "comp-wafer", dieGroup, dieMats, dieHits, geos, [x, 0.05, z]);
       }
     }
     dieGroup.position.set(0, 0.24, 0);
@@ -307,9 +263,52 @@ function buildBlueprintModel(
       lineMats: dieMats,
       hitMeshes: dieHits,
     });
+  } else {
+    // Live Procedural 3D Layered Blueprint for ANY unseen custom product!
+    const palette = ["#38BDF8", "#00F59B", "#F59E0B", "#7DD3FC", "#A7F3D0"];
+    const count = Math.max(1, components.length);
+    components.forEach((comp, idx) => {
+      const grp = new THREE.Group();
+      const lMats: THREE.LineBasicMaterial[] = [];
+      const hits: THREE.Mesh[] = [];
+      const color = palette[idx % palette.length];
+      const geo = geometryForShape(comp.shape);
+      const rot: [number, number, number] =
+        comp.shape === "ring" ? [Math.PI / 2, 0, 0] : [0, 0, 0];
+      addWirePart(geo, color, comp.id, grp, lMats, hits, geos, [0, 0, 0], rot);
+
+      // Add a crisp inner core accent on plates/frames so every layer feels architectural
+      if (comp.shape === "plate" || comp.shape === "frame") {
+        addWirePart(
+          new THREE.TorusGeometry(0.55, 0.04, 8, 28),
+          color,
+          comp.id,
+          grp,
+          lMats,
+          hits,
+          geos,
+          [0, 0.08, 0],
+          [Math.PI / 2, 0, 0]
+        );
+      }
+
+      const norm = count === 1 ? 0 : idx / (count - 1) - 0.5;
+      const restY = norm * 0.7;
+      const expY = norm * 2.45;
+      grp.position.set(0, restY, 0);
+      root.add(grp);
+      parts.push({
+        id: comp.id,
+        group: grp,
+        restPos: new THREE.Vector3(0, restY, 0),
+        explodePos: new THREE.Vector3(0, expY, 0),
+        lineMats: lMats,
+        hitMeshes: hits,
+      });
+    });
   }
 
-  // Holographic circular emitter pad underneath the blueprint
+  // Holographic circular emitter rings underneath
   for (const [r, op] of [
     [2.35, 0.42],
     [1.85, 0.24],
@@ -349,12 +348,12 @@ function buildBlueprintModel(
 
 export function BlueprintWorkspace({
   supplyChain,
-  isSemiconductor,
+  loading = false,
   onLocateOrigin,
   onAskAboutPart,
 }: {
   supplyChain: SupplyChainAnalysis | null;
-  isSemiconductor: boolean;
+  loading?: boolean;
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskAboutPart: (question: string) => void;
 }) {
@@ -363,6 +362,7 @@ export function BlueprintWorkspace({
 
   const [explodeFactor, setExplodeFactor] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<"parts" | "assembly">("parts");
 
   const explodeRef = useRef(explodeFactor);
   explodeRef.current = explodeFactor;
@@ -370,6 +370,8 @@ export function BlueprintWorkspace({
   selectedIdRef.current = selectedId;
 
   const components: ComponentOriginItem[] = supplyChain?.components ?? [];
+  const assemblySteps = supplyChain?.assemblySteps ?? [];
+  const preset = supplyChain?.modelPreset ?? "ebike";
   const activeComp =
     components.find((c) => c.id === selectedId) ?? components[0] ?? null;
 
@@ -381,23 +383,28 @@ export function BlueprintWorkspace({
 
   const calloutDefs = useMemo(
     () =>
-      isSemiconductor
-        ? [
-            { id: "comp-wafer", label: "Silicon Logic Die", code: "TW", side: "right" as const, y: 24 },
-            { id: "comp-osat", label: "OSAT & HBM", code: "SG", side: "left" as const, y: 50 },
-            { id: "comp-pcb", label: "PCB & Heatsink", code: "CN", side: "right" as const, y: 78 },
-          ]
-        : [
-            { id: "comp-frame", label: "Alloy Frame", code: "TW", side: "right" as const, y: 24 },
-            { id: "comp-cells", label: "Battery Pack", code: "CN", side: "right" as const, y: 58 },
-            { id: "comp-motor", label: "Hub Motor", code: "CN", side: "left" as const, y: 74 },
-          ],
-    [isSemiconductor]
+      components.map((c, idx) => {
+        const total = Math.max(1, components.length);
+        const y = Math.round(18 + (idx / Math.max(1, total - 1)) * 62);
+        return {
+          id: c.id,
+          label: c.component,
+          code: c.primaryOriginId.toUpperCase(),
+          side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
+          y: total === 1 ? 50 : y,
+        };
+      }),
+    [components]
+  );
+
+  const compsSignature = useMemo(
+    () => `${preset}:${components.map((c) => `${c.id}:${c.shape}`).join("|")}`,
+    [preset, components]
   );
 
   useEffect(() => {
     const container = mountRef.current;
-    if (!container) return;
+    if (!container || components.length === 0) return;
 
     const width = Math.max(300, container.clientWidth || 720);
     const height = Math.max(260, container.clientHeight || 560);
@@ -418,7 +425,7 @@ export function BlueprintWorkspace({
       return;
     }
 
-    const model = buildBlueprintModel(scene, isSemiconductor);
+    const model = buildBlueprintModel(scene, preset, components);
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
@@ -462,7 +469,10 @@ export function BlueprintWorkspace({
     const onUp = (e: PointerEvent) => {
       if (dragging && moved < 6) {
         const hit = pickPart(e.clientX, e.clientY);
-        if (hit) setSelectedId(hit);
+        if (hit) {
+          setSelectedId(hit);
+          setInspectorTab("parts");
+        }
       }
       dragging = false;
     };
@@ -514,7 +524,7 @@ export function BlueprintWorkspace({
           tmpVec.project(camera);
           const px = Math.max(10, Math.min(90, (tmpVec.x * 0.5 + 0.5) * 100));
           const py = Math.max(10, Math.min(90, (-tmpVec.y * 0.5 + 0.5) * 100));
-          const elbowX = def.side === "right" ? 74 : 26;
+          const elbowX = def.side === "right" ? 72 : 28;
           const endX = def.side === "right" ? 95 : 5;
           const poly = svg.querySelector(`[data-bp-line="${def.id}"]`);
           const dot = svg.querySelector(`[data-bp-dot="${def.id}"]`);
@@ -556,7 +566,7 @@ export function BlueprintWorkspace({
       model.dispose();
       renderer.dispose();
     };
-  }, [isSemiconductor, calloutDefs]);
+  }, [compsSignature, calloutDefs]);
 
   const highRiskCount = activeComp
     ? activeComp.rawMaterials.filter((m) => m.riskLevel === "high").length
@@ -569,15 +579,15 @@ export function BlueprintWorkspace({
   const tariffPct = activeComp
     ? activeComp.primaryOriginId === "cn"
       ? 25
-      : activeComp.primaryOriginId === "tw"
-      ? 6
+      : activeComp.primaryOriginId === "tw" || activeComp.primaryOriginId === "vn"
+      ? 10
       : 4
     : 0;
 
   return (
     <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-3 px-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
       {/* Main Interactive 3D Blueprint Stage */}
-      <div className="relative flex-1 min-h-[300px] rounded-[12px] border border-[#94C5E8]/18 bg-[#06111B] overflow-hidden">
+      <div className="relative flex-1 min-h-[290px] rounded-[12px] border border-[#94C5E8]/18 bg-[#06111B] overflow-hidden">
         <svg
           className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
           width="100%"
@@ -604,6 +614,14 @@ export function BlueprintWorkspace({
 
         <div ref={mountRef} className="relative w-full h-full" />
 
+        {loading && (
+          <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-sm flex items-center justify-center z-20">
+            <div className="rounded-[10px] spatial-glass px-4 py-3 text-xs font-semibold text-[#00F59B]">
+              Generating blueprint...
+            </div>
+          </div>
+        )}
+
         {/* Live 3D-tracked engineering callout lines */}
         <svg
           ref={svgRef}
@@ -618,7 +636,7 @@ export function BlueprintWorkspace({
               <g key={c.id} opacity={isSel ? 0.95 : 0.55}>
                 <polyline
                   data-bp-line={c.id}
-                  points="50,50 74,24 95,24"
+                  points="50,50 72,24 95,24"
                   fill="none"
                   stroke={stroke}
                   strokeWidth="0.32"
@@ -642,11 +660,14 @@ export function BlueprintWorkspace({
             <button
               key={c.id}
               type="button"
-              onClick={() => setSelectedId(c.id)}
+              onClick={() => {
+                setSelectedId(c.id);
+                setInspectorTab("parts");
+              }}
               style={{ top: `${c.y - 4}%` }}
               className={`absolute ${
                 c.side === "right" ? "right-3" : "left-3"
-              } px-2.5 py-1 rounded-[7px] border font-mono-code text-[11px] font-semibold cursor-pointer transition-colors backdrop-blur-md ${
+              } max-w-[190px] truncate px-2.5 py-1 rounded-[7px] border font-mono-code text-[11px] font-semibold cursor-pointer transition-colors backdrop-blur-md ${
                 isSel
                   ? "border-[#00F59B] bg-[#00F59B]/15 text-[#00F59B]"
                   : "border-[#38BDF8]/35 bg-[#081118]/85 text-[#BAE6FD] hover:border-[#38BDF8]"
@@ -656,6 +677,18 @@ export function BlueprintWorkspace({
             </button>
           );
         })}
+
+        {/* Product Title Tag */}
+        <div className="pointer-events-none absolute top-3 left-3 rounded-[8px] spatial-glass px-3 py-1.5 flex items-center gap-2">
+          <span className="text-xs font-semibold text-[#EBF4FA]">
+            {supplyChain?.productCategory ?? "Product Blueprint"}
+          </span>
+          {supplyChain?.generatedLive && (
+            <span className="font-mono-code text-[10px] text-[#00F59B]">
+              Live 3D
+            </span>
+          )}
+        </div>
 
         {/* Bottom Stage Explode Scrubber */}
         <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-3 pointer-events-none">
@@ -691,119 +724,205 @@ export function BlueprintWorkspace({
         </div>
       </div>
 
-      {/* Orbit-Ops Visual Instrument Inspector for Selected 3D Part */}
-      <aside className="w-full lg:w-[400px] max-h-[44vh] lg:max-h-none rounded-[12px] spatial-glass flex flex-col overflow-hidden shrink-0">
-        <div className="px-4 py-3 border-b border-[#94C5E8]/15 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
-              {activeComp?.component ?? "Component Blueprint"}
-            </h2>
-          </div>
-          {activeComp && (
-            <button
-              type="button"
-              onClick={() => onLocateOrigin(activeComp.primaryOriginId)}
-              className="px-2.5 py-1 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#00F59B]/20 shrink-0"
-            >
-              <MapPin size={12} />
-              <span>{activeComp.primaryOriginName}</span>
-            </button>
-          )}
+      {/* Right Orbit-Ops Inspector: Parts & Sourcing + Step-by-Step Assembly */}
+      <aside className="w-full lg:w-[420px] max-h-[46vh] lg:max-h-none rounded-[12px] spatial-glass flex flex-col overflow-hidden shrink-0">
+        <div className="px-3.5 py-2.5 border-b border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setInspectorTab("parts")}
+            className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+              inspectorTab === "parts"
+                ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+            }`}
+          >
+            <Layers size={13} />
+            <span>Parts &amp; Sourcing ({components.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorTab("assembly")}
+            className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+              inspectorTab === "assembly"
+                ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+            }`}
+          >
+            <Wrench size={13} />
+            <span>Assembly ({assemblySteps.length})</span>
+          </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
-          {/* Circular Telemetry Gauges */}
-          <div className="flex items-start justify-around gap-2">
-            <MetricGauge
-              value={riskPct}
-              max={100}
-              label="Material risk"
-              sub={`${riskPct}%`}
-              tone={riskPct > 50 ? "danger" : riskPct > 25 ? "warn" : "accent"}
-              size={90}
-            />
-            <MetricGauge
-              value={tariffPct}
-              max={35}
-              label="Est. tariff"
-              sub={`~${tariffPct}%`}
-              tone={tariffPct >= 20 ? "warn" : "accent"}
-              size={90}
-            />
-            <MetricGauge
-              value={activeComp?.rawMaterials.length ?? 0}
-              max={6}
-              label="Materials"
-              sub={`${activeComp?.rawMaterials.length ?? 0} inputs`}
-              tone="cyan"
-              size={90}
-            />
-          </div>
+        {inspectorTab === "parts" ? (
+          <div className="flex-1 overflow-y-auto p-3.5 grid gap-3.5 content-start">
+            {/* All Parts Quick Selector with Origin Badges */}
+            <div className="grid gap-1.5">
+              {components.map((comp) => {
+                const isSel = activeComp?.id === comp.id;
+                return (
+                  <button
+                    key={comp.id}
+                    type="button"
+                    onClick={() => setSelectedId(comp.id)}
+                    className={`w-full px-3 py-2 rounded-[8px] border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      isSel
+                        ? "border-[#00F59B]/60 bg-[#00F59B]/12 text-[#EBF4FA]"
+                        : "border-[#94C5E8]/15 bg-[#0D1924]/70 text-[#BDD0E0] hover:border-[#38BDF8]/45"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold truncate">
+                      {comp.component}
+                    </span>
+                    <span className="font-mono-code text-[11px] text-[#00F59B] shrink-0">
+                      {comp.primaryOriginName}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-          {activeComp && (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <Readout
-                  label="Primary origin"
-                  value={activeComp.primaryOriginName}
-                  accent
-                />
-                <Readout
-                  label="Alternate source"
-                  value={activeComp.alternateOriginName}
-                />
-              </div>
-
-              <div className="grid gap-2">
-                <span className="text-xs font-semibold text-[#EBF4FA]">
-                  Raw materials breakdown
-                </span>
-                {activeComp.rawMaterials.map((mat) => (
-                  <MeterBar
-                    key={mat.name}
-                    label={mat.name}
-                    value={
-                      mat.riskLevel === "high"
-                        ? 88
-                        : mat.riskLevel === "medium"
-                        ? 55
-                        : 26
-                    }
-                    detail={mat.origin}
+            {activeComp && (
+              <>
+                <div className="flex items-start justify-around gap-2 pt-1">
+                  <MetricGauge
+                    value={riskPct}
+                    max={100}
+                    label="Material risk"
+                    sub={`${riskPct}%`}
                     tone={
-                      mat.riskLevel === "high"
-                        ? "danger"
-                        : mat.riskLevel === "medium"
-                        ? "warn"
-                        : "accent"
+                      riskPct > 50 ? "danger" : riskPct > 25 ? "warn" : "accent"
                     }
-                    onClick={() => onLocateOrigin(mat.originId)}
+                    size={84}
                   />
-                ))}
-              </div>
-
-              <Disclosure label="Tariff & freight notes">
-                <div className="grid gap-1.5">
-                  <div>{activeComp.tariffNote}</div>
-                  <div>{activeComp.logisticsNote}</div>
+                  <MetricGauge
+                    value={tariffPct}
+                    max={35}
+                    label="Est. tariff"
+                    sub={`~${tariffPct}%`}
+                    tone={tariffPct >= 20 ? "warn" : "accent"}
+                    size={84}
+                  />
+                  <MetricGauge
+                    value={activeComp.rawMaterials.length}
+                    max={6}
+                    label="Raw inputs"
+                    sub={`${activeComp.rawMaterials.length}`}
+                    tone="cyan"
+                    size={84}
+                  />
                 </div>
-              </Disclosure>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onAskAboutPart(
-                    `Break down sourcing, tariffs, and alternative suppliers for ${activeComp.component}`
-                  )
-                }
-                className="w-full py-2.5 px-3 rounded-[8px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/20 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                <div className="rounded-[8px] border border-[#38BDF8]/30 bg-[#0D1924]/85 p-3 grid gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#38BDF8]">
+                      Where to get this part
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onLocateOrigin(activeComp.primaryOriginId)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-[10px] font-semibold cursor-pointer hover:bg-[#00F59B]/22"
+                    >
+                      <MapPin size={10} />
+                      <span>Show on Globe</span>
+                    </button>
+                  </div>
+                  <div className="text-xs font-medium text-[#EBF4FA]">
+                    {activeComp.whereToSource}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <Readout
+                    label="Primary hub"
+                    value={activeComp.primaryOriginName}
+                    accent
+                  />
+                  <Readout
+                    label="Alternate hub"
+                    value={activeComp.alternateOriginName}
+                  />
+                </div>
+
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    Raw materials
+                  </span>
+                  {activeComp.rawMaterials.map((mat) => (
+                    <MeterBar
+                      key={mat.name}
+                      label={mat.name}
+                      value={
+                        mat.riskLevel === "high"
+                          ? 88
+                          : mat.riskLevel === "medium"
+                          ? 55
+                          : 26
+                      }
+                      detail={mat.origin}
+                      tone={
+                        mat.riskLevel === "high"
+                          ? "danger"
+                          : mat.riskLevel === "medium"
+                          ? "warn"
+                          : "accent"
+                      }
+                      onClick={() => onLocateOrigin(mat.originId)}
+                    />
+                  ))}
+                </div>
+
+                <Disclosure label="Tariff & freight notes">
+                  <div className="grid gap-1.5">
+                    <div>{activeComp.tariffNote}</div>
+                    <div>{activeComp.logisticsNote}</div>
+                  </div>
+                </Disclosure>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskAboutPart(
+                      `Where should I source ${activeComp.component} for ${supplyChain?.productCategory ?? "my product"}, and what tariffs and alternatives exist?`
+                    )
+                  }
+                  className="w-full py-2.5 px-3 rounded-[8px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/20 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <MessageSquare size={14} />
+                  <span>Ask Chat about {activeComp.component}</span>
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto p-3.5 grid gap-3 content-start">
+            {assemblySteps.map((st) => (
+              <div
+                key={st.step}
+                className="rounded-[10px] border border-[#94C5E8]/18 bg-[#0D1924]/75 p-3 grid gap-2"
               >
-                <MessageSquare size={14} />
-                <span>Ask Chat about {activeComp.component}</span>
-              </button>
-            </>
-          )}
-        </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-code text-[11px] font-semibold text-[#00F59B]">
+                    Step {st.step}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onLocateOrigin(st.locationId)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/40 bg-[#0C2A3E] text-[#BAE6FD] text-[11px] font-semibold cursor-pointer hover:border-[#00F59B]"
+                  >
+                    <MapPin size={10} />
+                    <span>{st.locationName}</span>
+                  </button>
+                </div>
+                <div className="text-xs font-semibold text-[#EBF4FA]">
+                  {st.title}
+                </div>
+                <div className="text-xs text-[#90A8BC] leading-relaxed">
+                  {st.detail}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </aside>
     </div>
   );

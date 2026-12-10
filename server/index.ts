@@ -23,7 +23,10 @@ import {
   orderStopsForGraphWalk,
   runColdStartWebLookup,
 } from "./knowledgeGuide.js";
-import { analyzeSupplyChain } from "./supplyChainEngine.js";
+import {
+  analyzeSupplyChain,
+  analyzeSupplyChainDynamic,
+} from "./supplyChainEngine.js";
 import {
   OFFICIAL_SOURCE_REGISTRY,
   runPrefetchPipeline,
@@ -1344,11 +1347,62 @@ app.post("/api/chat/ask", async (req, res) => {
   });
 });
 
-app.post("/api/supply-chain/analyze", (req, res) => {
+app.post("/api/supply-chain/analyze", async (req, res) => {
   const facts = normalizeFactsInput(req.body?.facts);
   const products = normalizeProductsInput(req.body?.products, facts.salesChannel);
   const stops = normalizeRouteStops(req.body?.routeStops);
-  res.json(analyzeSupplyChain({ products, stops }));
+  const result = await analyzeSupplyChainDynamic({
+    products,
+    stops,
+    callLlm: async (messages) => {
+      const cfg = getOctoConfig();
+      // Try fast primary InferHub model once, then immediately use Mistral so live Blueprint generation stays snappy
+      if (cfg.vaultItemInferHub) {
+        try {
+          const r = await octoClient.callViaVaultProxy<{
+            choices?: Array<{ message?: { content?: string } }>;
+          }>({
+            itemId: cfg.vaultItemInferHub,
+            targetUrl: "https://api.inferhub.dev/v1/chat/completions",
+            body: {
+              model: cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
+              messages,
+              temperature: 0.2,
+              max_tokens: 1200,
+            },
+            timeoutMs: 3500,
+          });
+          const content = r.data?.choices?.[0]?.message?.content?.trim();
+          if (r.ok && content) return content;
+        } catch {
+          // Fall through immediately to Mistral
+        }
+      }
+      if (cfg.vaultItemMistral) {
+        try {
+          const r = await octoClient.callViaVaultProxy<{
+            choices?: Array<{ message?: { content?: string } }>;
+          }>({
+            itemId: cfg.vaultItemMistral,
+            targetUrl: "https://api.mistral.ai/v1/chat/completions",
+            body: {
+              model: "mistral-small-latest",
+              messages,
+              temperature: 0.2,
+              max_tokens: 1200,
+            },
+            timeoutMs: 18000,
+          });
+          const content = r.data?.choices?.[0]?.message?.content?.trim();
+          if (r.ok && content) return content;
+        } catch {
+          // Use custom fallback
+        }
+      }
+      return "";
+    },
+  });
+  res.json(result);
 });
 
 interface AlternativeRouteOption {
@@ -1601,22 +1655,36 @@ app.post("/api/chat/alternatives", async (req, res) => {
             const a = alt as Record<string, unknown>;
             const title = String(a.title ?? "").trim();
             const whyBetter = String(a.whyBetter ?? "").trim();
+            const NON_MANUFACTURING_CITIES = new Set(["nyc", "buffalo", "london", "toronto"]);
             const rawStops = Array.isArray(a.stops) ? a.stops : [];
             const validStops: Array<{ id: string; role: RouteStopRole }> = [];
+            const seenIds = new Set<string>();
             for (const st of rawStops) {
               if (!st || typeof st !== "object") continue;
               const sObj = st as Record<string, unknown>;
               const id = String(sObj.id ?? "").trim();
+              if (!id || seenIds.has(id) || !VALID_JURISDICTION_IDS.has(id)) continue;
+              seenIds.add(id);
               const roleRaw = String(sObj.role ?? "sell").trim();
-              const role: RouteStopRole =
+              let role: RouteStopRole =
                 roleRaw === "origin" || roleRaw === "transit" || roleRaw === "sell"
                   ? roleRaw
                   : "sell";
-              if (VALID_JURISDICTION_IDS.has(id)) {
-                validStops.push({ id, role });
+              // Never mark a consumer destination city like NYC as the manufacturing origin
+              if (role === "origin" && NON_MANUFACTURING_CITIES.has(id)) {
+                role = "sell";
+              }
+              validStops.push({ id, role });
+            }
+            if (!validStops.some((s) => s.role === "origin")) {
+              const defaultOrigin = effectiveProducts.some((p) => p.type === "semiconductor")
+                ? "tw"
+                : "vn";
+              if (!seenIds.has(defaultOrigin)) {
+                validStops.unshift({ id: defaultOrigin, role: "origin" });
               }
             }
-            if (!title || !whyBetter || validStops.length === 0) return null;
+            if (!title || !whyBetter || validStops.length < 2) return null;
             return { title, whyBetter, stops: validStops };
           })
           .filter((x): x is AlternativeRouteOption => Boolean(x))
