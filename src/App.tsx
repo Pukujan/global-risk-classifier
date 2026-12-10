@@ -1055,12 +1055,13 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#131E29] text-[#111110]">
-      {/* Full-Bleed Interactive 3D Globe + 2D Map */}
+      {/* Full-Bleed Interactive 3D VR Gyroscope Globe + 2D Map */}
       <GlobeCanvas
         atlas={atlas}
         routeStops={routeStops}
         previewStops={previewStops}
         focusLocationId={focusLocationId}
+        metricsById={metricsById}
         paused={isFullscreen || (isMobile && (isPanelVisible || sourcesModalOpen))}
         onSelectLocation={handleSelectLocationOnGlobe}
       />

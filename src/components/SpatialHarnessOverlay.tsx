@@ -161,7 +161,9 @@ export function SpatialHarnessOverlay({
   onCopyShareBrief: () => void;
   shareCopied: boolean;
 }) {
-  const [nodesOpen, setNodesOpen] = useState(false);
+  const [nodesOpen, setNodesOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1024
+  );
   const [chartsOpen, setChartsOpen] = useState(false);
 
   const stopCards = useMemo(
@@ -199,15 +201,15 @@ export function SpatialHarnessOverlay({
 
   return (
     <>
-      {/* Compact Holographic Deck Toggles (Right-side vertical strip above zoom controls) */}
-      <div className="fixed right-4 top-4 z-20 hidden sm:flex items-center gap-1.5">
+      {/* Holographic Deck Toggles (Always visible — right rail on narrow/split screens, top-right on wide screens) */}
+      <div className="fixed right-4 top-[116px] lg:top-4 z-30 flex flex-col lg:flex-row items-end lg:items-center gap-1.5">
         <button
           type="button"
           onClick={() => setNodesOpen((v) => !v)}
-          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md transition-colors ${
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
             nodesOpen
-              ? "border-[#38BDF8] bg-[#0C2A3E]/90 text-[#E6F4F8]"
-              : "border-[#38BDF8]/35 bg-[#08131E]/80 text-[#BAE6FD] hover:bg-[#0D2133]/90"
+              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
           }`}
         >
           <Layers size={14} className="text-[#38BDF8]" />
@@ -217,10 +219,10 @@ export function SpatialHarnessOverlay({
         <button
           type="button"
           onClick={() => setChartsOpen((v) => !v)}
-          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md transition-colors ${
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
             chartsOpen
-              ? "border-[#38BDF8] bg-[#0C2A3E]/90 text-[#E6F4F8]"
-              : "border-[#38BDF8]/35 bg-[#08131E]/80 text-[#BAE6FD] hover:bg-[#0D2133]/90"
+              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
           }`}
         >
           <BarChart3 size={14} className="text-[#38BDF8]" />
@@ -230,7 +232,7 @@ export function SpatialHarnessOverlay({
         <button
           type="button"
           onClick={onCopyShareBrief}
-          className="h-[38px] px-3 rounded-[8px] border border-[#38BDF8]/35 bg-[#08131E]/80 text-[#BAE6FD] hover:bg-[#0D2133]/90 text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md transition-colors"
+          className="h-[38px] px-3 rounded-[8px] border border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95 text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors"
         >
           {shareCopied ? (
             <Check size={14} className="text-[#34D399]" />

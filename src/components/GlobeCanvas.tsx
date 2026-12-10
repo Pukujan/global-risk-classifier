@@ -11,14 +11,16 @@ import {
 } from "d3-geo";
 import { feature } from "topojson-client";
 import worldAtlas from "world-atlas/countries-110m.json";
-import { Minus, Plus, RotateCcw } from "lucide-react";
+import { Minus, Orbit, Plus, RotateCcw } from "lucide-react";
 import type { JurisdictionSummary, RouteStop } from "../../server/types.js";
+import type { LocationAnalyticsItem } from "./FullScreenGlobe.js";
 
 export interface GlobeCanvasProps {
   atlas: JurisdictionSummary[];
   routeStops: RouteStop[];
   previewStops?: RouteStop[] | null;
   focusLocationId: string | null;
+  metricsById?: Map<string, LocationAnalyticsItem>;
   paused?: boolean;
   onSelectLocation: (loc: JurisdictionSummary) => void;
 }
@@ -178,15 +180,186 @@ function getRouteMidpoint(
   };
 }
 
+function buildGyroscopeRig(): {
+  root: THREE.Group;
+  innerRing: THREE.Group;
+  middleRing: THREE.Group;
+  outerRing: THREE.Group;
+  particles: THREE.Points;
+  dispose: () => void;
+} {
+  const root = new THREE.Group();
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+
+  // 1. Inner Cyan Gyroscope Ring + 48 radial degree tick marks (radius 114)
+  const innerRing = new THREE.Group();
+  const innerTorusGeo = new THREE.TorusGeometry(114, 0.42, 12, 128);
+  const innerTorusMat = new THREE.MeshBasicMaterial({
+    color: "#38BDF8",
+    transparent: true,
+    opacity: 0.52,
+  });
+  geometries.push(innerTorusGeo);
+  materials.push(innerTorusMat);
+  innerRing.add(new THREE.Mesh(innerTorusGeo, innerTorusMat));
+
+  const tickPositions: number[] = [];
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    const major = i % 4 === 0;
+    const r0 = major ? 111.2 : 112.4;
+    const r1 = major ? 116.8 : 115.6;
+    tickPositions.push(
+      Math.cos(a) * r0,
+      Math.sin(a) * r0,
+      0,
+      Math.cos(a) * r1,
+      Math.sin(a) * r1,
+      0
+    );
+  }
+  const tickGeo = new THREE.BufferGeometry();
+  tickGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(tickPositions, 3)
+  );
+  const tickMat = new THREE.LineBasicMaterial({
+    color: "#7DD3FC",
+    transparent: true,
+    opacity: 0.6,
+  });
+  geometries.push(tickGeo);
+  materials.push(tickMat);
+  innerRing.add(new THREE.LineSegments(tickGeo, tickMat));
+  innerRing.rotation.set(Math.PI * 0.36, 0.2, 0);
+  root.add(innerRing);
+
+  // 2. Middle Emerald/Cyan Counter-Rotating Gimbal Ring + 4 Brackets (radius 126)
+  const middleRing = new THREE.Group();
+  const midTorusGeo = new THREE.TorusGeometry(126, 0.32, 10, 128);
+  const midTorusMat = new THREE.MeshBasicMaterial({
+    color: "#34D399",
+    transparent: true,
+    opacity: 0.36,
+  });
+  geometries.push(midTorusGeo);
+  materials.push(midTorusMat);
+  middleRing.add(new THREE.Mesh(midTorusGeo, midTorusMat));
+
+  const bracketGeo = new THREE.BoxGeometry(3.2, 1.4, 1.4);
+  const bracketMat = new THREE.MeshBasicMaterial({
+    color: "#38BDF8",
+    transparent: true,
+    opacity: 0.78,
+  });
+  geometries.push(bracketGeo);
+  materials.push(bracketMat);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const b = new THREE.Mesh(bracketGeo, bracketMat);
+    b.position.set(Math.cos(a) * 126, Math.sin(a) * 126, 0);
+    b.rotation.z = a;
+    middleRing.add(b);
+  }
+  middleRing.rotation.set(-Math.PI * 0.28, Math.PI * 0.22, 0.4);
+  root.add(middleRing);
+
+  // 3. Outer Equatorial Orbital Ring + Luminous Beacons (radius 142)
+  const outerRing = new THREE.Group();
+  const outerTorusGeo = new THREE.TorusGeometry(142, 0.22, 8, 144);
+  const outerTorusMat = new THREE.MeshBasicMaterial({
+    color: "#38BDF8",
+    transparent: true,
+    opacity: 0.24,
+  });
+  geometries.push(outerTorusGeo);
+  materials.push(outerTorusMat);
+  outerRing.add(new THREE.Mesh(outerTorusGeo, outerTorusMat));
+
+  const beaconPos: number[] = [];
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    beaconPos.push(Math.cos(a) * 142, Math.sin(a) * 142, 0);
+  }
+  const beaconGeo = new THREE.BufferGeometry();
+  beaconGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(beaconPos, 3)
+  );
+  const beaconMat = new THREE.PointsMaterial({
+    color: "#BAE6FD",
+    size: 1.5,
+    transparent: true,
+    opacity: 0.72,
+  });
+  geometries.push(beaconGeo);
+  materials.push(beaconMat);
+  outerRing.add(new THREE.Points(beaconGeo, beaconMat));
+  outerRing.rotation.x = Math.PI * 0.5;
+  root.add(outerRing);
+
+  // 4. Holographic Blueprint Spatial Floor Grid
+  const gridHelper = new THREE.GridHelper(460, 26, "#38BDF8", "#17364F");
+  gridHelper.position.y = -128;
+  const gridMats = Array.isArray(gridHelper.material)
+    ? gridHelper.material
+    : [gridHelper.material];
+  for (const m of gridMats) {
+    m.transparent = true;
+    m.opacity = 0.22;
+    materials.push(m);
+  }
+  root.add(gridHelper);
+
+  // 5. Ambient 3D Spatial Depth Particles (VR Parallax Field)
+  const dustCount = 260;
+  const dustPos = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    const r = 175 + ((i * 73) % 190);
+    const theta = ((i * 137.5) * Math.PI) / 180;
+    const phi = Math.acos(1 - (2 * (i + 0.5)) / dustCount);
+    dustPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    dustPos[i * 3 + 1] = r * Math.cos(phi);
+    dustPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+  const dustMat = new THREE.PointsMaterial({
+    color: "#7DD3FC",
+    size: 1.6,
+    transparent: true,
+    opacity: 0.38,
+  });
+  geometries.push(dustGeo);
+  materials.push(dustMat);
+  const particles = new THREE.Points(dustGeo, dustMat);
+  root.add(particles);
+
+  return {
+    root,
+    innerRing,
+    middleRing,
+    outerRing,
+    particles,
+    dispose: () => {
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+    },
+  };
+}
+
 export function GlobeCanvas({
   atlas,
   routeStops,
   previewStops = null,
   focusLocationId,
+  metricsById,
   paused = false,
   onSelectLocation,
 }: GlobeCanvasProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("3d");
+  const [gyroEnabled, setGyroEnabled] = useState(true);
   const [webglReady, setWebglReady] = useState(true);
 
   const [flatZoom, setFlatZoom] = useState(1);
@@ -228,6 +401,12 @@ export function GlobeCanvas({
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+
+  const gyroEnabledRef = useRef(gyroEnabled);
+  gyroEnabledRef.current = gyroEnabled;
+
+  const gyroTargetRef = useRef({ rx: 0, ry: 0 });
+  const gyroRigRef = useRef<ReturnType<typeof buildGyroscopeRig> | null>(null);
 
   const routeSignature = useMemo(
     () => routeStops.map((s) => `${s.id}:${s.role}`).join("|"),
@@ -381,15 +560,70 @@ export function GlobeCanvas({
       controls.minDistance = 135;
       controls.maxDistance = 460;
 
+      let gyroRaf = 0;
+      const rig = buildGyroscopeRig();
+      gyroRigRef.current = rig;
+      instance.scene().add(rig.root);
+
+      const animateGyro = () => {
+        if (!pausedRef.current && gyroRigRef.current) {
+          const r = gyroRigRef.current;
+          r.innerRing.rotation.z += 0.0022;
+          r.middleRing.rotation.z -= 0.0017;
+          r.middleRing.rotation.x += 0.0005;
+          r.outerRing.rotation.z += 0.0009;
+          r.particles.rotation.y += 0.00035;
+
+          const target = gyroEnabledRef.current
+            ? gyroTargetRef.current
+            : { rx: 0, ry: 0 };
+          r.root.rotation.x += (target.rx - r.root.rotation.x) * 0.06;
+          r.root.rotation.y += (target.ry - r.root.rotation.y) * 0.06;
+        }
+        gyroRaf = requestAnimationFrame(animateGyro);
+      };
+      gyroRaf = requestAnimationFrame(animateGyro);
+
+      const onPointerMoveGyro = (e: PointerEvent) => {
+        if (!gyroEnabledRef.current) return;
+        const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+        const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+        gyroTargetRef.current = {
+          rx: clamp(ny * 0.28, -0.32, 0.32),
+          ry: clamp(nx * 0.34, -0.38, 0.38),
+        };
+      };
+      const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+        if (!gyroEnabledRef.current) return;
+        if (typeof e.beta === "number" && typeof e.gamma === "number") {
+          gyroTargetRef.current = {
+            rx: clamp(((e.beta - 45) / 90) * 0.32, -0.32, 0.32),
+            ry: clamp((e.gamma / 90) * 0.38, -0.38, 0.38),
+          };
+        }
+      };
+      window.addEventListener("pointermove", onPointerMoveGyro, { passive: true });
+      window.addEventListener("deviceorientation", onDeviceOrientation, {
+        passive: true,
+      });
+
       const onControlStart = () => {
         controls.autoRotate = false;
       };
       controls.addEventListener("start", onControlStart);
       controlsCleanup = () => {
+        cancelAnimationFrame(gyroRaf);
+        window.removeEventListener("pointermove", onPointerMoveGyro);
+        window.removeEventListener("deviceorientation", onDeviceOrientation);
         controls.removeEventListener("start", onControlStart);
+        if (gyroRigRef.current) {
+          instance?.scene().remove(gyroRigRef.current.root);
+          gyroRigRef.current.dispose();
+          gyroRigRef.current = null;
+        }
       };
 
-      instance.pointOfView({ lat: 24, lng: 18, altitude: 2.05 }, 0);
+      instance.pointOfView({ lat: 24, lng: 18, altitude: 2.2 }, 0);
       globeRef.current = instance;
       setWebglReady(true);
     } catch {
@@ -512,7 +746,117 @@ export function GlobeCanvas({
         previewSet.has(loc.id),
     }));
 
-    g.pointsData(points).arcsData(arcs).ringsData(rings).labelsData(labels);
+    // True 3D orbiting holographic HUD cards attached to each active route stop
+    const holoNodes = resolvedActive.map(({ stop, loc }) => {
+      const m = metricsById?.get(loc.id);
+      return {
+        loc,
+        lat: loc.lat,
+        lng: loc.lon,
+        role: stop.role,
+        name: loc.name.split(",")[0],
+        rules: m?.totalRules ?? 0,
+        alerts: (m?.incidentsCount ?? 0) + (m?.upcomingCount ?? 0),
+        isFocused: loc.id === focusLocationId,
+      };
+    });
+
+    g.pointsData(points)
+      .arcsData(arcs)
+      .ringsData(rings)
+      .labelsData(labels)
+      .htmlElementsData(holoNodes)
+      .htmlLat((d) => (d as { lat: number }).lat)
+      .htmlLng((d) => (d as { lng: number }).lng)
+      .htmlAltitude((d) => ((d as { isFocused?: boolean }).isFocused ? 0.3 : 0.22))
+      .htmlElement((d) => {
+        const item = d as {
+          loc: JurisdictionSummary;
+          role: RouteStop["role"];
+          name: string;
+          rules: number;
+          alerts: number;
+          isFocused: boolean;
+        };
+        const accent =
+          item.role === "origin"
+            ? "#38BDF8"
+            : item.role === "transit"
+            ? "#F59E0B"
+            : "#34D399";
+        const roleText =
+          item.role === "origin"
+            ? "MADE"
+            : item.role === "transit"
+            ? "TRANSIT"
+            : "SELL";
+
+        const wrap = document.createElement("div");
+        wrap.style.display = "flex";
+        wrap.style.flexDirection = "column";
+        wrap.style.alignItems = "center";
+        wrap.style.pointerEvents = "auto";
+        wrap.style.cursor = "pointer";
+        wrap.style.transform = "translate(-50%, -100%)";
+
+        const card = document.createElement("div");
+        card.style.minWidth = "116px";
+        card.style.padding = "6px 9px";
+        card.style.borderRadius = "7px";
+        card.style.background = "rgba(7, 18, 29, 0.84)";
+        card.style.backdropFilter = "blur(6px)";
+        card.style.border = `1px solid ${item.isFocused ? "#E0F2FE" : accent}`;
+        card.style.boxShadow = `0 0 16px ${accent}44, inset 0 0 10px ${accent}22`;
+        card.style.color = "#E6F4F8";
+        card.style.fontFamily = "Inter, system-ui, sans-serif";
+        card.style.lineHeight = "1.2";
+
+        const topRow = document.createElement("div");
+        topRow.style.display = "flex";
+        topRow.style.alignItems = "center";
+        topRow.style.justifyContent = "space-between";
+        topRow.style.gap = "6px";
+
+        const titleEl = document.createElement("span");
+        titleEl.textContent = item.name;
+        titleEl.style.fontSize = "11px";
+        titleEl.style.fontWeight = "700";
+        titleEl.style.whiteSpace = "nowrap";
+
+        const roleEl = document.createElement("span");
+        roleEl.textContent = roleText;
+        roleEl.style.fontSize = "9px";
+        roleEl.style.fontWeight = "700";
+        roleEl.style.color = accent;
+        roleEl.style.fontFamily = "JetBrains Mono, monospace";
+
+        topRow.appendChild(titleEl);
+        topRow.appendChild(roleEl);
+
+        const statsEl = document.createElement("div");
+        statsEl.textContent = `${item.rules} rules  ${item.alerts} alerts`;
+        statsEl.style.marginTop = "3px";
+        statsEl.style.fontSize = "10px";
+        statsEl.style.color = "#94B8CD";
+        statsEl.style.whiteSpace = "nowrap";
+
+        card.appendChild(topRow);
+        card.appendChild(statsEl);
+
+        const stem = document.createElement("div");
+        stem.style.width = "1.5px";
+        stem.style.height = "18px";
+        stem.style.background = accent;
+        stem.style.opacity = "0.75";
+
+        wrap.appendChild(card);
+        wrap.appendChild(stem);
+        wrap.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          onSelectRef.current(item.loc);
+        });
+        return wrap;
+      });
   }, [
     selectableAtlas,
     routeStops,
@@ -521,6 +865,7 @@ export function GlobeCanvas({
     resolvedActive,
     resolvedPreview,
     byId,
+    metricsById,
   ]);
 
   // Smoothly fly camera when focusLocationId or active route changes
@@ -858,8 +1203,22 @@ export function GlobeCanvas({
         </div>
       </div>
 
-      {/* Bottom-Right Google Maps Corner Stack */}
+      {/* Bottom-Right Spatial & Gyroscope Control Stack */}
       <div className="fixed right-4 bottom-4 z-30 flex flex-col gap-1.5">
+        {viewMode === "3d" && (
+          <button
+            type="button"
+            aria-label={gyroEnabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
+            onClick={() => setGyroEnabled((v) => !v)}
+            className={`h-[38px] w-[38px] rounded-[8px] border-[1.5px] shadow-[2px_2px_0_rgba(17,17,16,0.14)] flex items-center justify-center cursor-pointer transition-colors ${
+              gyroEnabled
+                ? "border-[#38BDF8] bg-[#0C2A3E] text-[#38BDF8]"
+                : "border-[#111110]/22 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9]"
+            }`}
+          >
+            <Orbit size={16} />
+          </button>
+        )}
         <button
           type="button"
           aria-label="Zoom in"
