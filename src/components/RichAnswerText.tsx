@@ -1,20 +1,45 @@
 import { ExternalLink } from "lucide-react";
 
 function renderInline(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  const tokenRegex =
+    /(\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+  const parts = text.split(tokenRegex);
   return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
+    if (!part) return null;
+    const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+    if (linkMatch) {
+      return (
+        <a
+          key={idx}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-0.5 text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
+        >
+          <span>{linkMatch[1]}</span>
+          <ExternalLink size={10} className="shrink-0" />
+        </a>
+      );
+    }
+    if (part.startsWith("***") && part.endsWith("***") && part.length > 6) {
+      return (
+        <strong key={idx} className="font-semibold italic text-[#EBF4FA]">
+          {part.slice(3, -3)}
+        </strong>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-[#EBF4FA]">
           {part.slice(2, -2)}
         </strong>
       );
     }
-    if (part.startsWith("`") && part.endsWith("`")) {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
         <code
           key={idx}
-          className="font-mono-code px-1.5 py-0.5 rounded-[6px] bg-[#0D1924] text-[#00F59B] text-xs border border-[#00F59B]/25"
+          className="font-mono-code px-1.5 py-0.5 rounded-[5px] bg-[#0D1924] text-[#00F59B] text-[0.86em] border border-[#00F59B]/25"
         >
           {part.slice(1, -1)}
         </code>
@@ -59,18 +84,32 @@ function splitTableCells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+function sanitizeDirectives(raw: string): string {
+  return raw
+    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
+    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
+    .trim();
+}
+
 export function RichAnswerText({
   text,
   sources,
+  compact = false,
 }: {
   text: string;
   modelUsed?: string;
   sources?: Array<{ title: string; url: string }>;
+  compact?: boolean;
 }) {
-  const lines = text.split(/\r?\n/);
+  const cleaned = sanitizeDirectives(text);
+  const lines = cleaned.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
-  let listItems: string[] = [];
+  let listItems: Array<{ text: string; nested: boolean }> = [];
   let listOrdered = false;
+
+  const bodyCls = compact
+    ? "text-[12.5px] leading-[1.6] text-[#C4D7E6]"
+    : "text-[14px] leading-[1.68] text-[#C4D7E6]";
 
   const flushList = (keyBase: number) => {
     if (listItems.length === 0) return;
@@ -78,11 +117,14 @@ export function RichAnswerText({
       blocks.push(
         <ol
           key={`ol-${keyBase}`}
-          className="my-1.5 pl-5 grid gap-1.5 list-decimal text-[#BDD0E0]"
+          className="my-1 pl-5 grid gap-1.5 list-decimal marker:text-[#00F59B]/80 text-[#C4D7E6]"
         >
           {listItems.map((item, i) => (
-            <li key={i} className="text-[14.5px] leading-[1.68]">
-              {renderInline(item)}
+            <li
+              key={i}
+              className={`${bodyCls} ${item.nested ? "ml-4 list-[circle]" : ""}`}
+            >
+              {renderInline(item.text)}
             </li>
           ))}
         </ol>
@@ -91,11 +133,14 @@ export function RichAnswerText({
       blocks.push(
         <ul
           key={`ul-${keyBase}`}
-          className="my-1.5 pl-5 grid gap-1.5 list-disc text-[#BDD0E0]"
+          className="my-1 pl-4 grid gap-1.5 list-disc marker:text-[#38BDF8]/80 text-[#C4D7E6]"
         >
           {listItems.map((item, i) => (
-            <li key={i} className="text-[14.5px] leading-[1.68]">
-              {renderInline(item)}
+            <li
+              key={i}
+              className={`${bodyCls} ${item.nested ? "ml-4 list-[circle]" : ""}`}
+            >
+              {renderInline(item.text)}
             </li>
           ))}
         </ul>
@@ -107,7 +152,9 @@ export function RichAnswerText({
 
   let idx = 0;
   while (idx < lines.length) {
-    const line = lines[idx].trim();
+    const rawLine = lines[idx];
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const line = rawLine.trim();
 
     if (!line) {
       flushList(idx);
@@ -133,15 +180,15 @@ export function RichAnswerText({
       blocks.push(
         <div
           key={`tbl-${idx}`}
-          className="my-2 rounded-[10px] border border-[#94C5E8]/20 bg-[#0D1924]/85 overflow-x-auto"
+          className="my-2 rounded-[9px] border border-[#94C5E8]/22 bg-[#08131E]/90 overflow-x-auto"
         >
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="bg-[#081118] border-b border-[#94C5E8]/18">
+              <tr className="bg-[#040B12] border-b border-[#94C5E8]/18">
                 {headers.map((cell, ci) => (
                   <th
                     key={ci}
-                    className="px-3 py-2 font-semibold text-[#EBF4FA] whitespace-nowrap"
+                    className="px-2.5 py-2 font-semibold text-[#EBF4FA] whitespace-nowrap"
                   >
                     {renderInline(cell)}
                   </th>
@@ -154,10 +201,10 @@ export function RichAnswerText({
                   {headers.map((_, ci) => (
                     <td
                       key={ci}
-                      className={`px-3 py-2 leading-relaxed ${
+                      className={`px-2.5 py-2 leading-relaxed ${
                         ci === 0
-                          ? "font-semibold text-[#EBF4FA] bg-[#081118]/45 min-w-[120px]"
-                          : "text-[#BDD0E0] min-w-[140px]"
+                          ? "font-semibold text-[#EBF4FA] bg-[#040B12]/45 min-w-[100px]"
+                          : "text-[#BDD0E0] min-w-[120px]"
                       }`}
                     >
                       {renderInline(row[ci] ?? "")}
@@ -178,21 +225,33 @@ export function RichAnswerText({
     if (/^[-*_]{3,}$/.test(line)) {
       flushList(idx);
       blocks.push(
-        <hr key={`hr-${idx}`} className="my-2 border-0 border-t border-[#94C5E8]/15" />
+        <hr key={`hr-${idx}`} className="my-2 border-0 border-t border-[#94C5E8]/16" />
       );
       idx += 1;
       continue;
     }
 
-    // Headings
-    if (line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ")) {
+    // Headings (#, ##, ###, ####)
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
       flushList(idx);
-      const headingText = line.replace(/^#{1,3}\s+/, "");
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2];
+      const headingCls =
+        level <= 2
+          ? compact
+            ? "text-[15px] font-semibold leading-snug text-[#EBF4FA] mt-2 first:mt-0 mb-0.5"
+            : "font-serif-display text-[20px] leading-[1.2] text-[#EBF4FA] mt-2.5 first:mt-0 mb-0.5"
+          : level === 3
+          ? compact
+            ? "text-[13.5px] font-semibold leading-snug text-[#7DD3FC] mt-2 first:mt-0"
+            : "text-[16px] font-semibold leading-snug text-[#EBF4FA] mt-2.5 first:mt-0"
+          : compact
+          ? "text-[12.5px] font-semibold leading-snug text-[#00F59B] mt-1.5 first:mt-0"
+          : "text-[14px] font-semibold leading-snug text-[#7DD3FC] mt-2 first:mt-0";
+
       blocks.push(
-        <h3
-          key={`h-${idx}`}
-          className="font-serif-display text-[24px] leading-[1.16] text-[#EBF4FA] mt-2 first:mt-0 mb-0.5"
-        >
+        <h3 key={`h-${idx}`} className={headingCls}>
           {renderInline(headingText)}
         </h3>
       );
@@ -206,7 +265,7 @@ export function RichAnswerText({
       blocks.push(
         <blockquote
           key={`bq-${idx}`}
-          className="my-1.5 rounded-[8px] border border-[#38BDF8]/25 bg-[#0D1924]/80 px-3.5 py-2.5 text-[14px] text-[#EBF4FA]"
+          className={`my-1.5 rounded-[8px] border-l-2 border-[#00F59B] bg-[#0B1722]/85 px-3 py-2 ${bodyCls} text-[#EBF4FA]`}
         >
           {renderInline(line.slice(2))}
         </blockquote>
@@ -215,26 +274,33 @@ export function RichAnswerText({
       continue;
     }
 
-    // Bullet / Numbered lists
-    if (line.startsWith("- ") || line.startsWith("* ")) {
+    // Bullet lists (- or * or •)
+    if (/^([-*•])\s+/.test(line)) {
       if (listItems.length > 0 && listOrdered) flushList(idx);
       listOrdered = false;
-      listItems.push(line.replace(/^[-*]\s+/, ""));
+      listItems.push({
+        text: line.replace(/^([-*•])\s+/, ""),
+        nested: indent >= 2,
+      });
       idx += 1;
       continue;
     }
 
-    if (/^\d+\.\s+/.test(line)) {
+    // Numbered lists (1. or 1))
+    if (/^\d+[.)]\s+/.test(line)) {
       if (listItems.length > 0 && !listOrdered) flushList(idx);
       listOrdered = true;
-      listItems.push(line.replace(/^\d+\.\s+/, ""));
+      listItems.push({
+        text: line.replace(/^\d+[.)]\s+/, ""),
+        nested: indent >= 2,
+      });
       idx += 1;
       continue;
     }
 
     flushList(idx);
     blocks.push(
-      <p key={`p-${idx}`} className="m-0 text-[14.5px] text-[#BDD0E0] leading-[1.7]">
+      <p key={`p-${idx}`} className={`m-0 ${bodyCls}`}>
         {renderInline(line)}
       </p>
     );
@@ -243,21 +309,21 @@ export function RichAnswerText({
   flushList(lines.length);
 
   return (
-    <div className="grid gap-2.5 fade-slide-in">
-      <div className="grid gap-2">{blocks}</div>
+    <div className={`grid ${compact ? "gap-2" : "gap-2.5"} fade-slide-in`}>
+      <div className={`grid ${compact ? "gap-1.5" : "gap-2"}`}>{blocks}</div>
 
       {sources && sources.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#94C5E8]/12">
           {sources.slice(0, 4).map((src) => (
             <a
               key={src.url}
               href={src.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
             >
               <span>{src.title}</span>
-              <ExternalLink size={11} />
+              <ExternalLink size={10} />
             </a>
           ))}
         </div>

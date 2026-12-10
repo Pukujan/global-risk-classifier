@@ -1781,7 +1781,7 @@ export default function App() {
               type="button"
               aria-expanded={overlay === "route"}
               onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 min-w-[82px] max-w-[160px] lg:max-w-[190px] overflow-hidden ${
+              className={`h-9 px-2 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1 cursor-pointer transition-colors min-w-0 max-w-[96px] md:max-w-[125px] lg:max-w-[180px] overflow-hidden ${
                 overlay === "route"
                   ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
                   : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"

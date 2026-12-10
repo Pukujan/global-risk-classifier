@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowUp,
@@ -951,12 +951,58 @@ export function VRAnalyticsDashboard({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [tab, setTab] = useState<"rules" | "incidents" | "upcoming">("rules");
+  const hasActiveRoute = data.routeStops.length > 0;
+  const [scope, setScope] = useState<"route" | "global">(
+    hasActiveRoute ? "route" : "global"
+  );
   const autoBind = useAutoScroll(scrollRef, autoScroll, 22);
 
+  useEffect(() => {
+    setScope(data.routeStops.length > 0 ? "route" : "global");
+  }, [data.routeLabel, data.routeStops.length]);
+
   const a = data.analytics;
-  const activeRules = a?.activeRulesList ?? [];
-  const incidents = a?.incidents ?? [];
-  const upcoming = a?.futureOutlook ?? [];
+  const routeIdSet = useMemo(
+    () => new Set(data.routeStops.map((s) => s.id.toLowerCase())),
+    [data.routeStops]
+  );
+  const isMobilityProduct =
+    !data.hasProduct ||
+    /\b(e-?bike|ebike|battery|charger|scooter|micromobility)\b/i.test(
+      data.productName
+    );
+  const isEbikeOnlyRule = (title: string, code?: string) =>
+    /\b(e-?bike|micromobility|ul\s*2849|ul\s*2271|lithium-ion\s+storage\s+battery)\b/i.test(
+      `${title} ${code ?? ""}`
+    );
+
+  const filterByScope = <T extends { jurisdictionId?: string; jurisdictionName?: string; title: string; code?: string }>(
+    items: T[]
+  ): T[] => {
+    if (scope !== "route" || routeIdSet.size === 0) return items;
+    const inRoute = items.filter((item) => {
+      const jid = (item.jurisdictionId ?? "").toLowerCase();
+      if (jid && routeIdSet.has(jid)) return true;
+      // Match parent/country codes cleanly (e.g., nyc/ca/tx -> us)
+      if (jid === "us" && (routeIdSet.has("nyc") || routeIdSet.has("ca") || routeIdSet.has("tx") || routeIdSet.has("nj"))) {
+        return true;
+      }
+      if (jid === "eu" && (routeIdSet.has("de") || routeIdSet.has("fr") || routeIdSet.has("nl"))) {
+        return true;
+      }
+      return false;
+    });
+    if (isMobilityProduct) return inRoute;
+    return inRoute.filter((item) => !isEbikeOnlyRule(item.title, item.code));
+  };
+
+  const activeRules = filterByScope(a?.activeRulesList ?? []);
+  const incidents = filterByScope(a?.incidents ?? []);
+  const upcoming = filterByScope(a?.futureOutlook ?? []);
+
+  const rulesCount = scope === "route" && hasActiveRoute ? activeRules.length : (a?.totals.activeRules ?? 0);
+  const incidentsCount = scope === "route" && hasActiveRoute ? incidents.length : (a?.totals.incidents ?? 0);
+  const upcomingCount = scope === "route" && hasActiveRoute ? upcoming.length : (a?.totals.upcoming ?? 0);
 
   return (
     <div
@@ -967,10 +1013,33 @@ export function VRAnalyticsDashboard({
     >
       <DashboardHeader
         icon={<Activity size={14} />}
-        title="Analytics & Regulatory Outlook"
+        title={
+          scope === "route" && hasActiveRoute
+            ? `Analytics · ${data.routeLabel}`
+            : "Analytics · Global Outlook"
+        }
         accentCls="text-[#FDE68A]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        headerExtra={
+          hasActiveRoute ? (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setScope((s) => (s === "route" ? "global" : "route"));
+              }}
+              className={`px-2 py-1 rounded-[6px] border text-[10px] font-semibold cursor-pointer transition-colors ${
+                scope === "route"
+                  ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
+                  : "border-[#94C5E8]/26 bg-[#0D1924]/85 text-[#BAE6FD]"
+              }`}
+            >
+              {scope === "route" ? `Route (${data.routeLabel})` : "All global"}
+            </button>
+          ) : undefined
+        }
         onFullScreen={() => callbacks.onEnterFullScreen("analytics")}
         onCollapse={onCollapse}
         onDragMove={onDragMove}
@@ -987,8 +1056,8 @@ export function VRAnalyticsDashboard({
           }`}
         >
           <MetricGauge
-            value={a?.totals.activeRules ?? 0}
-            max={Math.max(30, a?.totals.activeRules ?? 0)}
+            value={rulesCount}
+            max={Math.max(10, rulesCount)}
             label="Rules"
             tone="accent"
             size={54}
@@ -1005,8 +1074,8 @@ export function VRAnalyticsDashboard({
           }`}
         >
           <MetricGauge
-            value={a?.totals.incidents ?? 0}
-            max={Math.max(6, a?.totals.incidents ?? 0)}
+            value={incidentsCount}
+            max={Math.max(4, incidentsCount)}
             label="Recalls"
             tone="danger"
             size={54}
@@ -1023,8 +1092,8 @@ export function VRAnalyticsDashboard({
           }`}
         >
           <MetricGauge
-            value={a?.totals.upcoming ?? 0}
-            max={Math.max(8, a?.totals.upcoming ?? 0)}
+            value={upcomingCount}
+            max={Math.max(6, upcomingCount)}
             label="Upcoming"
             tone="warn"
             size={54}
@@ -1042,6 +1111,36 @@ export function VRAnalyticsDashboard({
         {...autoBind}
         className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
       >
+        {tab === "rules" && activeRules.length === 0 && (
+          <div className="rounded-[8px] border border-[#38BDF8]/25 bg-[#04080B]/80 p-3 grid gap-2 text-center justify-items-center">
+            <span className="text-[11px] text-[#90A8BC]">
+              No cached {data.hasProduct ? `${data.productName} ` : ""}rules for {data.routeLabel} yet.
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  callbacks.onFocusStation("chat");
+                  callbacks.onAskQuestion(
+                    `Run a live regulatory, certification, and customs scan for ${
+                      data.hasProduct ? data.productName : "my product"
+                    } across ${data.routeLabel}`
+                  );
+                }}
+                className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
+              >
+                Live scan in Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope("global")}
+                className="px-2.5 py-1 rounded-[6px] border border-[#94C5E8]/26 bg-[#0D1924] text-[#BAE6FD] text-[10px] font-semibold cursor-pointer"
+              >
+                Show all global
+              </button>
+            </div>
+          </div>
+        )}
         {tab === "rules" &&
           activeRules.slice(0, 14).map((r) => (
             <div
@@ -1220,8 +1319,8 @@ export function VRChatDashboard({
                 </div>
               </div>
               {turn.answer && (
-                <div className="text-xs">
-                  <RichAnswerText text={turn.answer} sources={turn.sources} />
+                <div>
+                  <RichAnswerText text={turn.answer} sources={turn.sources} compact />
                 </div>
               )}
               {turn.choices && turn.choices.length > 0 && (

@@ -248,7 +248,12 @@ export function AnalyticsWorkspace({
     : null;
 
   const hubChart = (supplyChain?.hubComparisons ?? []).map((h) => ({
-    name: h.name.split(" ")[0],
+    name: h.name
+      .replace(/^South Korea\b/i, "S. Korea")
+      .replace(/^United Kingdom\b/i, "UK")
+      .replace(/^United States\b/i, "USA")
+      .split(" (")[0]
+      .slice(0, 10),
     jurisdictionId: h.jurisdictionId,
     score: h.overallScore,
     tariff: h.estimatedTariffPct,

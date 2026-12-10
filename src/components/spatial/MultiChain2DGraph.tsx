@@ -474,7 +474,7 @@ export function MultiChain2DGraph({
         }
       }}
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest("button")) return;
+        if ((e.target as Element | null)?.closest("button, [data-chain-node]")) return;
         e.stopPropagation();
         dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
         try {
@@ -596,9 +596,11 @@ export function MultiChain2DGraph({
             return (
               <g
                 key={n.id}
+                data-chain-node="true"
                 transform={`translate(${n.x}, ${n.y})`}
                 opacity={lit ? 1 : 0.24}
                 className="cursor-pointer"
+                onPointerDown={(ev) => ev.stopPropagation()}
                 onMouseEnter={() => setHoveredId(n.id)}
                 onMouseLeave={() =>
                   setHoveredId((prev) => (prev === n.id ? null : prev))
@@ -621,7 +623,15 @@ export function MultiChain2DGraph({
                 }}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  setSelectedId(n.id);
+                  if (selectedId === n.id && onFocusNode) {
+                    onFocusNode({
+                      id: n.id,
+                      label: n.label,
+                      originId: n.originId,
+                    });
+                  } else {
+                    setSelectedId(n.id);
+                  }
                 }}
               >
                 <rect

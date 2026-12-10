@@ -1205,7 +1205,12 @@ export function VRAnalyticsVisualChart({
   const [chartTab, setChartTab] = useState<"hubs" | "trend" | "domains">("hubs");
 
   const hubData = (supplyChain?.hubComparisons ?? []).slice(0, 5).map((h) => ({
-    name: h.name.split(" ")[0],
+    name: h.name
+      .replace(/^South Korea\b/i, "S. Korea")
+      .replace(/^United Kingdom\b/i, "UK")
+      .replace(/^United States\b/i, "USA")
+      .split(" (")[0]
+      .slice(0, 10),
     score: h.overallScore,
     tariff: h.estimatedTariffPct,
   }));
