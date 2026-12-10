@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { ArrowLeftRight, Expand, GitBranch, Layers, MapPin, MessageSquare, RotateCw, Wrench } from "lucide-react";
+import { ArrowLeftRight, Expand, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
 import type {
   ComponentOriginItem,
   HoloPartShape,
@@ -10,6 +10,8 @@ import {
   Disclosure,
   MeterBar,
   MetricGauge,
+  SpatialPanelHost,
+  type PanelPlacement,
 } from "./Instruments.js";
 
 interface PartRig {
@@ -348,12 +350,18 @@ function buildBlueprintModel(
 export function BlueprintWorkspace({
   supplyChain,
   loading = false,
+  isCompact = false,
+  externalPanelOpen = false,
+  externalPanelSide = "left",
   onLocateOrigin,
   onPreviewAlternateOrigin,
   onAskAboutPart,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
+  isCompact?: boolean;
+  externalPanelOpen?: boolean;
+  externalPanelSide?: "left" | "right";
   onLocateOrigin: (jurisdictionId: string) => void;
   onPreviewAlternateOrigin?: (jurisdictionId: string) => void;
   onAskAboutPart: (question: string) => void;
@@ -363,7 +371,10 @@ export function BlueprintWorkspace({
 
   const [explodeFactor, setExplodeFactor] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<"parts" | "assembly">("parts");
+  const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
+  const [mobileEdge, setMobileEdge] = useState<"bottom" | "top">("bottom");
   const [hubModeByPart, setHubModeByPart] = useState<
     Record<string, "primary" | "alternate">
   >({});
@@ -371,8 +382,10 @@ export function BlueprintWorkspace({
 
   const explodeRef = useRef(explodeFactor);
   explodeRef.current = explodeFactor;
-  const selectedIdRef = useRef(selectedId);
-  selectedIdRef.current = selectedId;
+  const selectedIdRef = useRef<string | null>(
+    inspectorOpen ? selectedId : null
+  );
+  selectedIdRef.current = inspectorOpen ? selectedId : null;
 
   const components: ComponentOriginItem[] = supplyChain?.components ?? [];
   const assemblySteps = supplyChain?.assemblySteps ?? [];
@@ -382,6 +395,26 @@ export function BlueprintWorkspace({
   const activeHubMode: "primary" | "alternate" = activeComp
     ? hubModeByPart[activeComp.id] ?? "primary"
     : "primary";
+
+  // Keep Blueprint inspector from colliding with Chat/Projects when external panel opens
+  useEffect(() => {
+    if (!externalPanelOpen) return;
+    if (isCompact) {
+      setInspectorOpen(false);
+    } else if (inspectorSide === externalPanelSide) {
+      setInspectorSide(externalPanelSide === "left" ? "right" : "left");
+    }
+  }, [externalPanelOpen, externalPanelSide, isCompact, inspectorSide]);
+
+  // Esc closes the floating Blueprint inspector cleanly
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInspectorOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inspectorOpen]);
 
   useEffect(() => {
     if (components.length > 0 && !components.some((c) => c.id === selectedId)) {
@@ -393,7 +426,7 @@ export function BlueprintWorkspace({
     () =>
       components.map((c, idx) => {
         const total = Math.max(1, components.length);
-        const y = Math.round(18 + (idx / Math.max(1, total - 1)) * 62);
+        const y = Math.round(22 + (idx / Math.max(1, total - 1)) * 46);
         const mode = hubModeByPart[c.id] ?? "primary";
         const codeId =
           mode === "alternate"
@@ -404,7 +437,7 @@ export function BlueprintWorkspace({
           label: c.component,
           code: codeId.toUpperCase(),
           side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
-          y: total === 1 ? 50 : y,
+          y: total === 1 ? 48 : y,
         };
       }),
     [components, hubModeByPart]
@@ -488,6 +521,9 @@ export function BlueprintWorkspace({
         if (hit) {
           setSelectedId(hit);
           setInspectorTab("parts");
+          setInspectorOpen(true);
+        } else {
+          setInspectorOpen(false);
         }
       }
       dragging = false;
@@ -621,10 +657,24 @@ export function BlueprintWorkspace({
       (activeComp.primaryTransitDays ?? 24)
     : 0;
 
+  const panelPlacement: PanelPlacement = isCompact ? mobileEdge : inspectorSide;
+  const pushLeft =
+    !isCompact &&
+    ((inspectorOpen && inspectorSide === "left") ||
+      (externalPanelOpen && externalPanelSide === "left"));
+  const pushRight =
+    !isCompact &&
+    ((inspectorOpen && inspectorSide === "right") ||
+      (externalPanelOpen && externalPanelSide === "right"));
+
   return (
-    <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-3 px-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
-      {/* Main Interactive 3D Blueprint Stage */}
-      <div className="relative flex-1 min-h-[290px] rounded-[12px] border border-[#94C5E8]/18 bg-[#06111B] overflow-hidden">
+    <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
+      {/* Full-Screen 3D Blueprint Stage — Smoothly Pushes Aside When Floating Panel Opens */}
+      <div
+        className={`relative h-full bg-[#06111B] overflow-hidden transition-[margin] duration-300 ease-out ${
+          pushLeft ? "lg:ml-[496px]" : ""
+        } ${pushRight ? "lg:mr-[496px]" : ""}`}
+      >
         <svg
           className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
           width="100%"
@@ -667,22 +717,22 @@ export function BlueprintWorkspace({
           className="pointer-events-none absolute inset-0 w-full h-full"
         >
           {calloutDefs.map((c) => {
-            const isSel = activeComp?.id === c.id;
+            const isSel = inspectorOpen && activeComp?.id === c.id;
             const stroke = isSel ? "#00F59B" : "#7DD3FC";
             return (
-              <g key={c.id} opacity={isSel ? 0.95 : 0.55}>
+              <g key={c.id} opacity={isSel ? 0.96 : 0.6}>
                 <polyline
                   data-bp-line={c.id}
                   points="50,50 72,24 95,24"
                   fill="none"
                   stroke={stroke}
-                  strokeWidth="0.32"
+                  strokeWidth="0.28"
                 />
                 <circle
                   data-bp-dot={c.id}
                   cx="50"
                   cy="50"
-                  r="0.85"
+                  r="0.75"
                   fill={stroke}
                 />
               </g>
@@ -690,9 +740,9 @@ export function BlueprintWorkspace({
           })}
         </svg>
 
-        {/* Clickable Callout Annotations */}
+        {/* Clickable Un-Truncated Callout Annotations */}
         {calloutDefs.map((c) => {
-          const isSel = activeComp?.id === c.id;
+          const isSel = inspectorOpen && activeComp?.id === c.id;
           return (
             <button
               key={c.id}
@@ -700,14 +750,15 @@ export function BlueprintWorkspace({
               onClick={() => {
                 setSelectedId(c.id);
                 setInspectorTab("parts");
+                setInspectorOpen(true);
               }}
-              style={{ top: `${c.y - 4}%` }}
+              style={{ top: `${c.y - 3}%` }}
               className={`absolute ${
-                c.side === "right" ? "right-3" : "left-3"
-              } max-w-[190px] truncate px-2.5 py-1 rounded-[7px] border font-mono-code text-[11px] font-semibold cursor-pointer transition-colors backdrop-blur-md ${
+                c.side === "right" ? "right-4" : "left-4"
+              } max-w-[260px] truncate px-3 py-1.5 rounded-[8px] border font-mono-code text-xs font-semibold cursor-pointer transition-colors backdrop-blur-md ${
                 isSel
-                  ? "border-[#00F59B] bg-[#00F59B]/15 text-[#00F59B]"
-                  : "border-[#38BDF8]/35 bg-[#081118]/85 text-[#BAE6FD] hover:border-[#38BDF8]"
+                  ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                  : "border-[#38BDF8]/40 bg-[#081118]/88 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#EBF4FA]"
               }`}
             >
               {c.label} [{c.code}]
@@ -716,7 +767,7 @@ export function BlueprintWorkspace({
         })}
 
         {/* Product Title Tag */}
-        <div className="pointer-events-none absolute top-3 left-3 rounded-[8px] spatial-glass px-3 py-1.5 flex items-center gap-2">
+        <div className="pointer-events-none absolute top-3.5 left-4 rounded-[8px] spatial-glass px-3 py-1.5 flex items-center gap-2">
           <span className="text-xs font-semibold text-[#EBF4FA]">
             {supplyChain?.productCategory ?? "Product Blueprint"}
           </span>
@@ -727,9 +778,9 @@ export function BlueprintWorkspace({
           )}
         </div>
 
-        {/* Bottom Stage Explode Scrubber */}
-        <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-3 pointer-events-none">
-          <div className="pointer-events-auto spatial-glass rounded-[8px] px-3 py-2 flex items-center gap-2.5">
+        {/* Bottom Floating Explode Scrubber + Assembly Trigger */}
+        <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
+          <div className="pointer-events-auto spatial-glass rounded-[9px] px-3 py-2 flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setExplodeFactor((v) => (v > 0.2 ? 0 : 1))}
@@ -750,104 +801,137 @@ export function BlueprintWorkspace({
               value={explodeFactor}
               onChange={(e) => setExplodeFactor(Number(e.target.value))}
               aria-label="Assembly separation"
-              className="w-24 sm:w-32 accent-[#00F59B] cursor-pointer"
+              className="w-24 sm:w-36 accent-[#00F59B] cursor-pointer"
             />
           </div>
 
-          <div className="hidden sm:flex items-center gap-1.5 rounded-[8px] spatial-glass px-3 py-2 text-[11px] text-[#90A8BC]">
-            <RotateCw size={12} className="text-[#38BDF8]" />
-            <span>Click any 3D part or drag to spin</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Right Orbit-Ops Inspector: Parts & Sourcing + Step-by-Step Assembly */}
-      <aside className="w-full lg:w-[420px] max-h-[46vh] lg:max-h-none rounded-[12px] spatial-glass flex flex-col overflow-hidden shrink-0">
-        <div className="px-3.5 py-2.5 border-b border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setInspectorTab("parts")}
-            className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              inspectorTab === "parts"
-                ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+            onClick={() => {
+              if (inspectorOpen && inspectorTab === "assembly") {
+                setInspectorOpen(false);
+              } else {
+                setInspectorTab("assembly");
+                setInspectorOpen(true);
+              }
+            }}
+            className={`pointer-events-auto h-9 px-3 rounded-[9px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors backdrop-blur-md ${
+              inspectorOpen && inspectorTab === "assembly"
+                ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                : "border-[#94C5E8]/25 bg-[#081118]/90 text-[#EBF4FA] hover:border-[#38BDF8]"
             }`}
           >
-            <Layers size={13} />
-            <span>Parts &amp; Sourcing ({components.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setInspectorTab("assembly")}
-            className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              inspectorTab === "assembly"
-                ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-            }`}
-          >
-            <Wrench size={13} />
+            <Wrench size={13} className="text-[#00F59B]" />
             <span>Assembly ({assemblySteps.length})</span>
           </button>
         </div>
+      </div>
 
-        {inspectorTab === "parts" ? (
-          <div className="flex-1 overflow-y-auto p-3.5 grid gap-3.5 content-start">
-            {/* All Parts Quick Selector with Origin Badges */}
-            <div className="grid gap-1.5">
-              {components.map((comp) => {
-                const isSel = activeComp?.id === comp.id;
-                return (
-                  <button
-                    key={comp.id}
-                    type="button"
-                    onClick={() => setSelectedId(comp.id)}
-                    className={`w-full px-3 py-2 rounded-[8px] border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                      isSel
-                        ? "border-[#00F59B]/60 bg-[#00F59B]/12 text-[#EBF4FA]"
-                        : "border-[#94C5E8]/15 bg-[#0D1924]/70 text-[#BDD0E0] hover:border-[#38BDF8]/45"
-                    }`}
-                  >
-                    <span className="text-xs font-semibold truncate">
+      {/* Floating Click-To-Open Spatial Inspector (Slides In & Pushes 3D Hologram Aside) */}
+      {inspectorOpen && (
+        <SpatialPanelHost
+          title={
+            inspectorTab === "assembly"
+              ? `Assembly (${assemblySteps.length})`
+              : activeComp?.component ?? "Part Inspector"
+          }
+          icon={
+            inspectorTab === "assembly" ? (
+              <Wrench size={15} />
+            ) : (
+              <Layers size={15} />
+            )
+          }
+          placement={panelPlacement}
+          onFlip={() => {
+            if (isCompact) {
+              setMobileEdge((e) => (e === "bottom" ? "top" : "bottom"));
+            } else {
+              setInspectorSide((s) => (s === "left" ? "right" : "left"));
+            }
+          }}
+          onClose={() => setInspectorOpen(false)}
+        >
+          <div className="px-3.5 py-2 border-b border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setInspectorTab("parts")}
+              className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                inspectorTab === "parts"
+                  ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+              }`}
+            >
+              <Layers size={13} />
+              <span>Part details</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectorTab("assembly")}
+              className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                inspectorTab === "assembly"
+                  ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+              }`}
+            >
+              <Wrench size={13} />
+              <span>Assembly ({assemblySteps.length})</span>
+            </button>
+          </div>
+
+          {inspectorTab === "parts" ? (
+            <div className="flex-1 overflow-y-auto p-3.5 grid gap-3.5 content-start">
+              {/* Compact Part Switcher Pills */}
+              <div className="flex flex-wrap gap-1.5">
+                {components.map((comp) => {
+                  const isSel = activeComp?.id === comp.id;
+                  return (
+                    <button
+                      key={comp.id}
+                      type="button"
+                      onClick={() => setSelectedId(comp.id)}
+                      className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        isSel
+                          ? "border-[#00F59B]/60 bg-[#00F59B]/14 text-[#00F59B]"
+                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 text-[#BDD0E0] hover:border-[#38BDF8]/45"
+                      }`}
+                    >
                       {comp.component}
-                    </span>
-                    <span className="font-mono-code text-[11px] text-[#00F59B] shrink-0">
-                      {comp.primaryOriginName}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-            {activeComp && (
-              <>
-                <div className="flex items-start justify-around gap-2 pt-1">
-                  <MetricGauge
-                    value={riskPct}
-                    max={100}
-                    label="Material risk"
-                    sub={`${riskPct}%`}
-                    tone={
-                      riskPct > 50 ? "danger" : riskPct > 25 ? "warn" : "accent"
-                    }
-                    size={84}
-                  />
-                  <MetricGauge
-                    value={tariffPct}
-                    max={35}
-                    label="Est. tariff"
-                    sub={`~${tariffPct}%`}
-                    tone={tariffPct >= 20 ? "warn" : "accent"}
-                    size={84}
-                  />
-                  <MetricGauge
-                    value={activeComp.rawMaterials.length}
-                    max={6}
-                    label="Raw inputs"
-                    sub={`${activeComp.rawMaterials.length}`}
-                    tone="cyan"
-                    size={84}
-                  />
-                </div>
+              {activeComp && (
+                <>
+                  <div className="flex items-start justify-around gap-2 pt-1">
+                    <MetricGauge
+                      value={riskPct}
+                      max={100}
+                      displayValue={`${riskPct}%`}
+                      label="Material risk"
+                      tone={
+                        riskPct > 50 ? "danger" : riskPct > 25 ? "warn" : "accent"
+                      }
+                      size={84}
+                    />
+                    <MetricGauge
+                      value={tariffPct}
+                      max={35}
+                      displayValue={`~${tariffPct}%`}
+                      label="Est. tariff"
+                      tone={tariffPct >= 20 ? "warn" : "accent"}
+                      size={84}
+                    />
+                    <MetricGauge
+                      value={activeComp.rawMaterials.length}
+                      max={6}
+                      displayValue={`${activeComp.rawMaterials.length}`}
+                      label="Raw inputs"
+                      tone="cyan"
+                      size={84}
+                    />
+                  </div>
 
                 <div className="rounded-[8px] border border-[#38BDF8]/30 bg-[#0D1924]/85 p-3 grid gap-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1155,7 +1239,8 @@ export function BlueprintWorkspace({
             ))}
           </div>
         )}
-      </aside>
+        </SpatialPanelHost>
+      )}
     </div>
   );
 }

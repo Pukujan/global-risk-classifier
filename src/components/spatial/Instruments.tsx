@@ -20,6 +20,7 @@ export type PanelPlacement = "left" | "right" | "top" | "bottom";
 export const MetricGauge = memo(function MetricGauge({
   value,
   max = 100,
+  displayValue,
   label,
   sub,
   tone = "accent",
@@ -28,6 +29,7 @@ export const MetricGauge = memo(function MetricGauge({
 }: {
   value: number;
   max?: number;
+  displayValue?: string;
   label: string;
   sub?: string;
   tone?: "accent" | "cyan" | "warn" | "danger" | "neutral";
@@ -77,8 +79,7 @@ export const MetricGauge = memo(function MetricGauge({
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
           <span className="font-mono-code text-base font-semibold text-[#EBF4FA] leading-none">
-            {Math.round(value)}
-            {max === 100 ? "" : ""}
+            {displayValue ?? Math.round(value)}
           </span>
           {sub && (
             <span className="mt-1 font-mono-code text-[10px] text-[#90A8BC] leading-none">

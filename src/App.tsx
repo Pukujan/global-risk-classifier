@@ -1062,6 +1062,9 @@ export default function App() {
         <BlueprintWorkspace
           supplyChain={supplyChainQuery.data ?? null}
           loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
+          isCompact={isCompact}
+          externalPanelOpen={activePanel !== "none" && !chatFullscreen}
+          externalPanelSide={panelSide}
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }
@@ -1087,6 +1090,9 @@ export default function App() {
           routeStops={routeStops}
           previewStops={previewStops}
           byId={byId}
+          isCompact={isCompact}
+          externalPanelOpen={activePanel !== "none" && !chatFullscreen}
+          externalPanelSide={panelSide}
           onLocateOrigin={(id) =>
             send({ type: "LOCATE_ON_GLOBE", locationId: id })
           }

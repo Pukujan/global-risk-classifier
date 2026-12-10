@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { MapPin, MessageSquare, RotateCw } from "lucide-react";
+import { MapPin, MessageSquare, Network } from "lucide-react";
 import type { JurisdictionSummary, RouteStop } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import {
@@ -8,6 +8,8 @@ import {
   MeterBar,
   MetricGauge,
   Readout,
+  SpatialPanelHost,
+  type PanelPlacement,
 } from "./Instruments.js";
 
 interface GraphNode {
@@ -31,6 +33,9 @@ export function GraphWorkspace({
   routeStops,
   previewStops,
   byId,
+  isCompact = false,
+  externalPanelOpen = false,
+  externalPanelSide = "left",
   onLocateOrigin,
   onAskAboutNode,
 }: {
@@ -38,14 +43,40 @@ export function GraphWorkspace({
   routeStops: RouteStop[];
   previewStops: RouteStop[] | null;
   byId: Map<string, JurisdictionSummary>;
+  isCompact?: boolean;
+  externalPanelOpen?: boolean;
+  externalPanelSide?: "left" | "right";
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskAboutNode: (question: string) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const labelsLayerRef = useRef<HTMLDivElement | null>(null);
   const [selectedId, setSelectedId] = useState<string>("node-core");
-  const selectedIdRef = useRef(selectedId);
-  selectedIdRef.current = selectedId;
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
+  const [mobileEdge, setMobileEdge] = useState<"bottom" | "top">("bottom");
+  const selectedIdRef = useRef<string | null>(
+    inspectorOpen ? selectedId : null
+  );
+  selectedIdRef.current = inspectorOpen ? selectedId : null;
+
+  useEffect(() => {
+    if (!externalPanelOpen) return;
+    if (isCompact) {
+      setInspectorOpen(false);
+    } else if (inspectorSide === externalPanelSide) {
+      setInspectorSide(externalPanelSide === "left" ? "right" : "left");
+    }
+  }, [externalPanelOpen, externalPanelSide, isCompact, inspectorSide]);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInspectorOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inspectorOpen]);
 
   const { nodes, edges } = useMemo(() => {
     const list: GraphNode[] = [];
@@ -364,7 +395,12 @@ export function GraphWorkspace({
     const onUp = (e: PointerEvent) => {
       if (dragging && moved < 6) {
         const hit = pickNode(e.clientX, e.clientY);
-        if (hit) setSelectedId(hit);
+        if (hit) {
+          setSelectedId(hit);
+          setInspectorOpen(true);
+        } else {
+          setInspectorOpen(false);
+        }
       }
       dragging = false;
     };
@@ -458,10 +494,24 @@ export function GraphWorkspace({
     };
   }, [nodes, edges]);
 
+  const panelPlacement: PanelPlacement = isCompact ? mobileEdge : inspectorSide;
+  const pushLeft =
+    !isCompact &&
+    ((inspectorOpen && inspectorSide === "left") ||
+      (externalPanelOpen && externalPanelSide === "left"));
+  const pushRight =
+    !isCompact &&
+    ((inspectorOpen && inspectorSide === "right") ||
+      (externalPanelOpen && externalPanelSide === "right"));
+
   return (
-    <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-3 px-3 flex flex-col lg:flex-row gap-3 overflow-hidden">
-      {/* Full-Screen Clickable 3D Node Constellation */}
-      <div className="relative flex-1 min-h-[290px] rounded-[12px] border border-[#94C5E8]/18 bg-[#050C14] overflow-hidden">
+    <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
+      {/* Full-Screen Clickable 3D Node Constellation — Smoothly Pushes Aside When Inspector Opens */}
+      <div
+        className={`relative h-full bg-[#050C14] overflow-hidden transition-[margin] duration-300 ease-out ${
+          pushLeft ? "lg:ml-[496px]" : ""
+        } ${pushRight ? "lg:mr-[496px]" : ""}`}
+      >
         <div ref={mountRef} className="w-full h-full" />
 
         {/* Live 3D-tracked Clickable Labels hovering over every glowing 3D sphere */}
@@ -470,19 +520,22 @@ export function GraphWorkspace({
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
           {nodes.map((n) => {
-            const isSel = activeNode?.id === n.id;
+            const isSel = inspectorOpen && activeNode?.id === n.id;
             return (
               <button
                 key={n.id}
                 data-graph-label={n.id}
                 type="button"
-                onClick={() => setSelectedId(n.id)}
-                className={`pointer-events-auto absolute top-0 left-0 px-2 py-0.5 rounded-[6px] border text-[10px] font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-colors ${
+                onClick={() => {
+                  setSelectedId(n.id);
+                  setInspectorOpen(true);
+                }}
+                className={`pointer-events-auto absolute top-0 left-0 px-2.5 py-1 rounded-[7px] border text-[11px] font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-colors ${
                   isSel
                     ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B] font-semibold"
                     : n.kind === "preview"
                     ? "border-[#F59E0B]/60 bg-[#3B2609]/85 text-[#FDE68A]"
-                    : "border-[#94C5E8]/25 bg-[#081118]/80 text-[#EBF4FA] hover:border-[#38BDF8]"
+                    : "border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#00F59B]"
                 }`}
               >
                 {n.label}
@@ -490,55 +543,58 @@ export function GraphWorkspace({
             );
           })}
         </div>
-
-        <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1.5 rounded-[8px] spatial-glass px-3 py-1.5 text-[11px] text-[#90A8BC]">
-          <RotateCw size={12} className="text-[#00F59B]" />
-          <span>Click any 3D sphere directly or drag to orbit</span>
-        </div>
       </div>
 
-      {/* Orbit-Ops Visual Telemetry Panel */}
-      <aside className="w-full lg:w-[400px] max-h-[44vh] lg:max-h-none rounded-[12px] spatial-glass flex flex-col overflow-hidden shrink-0">
-        <div className="px-4 py-3 border-b border-[#94C5E8]/15 flex items-center justify-between gap-2 shrink-0">
-          <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
-            {activeNode?.label ?? "Node Telemetry"}
-          </h2>
-          {activeNode?.originId && (
-            <button
-              type="button"
-              onClick={() => onLocateOrigin(activeNode.originId!)}
-              className="px-2.5 py-1 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#00F59B]/20 shrink-0"
-            >
-              <MapPin size={12} />
-              <span>Locate</span>
-            </button>
-          )}
-        </div>
-
-        {activeNode && (
+      {/* Floating Click-To-Open Node Telemetry Panel */}
+      {inspectorOpen && activeNode && (
+        <SpatialPanelHost
+          title={activeNode.label}
+          icon={<Network size={15} />}
+          placement={panelPlacement}
+          headerExtra={
+            activeNode.originId ? (
+              <button
+                type="button"
+                onClick={() => onLocateOrigin(activeNode.originId!)}
+                className="h-8 px-2.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#00F59B]/20 shrink-0"
+              >
+                <MapPin size={12} />
+                <span>Locate</span>
+              </button>
+            ) : undefined
+          }
+          onFlip={() => {
+            if (isCompact) {
+              setMobileEdge((e) => (e === "bottom" ? "top" : "bottom"));
+            } else {
+              setInspectorSide((s) => (s === "left" ? "right" : "left"));
+            }
+          }}
+          onClose={() => setInspectorOpen(false)}
+        >
           <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
             <div className="flex items-start justify-around gap-2">
               <MetricGauge
                 value={activeNode.score}
                 max={100}
+                displayValue={`${activeNode.score}`}
                 label="Viability"
-                sub={`${activeNode.score}/100`}
                 tone={activeNode.score >= 75 ? "accent" : "warn"}
-                size={90}
+                size={88}
               />
               <MetricGauge
                 value={activeNode.tariffPct}
                 max={35}
+                displayValue={`~${activeNode.tariffPct}%`}
                 label="Est. tariff"
-                sub={`~${activeNode.tariffPct}%`}
                 tone={activeNode.tariffPct >= 20 ? "warn" : "accent"}
-                size={90}
+                size={88}
               />
               <MetricGauge
                 value={activeNode.riskScore}
                 max={100}
+                displayValue={`${activeNode.riskScore}%`}
                 label="Risk load"
-                sub={`${activeNode.riskScore}%`}
                 tone={
                   activeNode.riskScore >= 65
                     ? "danger"
@@ -546,7 +602,7 @@ export function GraphWorkspace({
                     ? "warn"
                     : "cyan"
                 }
-                size={90}
+                size={88}
               />
             </div>
 
@@ -615,8 +671,8 @@ export function GraphWorkspace({
               <span>Deep dive in Chat</span>
             </button>
           </div>
-        )}
-      </aside>
+        </SpatialPanelHost>
+      )}
     </div>
   );
 }
