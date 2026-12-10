@@ -253,3 +253,25 @@ export interface VisualBlock {
     }>;
   };
 }
+
+export interface ColdStartSnippet {
+  title: string;
+  url: string;
+  snippet: string;
+  source: string;
+}
+
+export interface GraphWalkStop {
+  id: string;
+  name: string;
+  code: string;
+  role: RouteStopRole;
+  roleLabel: string;
+  lat: number;
+  lon: number;
+  headline: string;
+  spokenScript: string;
+  fullMarkdown: string;
+  coverage: "reviewed" | "unreviewed";
+  sources: Array<{ title: string; url: string }>;
+}

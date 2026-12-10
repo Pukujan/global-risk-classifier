@@ -1,6 +1,9 @@
 import { JURISDICTION_ATLAS } from "./catalog.js";
+import { getOctoConfig, octoClient } from "./octoClient.js";
 import type {
   ClarifyingFacts,
+  ColdStartSnippet,
+  GraphWalkStop,
   MarketAssessmentReport,
   ProductSpec,
   RouteStop,
@@ -341,6 +344,7 @@ export function buildVisualKnowledgeResponse(params: {
   stops: RouteStop[];
   reports: MarketAssessmentReport[];
   facts: ClarifyingFacts;
+  liveSnippets?: ColdStartSnippet[];
 }): {
   prose: string;
   visual: VisualBlock;
@@ -367,6 +371,12 @@ export function buildVisualKnowledgeResponse(params: {
         seenUrls.add(s.url);
         sources.push({ title: s.title, url: s.url });
       }
+    }
+  }
+  for (const snip of params.liveSnippets ?? []) {
+    if (snip.url && !seenUrls.has(snip.url)) {
+      seenUrls.add(snip.url);
+      sources.push({ title: snip.title, url: snip.url });
     }
   }
 
@@ -589,4 +599,355 @@ export function buildVisualKnowledgeResponse(params: {
     sources,
     roleStops,
   };
+}
+
+const COLD_START_UA =
+  "GlobalRiskClassifierBot/1.0 (Compliance Research; +https://github.com/Pukujan/global-risk-classifier)";
+
+function clipSnippet(text: string, maxLen = 260): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+/**
+ * Fast, non-blocking live lookup on official public feeds (Federal Register, CPSC Recalls,
+ * and optional TinyFish search) for custom products or unreviewed stops. Never throws.
+ */
+export async function runColdStartWebLookup(params: {
+  products: ProductSpec[];
+  roleStops: VisualStopSummary[];
+  question?: string;
+}): Promise<ColdStartSnippet[]> {
+  const customProds = params.products.filter((p) => p.type === "custom" && p.name.trim());
+  const unreviewedStops = params.roleStops.filter((s) => s.coverage === "unreviewed");
+  const primaryProduct = customProds[0]?.name.trim() || params.products[0]?.name.trim() || "";
+  if (!primaryProduct && unreviewedStops.length === 0) return [];
+
+  const stopPhrase = unreviewedStops[0]?.name.split(",")[0]?.trim() ?? "";
+  const searchTerm =
+    customProds.length > 0
+      ? primaryProduct
+      : [stopPhrase, primaryProduct].filter(Boolean).join(" ");
+
+  const words = (primaryProduct || "battery")
+    .replace(/[^a-zA-Z0-9\s-]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  const cpscKeyword = words[words.length - 1] ?? "battery";
+
+  const controller = new AbortController();
+  const outerAbortTimer = setTimeout(() => controller.abort(), 4700);
+
+  const fedRegTask = async (): Promise<ColdStartSnippet[]> => {
+    try {
+      const url = `https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=${encodeURIComponent(
+        searchTerm
+      )}&per_page=2`;
+      const res = await fetch(url, {
+        headers: { "User-Agent": COLD_START_UA, Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as {
+        results?: Array<{
+          title?: string;
+          html_url?: string;
+          abstract?: string;
+          type?: string;
+          publication_date?: string;
+        }>;
+      };
+      return (json.results ?? [])
+        .filter((d) => d.title && d.html_url)
+        .slice(0, 2)
+        .map((d) => ({
+          title: `Federal Register · ${d.title}`,
+          url: String(d.html_url),
+          snippet: clipSnippet(
+            [d.type, d.publication_date, d.abstract || d.title].filter(Boolean).join(" — ")
+          ),
+          source: "U.S. Federal Register Open API",
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const cpscTask = async (): Promise<ColdStartSnippet[]> => {
+    try {
+      const url = `https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=${encodeURIComponent(
+        cpscKeyword
+      )}`;
+      const res = await fetch(url, {
+        headers: { "User-Agent": COLD_START_UA, Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return [];
+      const arr = (await res.json()) as Array<{
+        Title?: string;
+        URL?: string;
+        Description?: string;
+        RecallDate?: string;
+      }>;
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter((r) => r.Title && r.URL)
+        .slice(0, 1)
+        .map((r) => ({
+          title: `CPSC Recall Notice · ${r.Title}`,
+          url: String(r.URL),
+          snippet: clipSnippet(
+            [r.RecallDate, r.Description || r.Title].filter(Boolean).join(" — ")
+          ),
+          source: "U.S. CPSC Recalls Open Data",
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const tinyFishTask = async (): Promise<ColdStartSnippet[]> => {
+    const cfg = getOctoConfig();
+    if (!cfg.vaultItemTinyFish || !(cfg.vaultGrant || cfg.leaseTinyFish)) return [];
+    try {
+      const res = await octoClient.callViaVaultProxy<{
+        results?: Array<{ title?: string; url?: string; snippet?: string }>;
+        data?: Array<{ title?: string; url?: string; snippet?: string }>;
+      }>({
+        itemId: cfg.vaultItemTinyFish,
+        authScheme: "x-api-key",
+        authHeader: "X-API-Key",
+        targetUrl: "https://api.search.tinyfish.ai/v1/search",
+        body: {
+          query: `${searchTerm} product safety import compliance official`,
+          limit: 2,
+        },
+        timeoutMs: 4200,
+      });
+      const hits = res.data?.results ?? res.data?.data ?? [];
+      if (!res.ok || hits.length === 0) return [];
+      return hits
+        .filter((h) => h.title && h.url)
+        .slice(0, 2)
+        .map((h) => ({
+          title: String(h.title),
+          url: String(h.url),
+          snippet: clipSnippet(h.snippet || String(h.title)),
+          source: "TinyFish Live Search",
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  try {
+    const lookupPromise = Promise.allSettled([
+      tinyFishTask(),
+      cpscTask(),
+      fedRegTask(),
+    ]).then((settled) => {
+      const collected: ColdStartSnippet[] = [];
+      const seenUrls = new Set<string>();
+      for (const item of settled) {
+        if (item.status !== "fulfilled") continue;
+        for (const snip of item.value) {
+          if (snip.url && !seenUrls.has(snip.url)) {
+            seenUrls.add(snip.url);
+            collected.push(snip);
+          }
+        }
+      }
+      return collected.slice(0, 2);
+    });
+
+    const timeoutPromise = new Promise<ColdStartSnippet[]>((resolve) =>
+      setTimeout(() => resolve([]), 5000)
+    );
+
+    return await Promise.race([lookupPromise, timeoutPromise]);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(outerAbortTimer);
+  }
+}
+
+const ROLE_ORDER: Record<RouteStopRole, number> = {
+  origin: 0,
+  transit: 1,
+  sell: 2,
+};
+
+export function orderStopsForGraphWalk(stops: RouteStop[]): RouteStop[] {
+  return [...stops].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
+}
+
+const SPOKEN_RULE_PHRASE_BY_CODE: Record<string, string> = {
+  "UL 2849": "full electrical system safety testing covering the battery, charger, and motor drive",
+  "UL 2271": "independent thermal and electrical safety testing for standalone lithium-ion battery packs",
+  "CE-EU-2023-1542": "European Union battery conformity, safety marking, and producer registration",
+  CCC: "China's domestic store-shelf safety certification",
+  "UN 38.3": "international lithium battery dangerous-goods transport testing",
+  "PSE-CIRCLE": "Japan's electrical appliance safety mark and importer notification",
+  PSE: "Japan's electrical appliance safety mark and importer notification",
+  "KC-62133-2": "South Korea's national battery safety certification held by a local importer",
+  "KC 62133-2": "South Korea's national battery safety certification held by a local importer",
+  "ECAS-IEC-62133": "United Arab Emirates national product conformity certification",
+  ECAS: "United Arab Emirates national product conformity certification",
+  "SASO-SABER": "Saudi Arabia's product and shipment conformity registration with bilingual labels",
+  "FR-TRIMAN-EPR": "France's consumer recycling label and national producer registration",
+  "FR-EPR-TRIMAN": "France's consumer recycling label and national producer registration",
+  "NJ-CLASS-COMPLIANT": "New Jersey's e-bike classification rules and online sales limits",
+  "TW-SHTC-PERMIT": "Taiwan's strategic high-tech export licensing",
+  "JP-FEFTA-PERMIT": "Japan's national security export control authorization",
+  "US-BIS-EAR": "United States federal advanced computing export controls and end-user screening",
+  "BIS-ECCN-LICENSE": "United States federal export classification and licensing",
+  "EU-DUAL-USE-2021-821": "European Union dual-use export screening",
+  "EU-DUALUSE-2021-821": "European Union dual-use export screening",
+  "NL-EXPORT-SEMI": "Dutch national licensing for advanced semiconductor hardware",
+  "NL-CDI-LICENSE": "Dutch national export licensing for advanced semiconductor hardware",
+  "KR-MOTIE-SEMI": "South Korea's strategic semiconductor export clearance",
+  "KR-STRATEGIC-CLEARANCE": "South Korea's strategic semiconductor clearance",
+  "CN-MOFCOM-SEMI": "China's dual-use customs and export clearance",
+  "CN-DUALUSE-CLEARANCE": "China's dual-use customs and export clearance",
+  "SG-STGC-SEMI": "Singapore's strategic goods transshipment and transit screening",
+  "SG-STGC-PERMIT": "Singapore's strategic goods transshipment and transit permit",
+  "AE-EOCN-BIS": "dual United Arab Emirates and United States strategic computing approvals",
+  "UAE-EOCN-BIS-LICENSE": "dual United Arab Emirates and United States strategic computing approvals",
+  "SA-CST-BIS-LICENSE": "dual Saudi telecom and United States strategic computing authorizations",
+};
+
+function buildSpokenStopScript(params: {
+  index: number;
+  total: number;
+  stop: VisualStopSummary;
+  productList: string;
+  hasBattery: boolean;
+  hasSemi: boolean;
+}): string {
+  const shortName = params.stop.name.split(",")[0];
+  const opener =
+    params.index === 0
+      ? "First"
+      : params.index === params.total - 1
+      ? "Finally"
+      : "Next";
+
+  const plainRuleDescriptions = Array.from(
+    new Set(
+      params.stop.rules
+        .map((r) => SPOKEN_RULE_PHRASE_BY_CODE[r.code])
+        .filter((x): x is string => Boolean(x))
+    )
+  );
+
+  if (params.stop.role === "origin") {
+    if (params.stop.jurisdictionId === "cn" && params.hasBattery) {
+      return `${opener}, we start in ${shortName}, where your ${params.productList} is manufactured. Because the items are only made here for export, China's domestic store-shelf certification does not apply. International carriers simply require United Nations lithium battery transport safety testing and standard export customs paperwork.`;
+    }
+    if (plainRuleDescriptions.length > 0) {
+      return `${opener}, we begin in ${shortName}, where your ${params.productList} is made. Leaving this origin brings ${plainRuleDescriptions.slice(0, 2).join(" and ")} into play, rather than local retail store rules.`;
+    }
+    return `${opener}, we begin in ${shortName}, where your ${params.productList} is produced. Exporting from here focuses on customs export declarations and safe carrier transport documentation, while domestic store rules only apply if you also sell locally.`;
+  }
+
+  if (params.stop.role === "transit") {
+    if (params.hasSemi && plainRuleDescriptions.length > 0) {
+      return `${opener}, your shipment passes through ${shortName} as a transit hub. Even though you are not selling to local buyers there, moving controlled electronics through this hub triggers ${plainRuleDescriptions[0]}.`;
+    }
+    return `${opener}, your shipment moves through ${shortName} on its way to market. Bonded cargo passing through without entering local shops does not need local retail certification and only requires standard transit manifests and carrier acceptance.`;
+  }
+
+  if (params.stop.coverage === "unreviewed") {
+    return `${opener}, we reach ${shortName} as a destination market. We have not finished reviewing product-specific retail rules for ${shortName} yet, so you will want to confirm local consumer safety and import standards before shipping stock there.`;
+  }
+
+  if (plainRuleDescriptions.length > 0) {
+    return `${opener}, selling to buyers in ${shortName} brings local import and retail rules into play. Before listing or shipping here, your product needs ${plainRuleDescriptions.slice(0, 2).join(" as well as ")}.`;
+  }
+
+  return `${opener}, selling in ${shortName} means meeting local consumer safety disclosures and standard customs clearance rules for ${params.productList}.`;
+}
+
+export function buildBaselineGraphWalkStops(params: {
+  products: ProductSpec[];
+  stops: RouteStop[];
+  reports: MarketAssessmentReport[];
+  roleStops: VisualStopSummary[];
+}): GraphWalkStop[] {
+  const productList = params.products.map((p) => p.name).join(" and ") || "your product";
+  const hasBattery = isBatteryOrMobility(params.products);
+  const hasSemi = isSemiconductor(params.products);
+  const repById = new Map(params.reports.map((r) => [r.jurisdictionId, r]));
+
+  return params.roleStops.map((stop, index) => {
+    const atlasEntry = JURISDICTION_ATLAS.find((j) => j.id === stop.jurisdictionId);
+    const shortName = stop.name.split(",")[0];
+
+    const seenUrls = new Set<string>();
+    const sources: Array<{ title: string; url: string }> = [];
+    for (const r of stop.rules) {
+      if (r.sourceUrl && !seenUrls.has(r.sourceUrl)) {
+        seenUrls.add(r.sourceUrl);
+        sources.push({ title: r.sourceTitle, url: r.sourceUrl });
+      }
+    }
+    const rep = repById.get(stop.jurisdictionId);
+    for (const s of rep?.sources ?? []) {
+      if (s.url && !seenUrls.has(s.url)) {
+        seenUrls.add(s.url);
+        sources.push({ title: s.title, url: s.url });
+      }
+    }
+
+    const headline =
+      stop.role === "origin"
+        ? `Made in ${shortName} · Export & shipping rules`
+        : stop.role === "transit"
+        ? `Transit via ${shortName} · Customs & hub screening`
+        : stop.coverage === "unreviewed"
+        ? `Selling in ${shortName} · Needs market review`
+        : `Selling in ${shortName} · Local market rules`;
+
+    const spokenScript = buildSpokenStopScript({
+      index,
+      total: params.roleStops.length,
+      stop,
+      productList,
+      hasBattery,
+      hasSemi,
+    });
+
+    const ruleBullets =
+      stop.rules.length > 0
+        ? stop.rules
+            .map((r) => `- **${r.title}:** ${r.whatItIs}`)
+            .join("\n")
+        : stop.coverage === "unreviewed"
+        ? `- Product-specific retail checklists have not been verified in our database for ${shortName} yet.`
+        : `- No extra domestic retail rules triggered for this ${stop.roleLabel.toLowerCase()} stop.`;
+
+    const fullMarkdown = [
+      `### ${stop.name} (${stop.roleLabel})`,
+      stop.summary,
+      ruleBullets,
+    ].join("\n\n");
+
+    return {
+      id: stop.jurisdictionId,
+      name: stop.name,
+      code: atlasEntry?.code ?? stop.jurisdictionId.slice(0, 3).toUpperCase(),
+      role: stop.role,
+      roleLabel: stop.roleLabel,
+      lat: atlasEntry?.lat ?? 30,
+      lon: atlasEntry?.lon ?? 10,
+      headline,
+      spokenScript,
+      fullMarkdown,
+      coverage: stop.coverage,
+      sources: sources.slice(0, 4),
+    };
+  });
 }

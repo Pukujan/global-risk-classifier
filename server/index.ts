@@ -14,8 +14,12 @@ import {
 import { SEED_REGULATORY_RECORDS } from "./seedPipeline.js";
 import { runMarketAssessment, type ProgressCallback } from "./researchEngine.js";
 import {
+  buildBaselineGraphWalkStops,
+  buildRoleAwareStops,
   buildVisualKnowledgeResponse,
   normalizeRouteStops,
+  orderStopsForGraphWalk,
+  runColdStartWebLookup,
 } from "./knowledgeGuide.js";
 import {
   OFFICIAL_SOURCE_REGISTRY,
@@ -31,7 +35,12 @@ import type {
   ChatMessage,
   ChatSession,
   ClarifyingFacts,
+  ColdStartSnippet,
+  GraphWalkStop,
+  MarketAssessmentReport,
   ProductSpec,
+  RouteStop,
+  RouteStopRole,
 } from "./types.js";
 
 const app = express();
@@ -84,16 +93,340 @@ app.get("/api/traces", async (_req, res) => {
   res.json({ traces, graphStats });
 });
 
-app.get("/api/analytics/compliance", (_req, res) => {
-  const activeRecords = SEED_REGULATORY_RECORDS.filter(
+const DEFAULT_FACTS: ClarifyingFacts = {
+  isStandalone: true,
+  isRefurbished: false,
+  salesChannel: "online",
+  asOfDate: "2026-12-09",
+  knownDestination: true,
+};
+
+const VALID_JURISDICTION_IDS = new Set(JURISDICTION_ATLAS.map((j) => j.id));
+
+function normalizeFactsInput(raw: unknown): ClarifyingFacts {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_FACTS };
+  const f = raw as Partial<ClarifyingFacts>;
+  return {
+    isStandalone: f.isStandalone !== undefined ? f.isStandalone : DEFAULT_FACTS.isStandalone,
+    isRefurbished: Boolean(f.isRefurbished),
+    salesChannel:
+      f.salesChannel === "retail" || f.salesChannel === "b2b" ? f.salesChannel : "online",
+    asOfDate: typeof f.asOfDate === "string" && f.asOfDate.trim() ? f.asOfDate : DEFAULT_FACTS.asOfDate,
+    knownDestination: f.knownDestination !== undefined ? Boolean(f.knownDestination) : true,
+  };
+}
+
+function normalizeProductsInput(raw: unknown, salesChannel: ClarifyingFacts["salesChannel"]): ProductSpec[] {
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw as ProductSpec[];
+  }
+  return [
+    {
+      id: "prod-battery",
+      name: "Replacement Battery",
+      type: "replacement_battery",
+      modelNumber: "BAT-X100",
+      isStandalone: true,
+      salesChannel,
+    },
+  ];
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const stripped = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    const parsed = JSON.parse(stripped) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Try extracting outermost braces
+  }
+  const start = stripped.indexOf("{");
+  const end = stripped.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(stripped.slice(start, end + 1)) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function callChatModelChain(params: {
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  temperature?: number;
+  maxTokens?: number;
+  inferhubTimeoutMs?: number;
+}): Promise<{ content: string; modelUsed: string; provider: string }> {
+  const cfg = getOctoConfig();
+  const chainStartMs = Date.now();
+  const maxChainMs = 22000;
+  const inferhubModels = Array.from(
+    new Set([
+      cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
+      "cb/glm-5.3-flash",
+      "cb/minimax-m3.1-flash",
+      "cb/deepseek-v4.1-flash",
+      "alicn/deepseek-v4.1-flash",
+      "az/DeepSeek-V4.1-Flash",
+    ])
+  );
+
+  for (const candidateModel of inferhubModels) {
+    if (Date.now() - chainStartMs > maxChainMs) break;
+    try {
+      const r = await octoClient.callViaVaultProxy<{
+        choices?: Array<{ message?: { content?: string } }>;
+      }>({
+        itemId: cfg.vaultItemInferHub,
+        targetUrl: "https://api.inferhub.dev/v1/chat/completions",
+        body: {
+          model: candidateModel,
+          messages: params.messages,
+          temperature: params.temperature ?? 0.3,
+          max_tokens: params.maxTokens ?? 900,
+        },
+        timeoutMs: params.inferhubTimeoutMs ?? 6000,
+      });
+      const content = r.data?.choices?.[0]?.message?.content?.trim();
+      if (r.ok && content) {
+        return { content, modelUsed: candidateModel, provider: "inferhub-vault" };
+      }
+    } catch {
+      // Try next model in chain
+    }
+  }
+
+  if (cfg.vaultItemMistral) {
+    try {
+      const r = await octoClient.callViaVaultProxy<{
+        choices?: Array<{ message?: { content?: string } }>;
+      }>({
+        itemId: cfg.vaultItemMistral,
+        targetUrl: "https://api.mistral.ai/v1/chat/completions",
+        body: {
+          model: "mistral-small-latest",
+          messages: params.messages,
+          temperature: params.temperature ?? 0.3,
+          max_tokens: params.maxTokens ?? 900,
+        },
+        timeoutMs: 9000,
+      });
+      const content = r.data?.choices?.[0]?.message?.content?.trim();
+      if (r.ok && content) {
+        return { content, modelUsed: "mistral-small-latest", provider: "mistral-vault" };
+      }
+    } catch {
+      // Fall through to grounded fallback
+    }
+  }
+
+  return { content: "", modelUsed: "grounded-fallback", provider: "deterministic-fallback" };
+}
+
+interface AnalyticsRecordItem {
+  id: string;
+  title: string;
+  kind: string;
+  jurisdictionId: string;
+  jurisdictionName: string;
+  effectiveDate: string | null;
+  statusText: string;
+  summary: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  requiredStandardCode: string | null;
+  appliesToProductTypes: string[];
+  liveSynced: boolean;
+}
+
+function classifyLiveRecordKind(row: {
+  id: string;
+  title: string;
+  kind: string;
+  summary: string;
+}): string {
+  const rawKind = row.kind || "agency_guidance";
+  const lowerId = row.id.toLowerCase();
+  const lowerTitle = row.title.toLowerCase();
+  const lowerSummary = row.summary.toLowerCase();
+
+  if (
+    rawKind === "safety_alert" ||
+    lowerId.includes("cpsc-api") ||
+    (rawKind === "agency_guidance" &&
+      /\brecalls?\b/.test(lowerTitle) &&
+      /\brecalls?\b|\bhazard\b|\bfire\b|\bburn\b/.test(lowerSummary))
+  ) {
+    return "safety_alert";
+  }
+
+  if (
+    rawKind === "pending_bill" ||
+    (rawKind === "agency_guidance" &&
+      (lowerId.includes("fedreg") ||
+        lowerId.includes("legistar") ||
+        /proposed rule|notice of proposed rulemaking|\bbill\b|legislation/.test(
+          `${lowerTitle} ${lowerSummary}`
+        )))
+  ) {
+    return "pending_bill";
+  }
+
+  return rawKind;
+}
+
+function parseProductTypesJson(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      // Fall back to default
+    }
+  }
+  return ["ebike", "replacement_battery", "charger"];
+}
+
+function extractDateHint(effectiveDate: unknown, summary: string): string {
+  const eff = typeof effectiveDate === "string" ? effectiveDate.trim() : "";
+  if (eff) return eff;
+  const match = summary.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  return match ? match[1] : "Live";
+}
+
+async function loadComplianceCatalogWithLive(): Promise<{
+  records: AnalyticsRecordItem[];
+  liveSynced: boolean;
+  liveCount: number;
+}> {
+  const seenIds = new Set<string>();
+  const seenTitles = new Set<string>();
+
+  const records: AnalyticsRecordItem[] = SEED_REGULATORY_RECORDS.map((r) => {
+    seenIds.add(r.id);
+    seenTitles.add(r.title.trim().toLowerCase());
+    return {
+      id: r.id,
+      title: r.title,
+      kind: r.kind,
+      jurisdictionId: r.jurisdictionId,
+      jurisdictionName: r.jurisdictionName,
+      effectiveDate: r.effectiveDate ?? null,
+      statusText: r.statusText ?? "",
+      summary: r.summary,
+      sourceTitle: r.sourceTitle,
+      sourceUrl: r.sourceUrl,
+      requiredStandardCode: r.requiredStandardCode ?? null,
+      appliesToProductTypes: r.appliesToProductTypes,
+      liveSynced: false,
+    };
+  });
+
+  let liveSynced = false;
+  let liveCount = 0;
+
+  try {
+    const queryPromise = octoClient.queryGraph<{
+      key?: string;
+      id?: string | null;
+      title?: string;
+      kind?: string;
+      jurisdictionId?: string;
+      jurisdictionName?: string;
+      effectiveDate?: string;
+      statusText?: string;
+      summary?: string;
+      sourceTitle?: string;
+      sourceUrl?: string;
+      requiredStandardCode?: string;
+      appliesToProductTypesJson?: string;
+    }>(
+      "SELECT key, id, title, kind, jurisdictionId, jurisdictionName, effectiveDate, statusText, summary, sourceTitle, sourceUrl, requiredStandardCode, appliesToProductTypesJson FROM LegalInstrument LIMIT 100",
+      "sql",
+      "default"
+    );
+
+    const res = await Promise.race([
+      queryPromise,
+      new Promise<{ ok: false; rows: never[] }>((resolve) =>
+        setTimeout(() => resolve({ ok: false, rows: [] }), 5000)
+      ),
+    ]);
+
+    if (res.ok && Array.isArray(res.rows) && res.rows.length > 0) {
+      liveSynced = true;
+      for (const row of res.rows) {
+        const title = String(row.title ?? "").trim();
+        const id = String(row.key ?? row.id ?? "").trim() || title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const summary = String(row.summary ?? "").trim();
+        const statusText = String(row.statusText ?? "").trim();
+
+        if (!id || !title) continue;
+        if (id.startsWith("preview-") || statusText.toLowerCase().includes("unreviewed research preview")) {
+          continue;
+        }
+        if (
+          summary.toLowerCase().includes("verify that you're not a robot") ||
+          summary.toLowerCase().includes("javascript is disabled")
+        ) {
+          continue;
+        }
+        if (seenIds.has(id) || seenTitles.has(title.toLowerCase())) continue;
+
+        seenIds.add(id);
+        seenTitles.add(title.toLowerCase());
+        liveCount += 1;
+
+        const normalizedKind = classifyLiveRecordKind({
+          id,
+          title,
+          kind: String(row.kind ?? "agency_guidance").trim(),
+          summary,
+        });
+
+        records.push({
+          id,
+          title,
+          kind: normalizedKind,
+          jurisdictionId: String(row.jurisdictionId ?? "us").trim() || "us",
+          jurisdictionName: String(row.jurisdictionName ?? "United States (Federal)").trim(),
+          effectiveDate: row.effectiveDate ? String(row.effectiveDate).trim() || null : null,
+          statusText: statusText || "Live OctoDB sync",
+          summary: summary || title,
+          sourceTitle: String(row.sourceTitle ?? title).trim(),
+          sourceUrl: String(row.sourceUrl ?? "").trim(),
+          requiredStandardCode: row.requiredStandardCode ? String(row.requiredStandardCode).trim() || null : null,
+          appliesToProductTypes: parseProductTypesJson(row.appliesToProductTypesJson),
+          liveSynced: true,
+        });
+      }
+    }
+  } catch {
+    // Never fail compliance analytics if OctoDB graph is momentarily unavailable
+  }
+
+  return { records, liveSynced, liveCount };
+}
+
+app.get("/api/analytics/compliance", async (_req, res) => {
+  const { records, liveSynced, liveCount } = await loadComplianceCatalogWithLive();
+
+  const activeRecords = records.filter(
     (r) => r.kind === "active_law" || r.kind === "regulation"
   );
-  const pendingRecords = SEED_REGULATORY_RECORDS.filter(
-    (r) => r.kind === "pending_bill"
-  );
-  const incidentRecords = SEED_REGULATORY_RECORDS.filter(
-    (r) => r.kind === "safety_alert"
-  );
+  const pendingRecords = records.filter((r) => r.kind === "pending_bill");
+  const incidentRecords = records.filter((r) => r.kind === "safety_alert");
 
   const regionOf = (jId: string): "Americas" | "Europe" | "Middle East" | "Asia" => {
     const loc = JURISDICTION_ATLAS.find((j) => j.id === jId);
@@ -142,26 +475,42 @@ app.get("/api/analytics/compliance", (_req, res) => {
     },
   ];
 
-  const incidents = incidentRecords.map((r) => ({
+  const orderedIncidents = [
+    ...incidentRecords.filter((r) => r.liveSynced),
+    ...incidentRecords.filter((r) => !r.liveSynced),
+  ];
+  const incidents = orderedIncidents.map((r) => ({
     id: r.id,
     title: r.title,
     jurisdictionName: r.jurisdictionName,
-    date: r.effectiveDate ?? "2026",
+    date: extractDateHint(r.effectiveDate, r.summary) || "2026",
     summary: r.summary,
     sourceTitle: r.sourceTitle,
     sourceUrl: r.sourceUrl,
+    liveSynced: r.liveSynced,
   }));
 
+  const orderedPending = [
+    ...pendingRecords.filter((r) => r.liveSynced),
+    ...pendingRecords.filter((r) => !r.liveSynced),
+  ];
   const futureOutlook = [
-    ...pendingRecords.map((r) => ({
-      id: r.id,
-      title: r.title,
-      jurisdictionName: r.jurisdictionName,
-      timeline: r.statusText ?? "Pending legislation",
-      impact: r.summary,
-      sourceTitle: r.sourceTitle,
-      sourceUrl: r.sourceUrl,
-    })),
+    ...orderedPending.map((r) => {
+      const dateHint = extractDateHint(r.effectiveDate, r.summary);
+      return {
+        id: r.id,
+        title: r.title,
+        jurisdictionName: r.jurisdictionName,
+        timeline:
+          r.liveSynced && dateHint !== "Live"
+            ? `Live feed · ${dateHint}`
+            : r.statusText || "Pending legislation",
+        impact: r.summary,
+        sourceTitle: r.sourceTitle,
+        sourceUrl: r.sourceUrl,
+        liveSynced: r.liveSynced,
+      };
+    }),
     {
       id: "eu-2023-1542-passport-2027",
       title: "EU Digital Battery Passport (Regulation 2023/1542)",
@@ -171,6 +520,7 @@ app.get("/api/analytics/compliance", (_req, res) => {
         "Requires QR-linked digital battery passports, carbon-footprint declarations, and supply-chain due diligence for LMT and industrial batteries sold in the EU.",
       sourceTitle: "EUR-Lex · Regulation (EU) 2023/1542",
       sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
+      liveSynced: false,
     },
     {
       id: "bis-ai-chip-tier-updates",
@@ -181,16 +531,22 @@ app.get("/api/analytics/compliance", (_req, res) => {
         "Periodic threshold tightening on performance density, HBM bandwidth, and regional transshipment screening for AI accelerators.",
       sourceTitle: "U.S. Bureau of Industry and Security",
       sourceUrl: "https://www.bis.gov/",
+      liveSynced: false,
     },
   ];
 
-  const activeRulesList = activeRecords.slice(0, 12).map((r) => ({
+  const orderedActive = [
+    ...activeRecords.filter((r) => r.liveSynced),
+    ...activeRecords.filter((r) => !r.liveSynced),
+  ];
+  const activeRulesList = orderedActive.slice(0, 16).map((r) => ({
     id: r.id,
-    code: r.requiredStandardCode ?? "LAW",
+    code: r.requiredStandardCode ?? (r.liveSynced ? "LIVE" : "LAW"),
     title: r.title,
     jurisdictionName: r.jurisdictionName,
     sourceTitle: r.sourceTitle,
     sourceUrl: r.sourceUrl,
+    liveSynced: r.liveSynced,
   }));
 
   res.json({
@@ -199,7 +555,10 @@ app.get("/api/analytics/compliance", (_req, res) => {
       incidents: incidents.length,
       upcoming: futureOutlook.length,
       reviewedMarkets: JURISDICTION_ATLAS.filter((j) => j.reviewedChecklist).length,
+      liveSynced: liveCount,
     },
+    liveSynced,
+    liveCount,
     byRegion: Object.values(regionBuckets),
     byCategory,
     incidents,
@@ -209,32 +568,43 @@ app.get("/api/analytics/compliance", (_req, res) => {
 });
 
 app.get("/api/analytics/locations", async (_req, res) => {
+  const { records: allRecords, liveSynced, liveCount } = await loadComplianceCatalogWithLive();
+
   const byLocation = JURISDICTION_ATLAS.map((loc) => {
     const chain = new Set(resolveJurisdictionChain(loc.id));
-    const records = SEED_REGULATORY_RECORDS.filter(
+    const records = allRecords.filter(
       (r) =>
         chain.has(r.jurisdictionId) &&
         (r.kind === "active_law" || r.kind === "regulation")
     );
-    const locIncidents = SEED_REGULATORY_RECORDS.filter(
-      (r) => chain.has(r.jurisdictionId) && r.kind === "safety_alert"
-    ).map((r) => ({
-      title: r.title,
-      date: r.effectiveDate ?? "2026",
-      sourceUrl: r.sourceUrl,
-    }));
-    const locUpcoming = SEED_REGULATORY_RECORDS.filter(
-      (r) => chain.has(r.jurisdictionId) && r.kind === "pending_bill"
-    ).map((r) => ({
-      title: r.title,
-      timeline: r.statusText ?? "Pending",
-      sourceUrl: r.sourceUrl,
-    }));
+    const locIncidents = allRecords
+      .filter((r) => chain.has(r.jurisdictionId) && r.kind === "safety_alert")
+      .map((r) => ({
+        title: r.title,
+        date: extractDateHint(r.effectiveDate, r.summary) || "2026",
+        sourceUrl: r.sourceUrl,
+        liveSynced: r.liveSynced,
+      }));
+    const locUpcoming = allRecords
+      .filter((r) => chain.has(r.jurisdictionId) && r.kind === "pending_bill")
+      .map((r) => {
+        const dateHint = extractDateHint(r.effectiveDate, r.summary);
+        return {
+          title: r.title,
+          timeline:
+            r.liveSynced && dateHint !== "Live"
+              ? `Live feed · ${dateHint}`
+              : r.statusText || "Pending",
+          sourceUrl: r.sourceUrl,
+          liveSynced: r.liveSynced,
+        };
+      });
     if (chain.has("eu")) {
       locUpcoming.push({
         title: "EU Digital Battery Passport",
         timeline: "Feb 2027",
         sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
+        liveSynced: false,
       });
     }
 
@@ -253,10 +623,19 @@ app.get("/api/analytics/locations", async (_req, res) => {
           .filter((x): x is string => Boolean(x))
       )
     );
-    const sources = records.slice(0, 3).map((r) => ({
-      title: r.sourceTitle,
-      url: r.sourceUrl,
-    }));
+    const seenUrls = new Set<string>();
+    const sources: Array<{ title: string; url: string }> = [];
+    for (const r of records) {
+      if (r.sourceUrl && !seenUrls.has(r.sourceUrl)) {
+        seenUrls.add(r.sourceUrl);
+        sources.push({ title: r.sourceTitle, url: r.sourceUrl });
+        if (sources.length >= 3) break;
+      }
+    }
+    const locLiveCount =
+      records.filter((r) => r.liveSynced).length +
+      locIncidents.filter((i) => i.liveSynced).length +
+      locUpcoming.filter((u) => u.liveSynced).length;
     const riskLevel =
       records.length >= 4 || locIncidents.length > 0
         ? "High"
@@ -272,6 +651,8 @@ app.get("/api/analytics/locations", async (_req, res) => {
       totalRules: records.length,
       incidentsCount: locIncidents.length,
       upcomingCount: locUpcoming.length,
+      liveSynced: locLiveCount > 0,
+      liveCount: locLiveCount,
       riskLevel,
       incidents: locIncidents,
       upcoming: locUpcoming,
@@ -281,7 +662,7 @@ app.get("/api/analytics/locations", async (_req, res) => {
     };
   });
 
-  res.json({ locations: byLocation });
+  res.json({ locations: byLocation, liveSynced, liveCount });
 });
 
 app.get("/api/ontology", async (_req, res) => {
@@ -640,75 +1021,48 @@ app.post("/api/research/run", async (req, res) => {
   res.json({ result, message: reportMsg });
 });
 
-app.post("/api/chat/ask", async (req, res) => {
-  const traceStartMs = Date.now();
-  const sessionId = String(req.body?.sessionId ?? "").trim();
-  const question = String(req.body?.question ?? "").trim();
-  const products = (req.body?.products as ProductSpec[] | undefined) ?? [];
-  const normalizedStops = normalizeRouteStops(req.body?.routeStops);
-  const facts = (req.body?.facts as ClarifyingFacts | undefined) ?? {
-    isStandalone: true,
-    isRefurbished: false,
-    salesChannel: "online",
-    asOfDate: "2026-12-09",
-    knownDestination: true,
-  };
-  const history =
-    (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
-  let reports =
-    (req.body?.cachedReports as import("./types.js").MarketAssessmentReport[] | undefined) ?? [];
-
-  if (!question) {
-    res.status(400).json({ error: "question is required" });
-    return;
-  }
-
-  const effectiveIds = normalizedStops.map((s) => s.id);
-  const effectiveProducts: ProductSpec[] =
-    products.length > 0
-      ? products
-      : [
-          {
-            id: "prod-battery",
-            name: "Replacement Battery",
-            type: "replacement_battery",
-            modelNumber: "BAT-X100",
-            isStandalone: true,
-            salesChannel: facts.salesChannel,
-          },
-        ];
-
+async function ensureAssessedReports(params: {
+  sessionId?: string;
+  products: ProductSpec[];
+  stops: RouteStop[];
+  facts: ClarifyingFacts;
+  cachedReports?: MarketAssessmentReport[];
+}): Promise<MarketAssessmentReport[]> {
+  const effectiveIds = params.stops.map((s) => s.id);
+  let reports = params.cachedReports ?? [];
   const coveredIds = new Set(reports.map((r) => r.jurisdictionId));
   const missingStops = effectiveIds.filter((id) => !coveredIds.has(id));
   if (missingStops.length > 0 || reports.length === 0) {
     const assessTarget = reports.length === 0 ? effectiveIds : missingStops;
     const assessed = await runMarketAssessment({
-      sessionId: sessionId || `tmp_${Date.now()}`,
-      product: effectiveProducts[0],
-      facts,
+      sessionId: params.sessionId || `tmp_${Date.now()}`,
+      product: params.products[0],
+      facts: params.facts,
       jurisdictionIds: assessTarget,
     });
     const merged = new Map(reports.map((r) => [r.jurisdictionId, r]));
     for (const r of assessed.reports) merged.set(r.jurisdictionId, r);
     reports = effectiveIds
       .map((id) => merged.get(id))
-      .filter((r): r is import("./types.js").MarketAssessmentReport => Boolean(r));
+      .filter((r): r is MarketAssessmentReport => Boolean(r));
   }
+  return reports;
+}
 
-  const baseline = buildVisualKnowledgeResponse({
-    question,
-    products: effectiveProducts,
-    stops: normalizedStops,
-    reports,
-    facts,
-  });
-
-  const routeRoleContext = baseline.roleStops
+function buildRouteRoleContext(
+  roleStops: ReturnType<typeof buildRoleAwareStops>,
+  options: { omitInternalCodes?: boolean } = {}
+): string {
+  return roleStops
     .map((s, idx) => {
       const ruleLines =
         s.rules.length > 0
           ? s.rules
-              .map((r) => `  - ${r.title} (${r.code}): ${r.whatItIs} [${r.sourceTitle}]`)
+              .map((r) =>
+                options.omitInternalCodes
+                  ? `  - ${r.title}: ${r.whatItIs} [${r.sourceTitle}]`
+                  : `  - ${r.title} (${r.code}): ${r.whatItIs} [${r.sourceTitle}]`
+              )
               .join("\n")
           : s.coverage === "unreviewed"
           ? "  - No product-specific retail rules reviewed in our database yet for this place."
@@ -716,6 +1070,98 @@ app.post("/api/chat/ask", async (req, res) => {
       return `Stop ${idx + 1}: ${s.name} — Role: ${s.roleLabel}\nContext: ${s.summary}\nRelevant rules:\n${ruleLines}`;
     })
     .join("\n\n");
+}
+
+function sanitizeSpokenText(text: string): string {
+  return text
+    .replace(/\bUL\s*2849\b/gi, "complete electrical system safety testing")
+    .replace(/\bUL\s*2271\b/gi, "standalone lithium-ion battery pack safety testing")
+    .replace(/\bUN\s*38\.3\b/gi, "United Nations lithium battery transport safety testing")
+    .replace(/\bCE-EU-2023-1542\b/gi, "European Union battery conformity")
+    .replace(/\bFR-(?:EPR-TRIMAN|TRIMAN-EPR)\b/gi, "France's consumer recycling label and producer registration")
+    .replace(/\bNJ-CLASS-COMPLIANT\b/gi, "New Jersey electric bicycle classification")
+    .replace(/\bBIS-ECCN-LICENSE\b/gi, "United States export licensing")
+    .replace(/\bNL-CDI-LICENSE\b/gi, "Dutch national semiconductor export licensing")
+    .replace(/\bSG-STGC-(?:PERMIT|SEMI)\b/gi, "Singapore strategic goods transit clearance")
+    .replace(/\bTW-SHTC-PERMIT\b/gi, "Taiwan strategic high-tech export permitting")
+    .replace(/\bJP-FEFTA-PERMIT\b/gi, "Japan security export permitting")
+    .replace(/\bEU-DUALUSE-2021-821\b/gi, "European Union dual-use export screening")
+    .replace(/\b(?:UAE-EOCN-BIS-LICENSE|SA-CST-BIS-LICENSE)\b/gi, "dual national and United States strategic computing approvals")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+app.post("/api/chat/ask", async (req, res) => {
+  const traceStartMs = Date.now();
+  const sessionId = String(req.body?.sessionId ?? "").trim();
+  const question = String(req.body?.question ?? "").trim();
+  const normalizedStops = normalizeRouteStops(req.body?.routeStops);
+  const facts = normalizeFactsInput(req.body?.facts);
+  const history =
+    (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
+  const cachedReports =
+    (req.body?.cachedReports as MarketAssessmentReport[] | undefined) ?? [];
+
+  if (!question) {
+    res.status(400).json({ error: "question is required" });
+    return;
+  }
+
+  const effectiveProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const reports = await ensureAssessedReports({
+    sessionId,
+    products: effectiveProducts,
+    stops: normalizedStops,
+    facts,
+    cachedReports,
+  });
+
+  const preliminaryBaseline = buildVisualKnowledgeResponse({
+    question,
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports,
+    facts,
+  });
+
+  const hasCustomProduct = effectiveProducts.some((p) => p.type === "custom");
+  const hasUnreviewedStop =
+    preliminaryBaseline.roleStops.some((s) => s.coverage === "unreviewed") ||
+    normalizedStops.some((s) => !JURISDICTION_ATLAS.find((j) => j.id === s.id)?.reviewedChecklist);
+
+  let liveSnippets: ColdStartSnippet[] = [];
+  if (hasCustomProduct || hasUnreviewedStop) {
+    liveSnippets = await runColdStartWebLookup({
+      products: effectiveProducts,
+      roleStops: preliminaryBaseline.roleStops,
+      question,
+    });
+  }
+  const liveWebUsed = liveSnippets.length > 0;
+
+  const baseline = liveWebUsed
+    ? buildVisualKnowledgeResponse({
+        question,
+        products: effectiveProducts,
+        stops: normalizedStops,
+        reports,
+        facts,
+        liveSnippets,
+      })
+    : preliminaryBaseline;
+
+  const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
+
+  const liveWebContextBlock = liveWebUsed
+    ? [
+        "",
+        "[Live web preview]",
+        "Freshly fetched official source snippets for this custom product or unreviewed stop (cite cleanly as preliminary context without overstating formal approval):",
+        ...liveSnippets.map(
+          (s, idx) => `${idx + 1}. ${s.title} (${s.url}) — ${s.snippet}`
+        ),
+      ].join("\n")
+    : "";
 
   const systemPrompt = [
     "You are a calm, deeply knowledgeable global trade and product regulations guide.",
@@ -725,6 +1171,7 @@ app.post("/api/chat/ask", async (req, res) => {
     "",
     "Stops and their exact roles (respect every role strictly!):",
     routeRoleContext,
+    liveWebContextBlock,
     "",
     "How to write your answer:",
     "1. Answer ONLY what the user asked, in warm, calm, well-explained human prose (short readable paragraphs, easy to scan, low cognitive load).",
@@ -733,93 +1180,29 @@ app.post("/api/chat/ask", async (req, res) => {
     "4. Respect each stop's role strictly: 'Made here' only involves export controls and international shipping safety (not domestic store-shelf laws like China CCC unless they sell locally); 'Transit' only involves bonded transit or strategic-goods transshipment (not local retail rules); 'Sell here' involves local import and retail rules (and if a place isn't reviewed in our database yet, say so honestly while sharing helpful general context).",
     "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
     "6. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
-  ].join("\n");
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
 
   const recentHistory = history.slice(-8).map((m) => ({
     role: m.role,
     content: m.content,
   }));
   const llmMessages = [
-    { role: "system", content: systemPrompt },
+    { role: "system" as const, content: systemPrompt },
     ...recentHistory,
-    { role: "user", content: question },
+    { role: "user" as const, content: question },
   ];
 
-  const cfg = getOctoConfig();
-  let answer = "";
-  let modelUsed = "grounded-fallback";
-  let provider = "deterministic-fallback";
+  const llmRes = await callChatModelChain({
+    messages: llmMessages,
+    temperature: 0.3,
+    maxTokens: 900,
+  });
 
-  // 1. Primary: User-requested InferHub Flash chain via Vault
-  const inferhubModels = Array.from(
-    new Set([
-      cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
-      "cb/glm-5.3-flash",
-      "cb/minimax-m3.1-flash",
-      "cb/deepseek-v4.1-flash",
-      "alicn/deepseek-v4.1-flash",
-      "az/DeepSeek-V4.1-Flash",
-    ])
-  );
-
-  for (const candidateModel of inferhubModels) {
-    try {
-      const r = await octoClient.callViaVaultProxy<{
-        choices?: Array<{ message?: { content?: string } }>;
-      }>({
-        itemId: cfg.vaultItemInferHub,
-        targetUrl: "https://api.inferhub.dev/v1/chat/completions",
-        body: {
-          model: candidateModel,
-          messages: llmMessages,
-          temperature: 0.3,
-          max_tokens: 900,
-        },
-        timeoutMs: 12000,
-      });
-      const content = r.data?.choices?.[0]?.message?.content?.trim();
-      if (r.ok && content) {
-        answer = content;
-        modelUsed = candidateModel;
-        provider = "inferhub-vault";
-        break;
-      }
-    } catch {
-      // Try next pool
-    }
-  }
-
-  // 2. Live LLM Failover: Mistral via Vault
-  if (!answer && cfg.vaultItemMistral) {
-    try {
-      const r = await octoClient.callViaVaultProxy<{
-        choices?: Array<{ message?: { content?: string } }>;
-      }>({
-        itemId: cfg.vaultItemMistral,
-        targetUrl: "https://api.mistral.ai/v1/chat/completions",
-        body: {
-          model: "mistral-small-latest",
-          messages: llmMessages,
-          temperature: 0.3,
-          max_tokens: 900,
-        },
-        timeoutMs: 14000,
-      });
-      const content = r.data?.choices?.[0]?.message?.content?.trim();
-      if (r.ok && content) {
-        answer = content;
-        modelUsed = "mistral-small-latest";
-        provider = "mistral-vault";
-      }
-    } catch {
-      // Fall through to grounded knowledge prose
-    }
-  }
-
-  // 3. Grounded knowledge prose fallback if all live AI endpoints time out
-  if (!answer) {
-    answer = baseline.prose;
-  }
+  const answer = llmRes.content || baseline.prose;
+  const modelUsed = llmRes.modelUsed;
+  const provider = llmRes.provider;
 
   const traceEndMs = Date.now();
   void octoClient.recordOtelSpan({
@@ -830,6 +1213,7 @@ app.post("/api/chat/ask", async (req, res) => {
     attributes: {
       "llm.model_name": modelUsed,
       "grc.provider": provider,
+      "grc.live_web_used": String(liveWebUsed),
       "grc.stops": normalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
       "grc.products": effectiveProducts.map((p) => p.name).join(","),
       "input.value": question,
@@ -864,10 +1248,469 @@ app.post("/api/chat/ask", async (req, res) => {
     roleStops: baseline.roleStops,
     modelUsed,
     provider,
+    liveWebUsed,
     sources: baseline.sources.slice(0, 6),
     reports,
     normalizedStops,
   });
+});
+
+interface AlternativeRouteOption {
+  title: string;
+  whyBetter: string;
+  stops: Array<{ id: string; role: RouteStopRole }>;
+}
+
+function buildDeterministicAlternatives(params: {
+  products: ProductSpec[];
+  stops: RouteStop[];
+  facts: ClarifyingFacts;
+}): {
+  avoid: string[];
+  alternatives: AlternativeRouteOption[];
+  prose: string;
+} {
+  const hasSemi = params.products.some(
+    (p) =>
+      p.type === "semiconductor" ||
+      /chip|semi|gpu|accelerator|processor|wafer/i.test(p.name)
+  );
+  const hasCustom = params.products.some((p) => p.type === "custom");
+  const hasOriginCn = params.stops.some((s) => s.id === "cn" && s.role === "origin");
+  const hasNjOnline =
+    params.facts.salesChannel === "online" &&
+    params.stops.some((s) => s.id === "nj" && s.role === "sell");
+  const hasNyRefurb =
+    Boolean(params.facts.isRefurbished) &&
+    params.stops.some((s) => (s.id === "nyc" || s.id === "nys") && s.role === "sell");
+
+  if (hasSemi) {
+    const avoid = [
+      "Avoid adding extra intermediate transshipment stops when a direct route exists — hubs like Singapore screen strategic electronics in transit even when no items are sold locally.",
+      "Do not treat every European Union country identically for advanced chips — countries such as the Netherlands apply national export licensing on top of European Union dual-use rules.",
+      "Avoid shipping without confirming chip performance thresholds and end-user screening early, since United States export controls follow controlled origin technology across borders.",
+    ];
+    const alternatives: AlternativeRouteOption[] = [
+      {
+        title: "Direct foundry-to-United States corridor",
+        whyBetter:
+          "Removes intermediate transshipment hub permits by flying directly from fabrication to the United States market.",
+        stops: [
+          { id: "tw", role: "origin" },
+          { id: "ca", role: "sell" },
+        ],
+      },
+      {
+        title: "Single-hub European rollout via Germany",
+        whyBetter:
+          "Enters the European Union directly through Germany under common dual-use screening instead of routing through extra national chip regimes.",
+        stops: [
+          { id: "tw", role: "origin" },
+          { id: "de", role: "sell" },
+        ],
+      },
+    ];
+    return {
+      avoid,
+      alternatives,
+      prose:
+        "Trimming unnecessary transit hubs and picking direct allied markets cuts duplicate strategic-goods licensing steps while keeping end-user screening clear.",
+    };
+  }
+
+  if (hasCustom) {
+    const avoid = [
+      "Avoid committing bulk inventory to unreviewed local cities before confirming national electrical safety and customs import rules.",
+      "Do not omit international dangerous-goods shipping documentation if your product includes lithium batteries or high-voltage electronics.",
+    ];
+    const alternatives: AlternativeRouteOption[] = [
+      {
+        title: "Launch in reviewed United States and European hubs first",
+        whyBetter:
+          "Starts in markets with clear, reviewed product checklists before expanding into unreviewed cities.",
+        stops: [
+          { id: "cn", role: "origin" },
+          { id: "ca", role: "sell" },
+          { id: "de", role: "sell" },
+        ],
+      },
+      {
+        title: "Focus on a single Texas test market first",
+        whyBetter:
+          "Tests demand in a major United States logistics hub with fewer state-level consumer device mandates.",
+        stops: [
+          { id: "cn", role: "origin" },
+          { id: "tx", role: "sell" },
+        ],
+      },
+    ];
+    return {
+      avoid,
+      alternatives,
+      prose:
+        "Starting with reviewed core markets lets you validate safety paperwork once before expanding into unreviewed regions.",
+    };
+  }
+
+  const avoid: string[] = [];
+  if (hasOriginCn) {
+    avoid.push(
+      "Do not apply for China's domestic store-shelf safety mark if you only manufacture in China for export — international carriers only require United Nations lithium battery transport testing."
+    );
+  }
+  if (hasNjOnline) {
+    avoid.push(
+      "Avoid launching direct online e-bike orders into New Jersey without checking vehicle class rules first, since New Jersey restricts internet sales for covered electric motorized bicycles."
+    );
+  }
+  if (hasNyRefurb) {
+    avoid.push(
+      "Avoid sending second-use or reconditioned lithium-ion batteries into New York — state law restricts sales of reconditioned packs."
+    );
+  }
+  if (avoid.length < 2) {
+    avoid.push(
+      "Do not assume one battery test report covers a complete electric bicycle in places like New York City or California — complete bikes must be tested together with their charger and motor drive."
+    );
+  }
+  if (avoid.length < 3) {
+    avoid.push(
+      "Avoid mixing incompatible regional safety tracks on your first launch — Japan, South Korea, and the European Union each require separate local approvals and marks."
+    );
+  }
+
+  const originStop: { id: string; role: RouteStopRole } =
+    params.stops.find((s) => s.role === "origin" && VALID_JURISDICTION_IDS.has(s.id)) ?? {
+      id: "cn",
+      role: "origin",
+    };
+
+  const alternatives: AlternativeRouteOption[] = [
+    {
+      title: "Focus on aligned United States safety markets",
+      whyBetter:
+        "Pairs California and New York City, which rely on the same independent electrical safety standards, instead of splitting effort across separate Asian or European marks.",
+      stops: [
+        originStop,
+        { id: "ca", role: "sell" },
+        { id: "nyc", role: "sell" },
+      ],
+    },
+    {
+      title: "Start with Texas before adding strict state mandates",
+      whyBetter:
+        "Texas follows baseline federal transport safety rules without extra state-level battery lab filings, making it a faster initial United States entry stop.",
+      stops: [
+        originStop,
+        { id: "tx", role: "sell" },
+      ],
+    },
+    {
+      title: "Consolidated European Union launch via Germany",
+      whyBetter:
+        "Routes ocean freight through the Netherlands in transit into Germany under unified European Union battery rules without France's extra national recycling mark.",
+      stops: [
+        originStop,
+        { id: "nl", role: "transit" },
+        { id: "de", role: "sell" },
+      ],
+    },
+  ];
+
+  return {
+    avoid: avoid.slice(0, 3),
+    alternatives,
+    prose:
+      "You can avoid wasted testing effort by keeping origin factories focused strictly on export transport safety and grouping selling markets that share the same safety standards.",
+  };
+}
+
+app.post("/api/chat/alternatives", async (req, res) => {
+  const traceStartMs = Date.now();
+  const facts = normalizeFactsInput(req.body?.facts);
+  const normalizedStops = normalizeRouteStops(req.body?.routeStops);
+  const effectiveProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const lastAnswer = String(req.body?.lastAnswer ?? "").trim();
+
+  const reports = await ensureAssessedReports({
+    products: effectiveProducts,
+    stops: normalizedStops,
+    facts,
+  });
+  const roleStops = buildRoleAwareStops({
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports,
+    facts,
+  });
+  const routeContext = buildRouteRoleContext(roleStops, { omitInternalCodes: true });
+  const atlasGuide = JURISDICTION_ATLAS.map((j) => `${j.id} (${j.name})`).join(", ");
+
+  const systemPrompt = [
+    "You are a calm global trade & product compliance advisor helping simplify a shipping and selling route.",
+    "Given the user's products, current route stops, and prior answer, recommend what pitfalls/wasted efforts to avoid and 2-3 cleaner alternative route setups.",
+    "",
+    "Valid location IDs (ONLY use IDs from this exact list):",
+    atlasGuide,
+    "",
+    "Rules:",
+    "1. Use plain human English — NEVER drop internal rule IDs or raw acronyms (never write NJ-CLASS-COMPLIANT, FR-EPR-TRIMAN, CE-EU-2023-1542, CCC, LMT, FEFTA, UL 2849, UL 2271, UN 38.3, or EAR — always describe what the rule checks in everyday words).",
+    "2. Every stop in `alternatives` MUST use an exact `id` from the valid location ID list above and a `role` of 'origin', 'transit', or 'sell'.",
+    "3. Return ONLY valid JSON with this exact shape:",
+    '{ "avoid": ["...", "..."], "alternatives": [{ "title": "...", "whyBetter": "...", "stops": [{ "id": "cn", "role": "origin" }, { "id": "tx", "role": "sell" }] }], "prose": "..." }',
+  ].join("\n");
+
+  const userPrompt = [
+    `Products: ${effectiveProducts.map((p) => `${p.name} (${p.type})`).join(", ")}`,
+    `Sales channel: ${facts.salesChannel}, Refurbished: ${facts.isRefurbished ? "yes" : "no"}`,
+    `Current stops:\n${routeContext}`,
+    lastAnswer ? `Recent guide explanation:\n${lastAnswer.slice(0, 1200)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const llmRes = await callChatModelChain({
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    temperature: 0.25,
+    maxTokens: 1100,
+    inferhubTimeoutMs: 6000,
+  });
+
+  const fallback = buildDeterministicAlternatives({
+    products: effectiveProducts,
+    stops: normalizedStops,
+    facts,
+  });
+
+  let avoid = fallback.avoid;
+  let alternatives = fallback.alternatives;
+  let prose = fallback.prose;
+  let modelUsed = llmRes.modelUsed;
+
+  const parsed = llmRes.content ? extractJsonObject(llmRes.content) : null;
+  if (parsed) {
+    const rawAvoid = Array.isArray(parsed.avoid)
+      ? parsed.avoid
+          .map((item) => String(item ?? "").trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+    const rawAlts = Array.isArray(parsed.alternatives)
+      ? parsed.alternatives
+          .map((alt): AlternativeRouteOption | null => {
+            if (!alt || typeof alt !== "object") return null;
+            const a = alt as Record<string, unknown>;
+            const title = String(a.title ?? "").trim();
+            const whyBetter = String(a.whyBetter ?? "").trim();
+            const rawStops = Array.isArray(a.stops) ? a.stops : [];
+            const validStops: Array<{ id: string; role: RouteStopRole }> = [];
+            for (const st of rawStops) {
+              if (!st || typeof st !== "object") continue;
+              const sObj = st as Record<string, unknown>;
+              const id = String(sObj.id ?? "").trim();
+              const roleRaw = String(sObj.role ?? "sell").trim();
+              const role: RouteStopRole =
+                roleRaw === "origin" || roleRaw === "transit" || roleRaw === "sell"
+                  ? roleRaw
+                  : "sell";
+              if (VALID_JURISDICTION_IDS.has(id)) {
+                validStops.push({ id, role });
+              }
+            }
+            if (!title || !whyBetter || validStops.length === 0) return null;
+            return { title, whyBetter, stops: validStops };
+          })
+          .filter((x): x is AlternativeRouteOption => Boolean(x))
+          .slice(0, 3)
+      : [];
+    const parsedProse = typeof parsed.prose === "string" ? parsed.prose.trim() : "";
+
+    if (rawAlts.length > 0) {
+      alternatives = rawAlts;
+      if (rawAvoid.length > 0) avoid = rawAvoid;
+      if (parsedProse) prose = parsedProse;
+    } else {
+      modelUsed = "grounded-fallback";
+    }
+  } else {
+    modelUsed = "grounded-fallback";
+  }
+
+  void octoClient.recordOtelSpan({
+    name: "chat.alternatives",
+    startTimeMs: traceStartMs,
+    endTimeMs: Date.now(),
+    spanKind: "LLM",
+    attributes: {
+      "llm.model_name": modelUsed,
+      "grc.provider": modelUsed === "grounded-fallback" ? "deterministic-fallback" : llmRes.provider,
+      "grc.stops": normalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
+      "grc.products": effectiveProducts.map((p) => p.name).join(","),
+    },
+    ok: true,
+  });
+
+  res.json({
+    avoid,
+    alternatives,
+    prose,
+    modelUsed,
+  });
+});
+
+app.post("/api/graph-walk/script", async (req, res) => {
+  const traceStartMs = Date.now();
+  const facts = normalizeFactsInput(req.body?.facts);
+  const normalizedStops = orderStopsForGraphWalk(normalizeRouteStops(req.body?.routeStops));
+  const effectiveProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+
+  const assessed = await runMarketAssessment({
+    sessionId: `walk_${Date.now()}`,
+    product: effectiveProducts[0],
+    facts,
+    jurisdictionIds: normalizedStops.map((s) => s.id),
+  });
+
+  const roleStops = buildRoleAwareStops({
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports: assessed.reports,
+    facts,
+  });
+
+  const baselineStops = buildBaselineGraphWalkStops({
+    products: effectiveProducts,
+    stops: normalizedStops,
+    reports: assessed.reports,
+    roleStops,
+  });
+
+  const routeContext = buildRouteRoleContext(roleStops, { omitInternalCodes: true });
+  const systemPrompt = [
+    "You write calm, natural voiceover narration and clear summary notes for an interactive globe walkthrough.",
+    "For each stop in order, provide:",
+    "- `headline`: short 4-8 word stop title",
+    "- `spokenScript`: 2-3 warm, natural spoken sentences written for text-to-speech. ZERO cryptic acronyms or standard numbers (never write UL 2849, UL 2271, UN 38.3, CCC, FEFTA, EAR, LMT, ECCN, KC, PSE, ECAS, SASO, EPR — always explain them in smooth, everyday spoken English).",
+    "- `fullMarkdown`: concise readable markdown with a short heading and clear bullet points.",
+    "",
+    "Respect each stop's role strictly ('Made here' is export/shipping only; 'Transit' is transshipment only; 'Sell here' is local retail & import rules).",
+    'Return ONLY valid JSON: { "stops": [{ "id": "...", "role": "origin|transit|sell", "headline": "...", "spokenScript": "...", "fullMarkdown": "..." }] }',
+  ].join("\n");
+
+  const userPrompt = [
+    `Products: ${effectiveProducts.map((p) => p.name).join(", ")}`,
+    `Sales channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}`,
+    `Ordered stops:\n${routeContext}`,
+    `Expected stop order keys: ${baselineStops.map((s) => `${s.id}:${s.role}`).join(", ")}`,
+  ].join("\n\n");
+
+  const llmRes = await callChatModelChain({
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    temperature: 0.3,
+    maxTokens: 1300,
+    inferhubTimeoutMs: 6000,
+  });
+
+  let finalStops: GraphWalkStop[] = baselineStops;
+  let modelUsed = llmRes.modelUsed;
+  let provider = llmRes.provider;
+
+  const parsed = llmRes.content ? extractJsonObject(llmRes.content) : null;
+  if (parsed && Array.isArray(parsed.stops)) {
+    const llmStops = parsed.stops as Array<Record<string, unknown>>;
+    finalStops = baselineStops.map((base, idx) => {
+      const matched =
+        llmStops.find(
+          (item) =>
+            String(item?.id ?? "").trim() === base.id &&
+            String(item?.role ?? "").trim() === base.role
+        ) ?? llmStops[idx];
+      if (!matched || typeof matched !== "object") return base;
+      const headline = String(matched.headline ?? "").trim();
+      const spokenScript = String(matched.spokenScript ?? "").trim();
+      const fullMarkdown = String(matched.fullMarkdown ?? "").trim();
+      return {
+        ...base,
+        headline: headline || base.headline,
+        spokenScript: spokenScript ? sanitizeSpokenText(spokenScript) : base.spokenScript,
+        fullMarkdown: fullMarkdown || base.fullMarkdown,
+      };
+    });
+  } else {
+    modelUsed = "grounded-fallback";
+    provider = "deterministic-fallback";
+  }
+
+  void octoClient.recordOtelSpan({
+    name: "graph_walk.script",
+    startTimeMs: traceStartMs,
+    endTimeMs: Date.now(),
+    spanKind: "CHAIN",
+    attributes: {
+      "llm.model_name": modelUsed,
+      "grc.provider": provider,
+      "grc.stops": normalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
+      "grc.products": effectiveProducts.map((p) => p.name).join(","),
+      "grc.stop_count": String(finalStops.length),
+    },
+    ok: true,
+  });
+
+  res.json({
+    stops: finalStops,
+    modelUsed,
+    provider,
+    reports: assessed.reports,
+  });
+});
+
+app.post("/api/tts/speak", async (req, res) => {
+  const text = String(req.body?.text ?? "").trim();
+  const voice = String(req.body?.voice ?? "").trim() || "af_heart";
+
+  if (!text) {
+    res.status(200).json({ fallback: "browser_speech" });
+    return;
+  }
+
+  const kokoroUrl = process.env.KOKORO_URL ?? "http://localhost:8880/v1/audio/speech";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+
+  try {
+    const kokoroRes = await fetch(kokoroUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "kokoro",
+        input: text.slice(0, 800),
+        voice,
+        response_format: "mp3",
+      }),
+      signal: controller.signal,
+    });
+
+    if (kokoroRes.ok) {
+      const audioBuf = Buffer.from(await kokoroRes.arrayBuffer());
+      if (audioBuf.length > 0) {
+        res.setHeader("Content-Type", "audio/mpeg");
+        res.status(200).send(audioBuf);
+        return;
+      }
+    }
+  } catch {
+    // Kokoro unavailable or timed out — fall back cleanly
+  } finally {
+    clearTimeout(timer);
+  }
+
+  res.status(200).json({ fallback: "browser_speech" });
 });
 
 app.get("/api/research/stream/:runId", (req, res) => {

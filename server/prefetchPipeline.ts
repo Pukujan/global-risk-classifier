@@ -192,9 +192,9 @@ export async function fetchSourceDocument(
     clearTimeout(timer);
   }
 
-  // 2. Use TinyFish only when polite direct access failed on a browser-gated page
+  // 2. Polite TinyFish fallback when direct access failed for either open_api or open_page
   const cfg = getOctoConfig();
-  if (feedType !== "open_api" && cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
+  if (cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
     try {
       const tfRes = await octoClient.callViaVaultProxy<{
         markdown?: string;
@@ -209,11 +209,18 @@ export async function fetchSourceDocument(
         body: { url, format: "markdown" },
         timeoutMs: 8000,
       });
-      const tfText =
+      const rawTf =
         tfRes.data?.markdown ??
         tfRes.data?.content ??
         tfRes.data?.text ??
         (tfRes.data?.html ? stripHtmlToText(tfRes.data.html) : "");
+      const tfText =
+        rawTf ||
+        (feedType === "open_api" && tfRes.data
+          ? summarizeOpenApiJson(JSON.stringify(tfRes.data))
+          : feedType === "open_api" && tfRes.rawText
+          ? summarizeOpenApiJson(tfRes.rawText)
+          : "");
       if (tfRes.ok && tfText.trim().length > 60) {
         return { ok: true, text: tfText.slice(0, 120000), fetchProvider: "tinyfish-vault" };
       }
