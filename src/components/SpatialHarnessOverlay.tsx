@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Rnd } from "react-rnd";
 import {
   Bar,
   BarChart,
@@ -10,12 +11,13 @@ import {
 } from "recharts";
 import {
   BarChart3,
-  Boxes,
+  Box,
   Check,
   Expand,
   GripHorizontal,
   Layers,
   MapPin,
+  Network,
   Share2,
   X,
 } from "lucide-react";
@@ -27,11 +29,10 @@ import type {
 } from "../../server/types.js";
 import type { SupplyChainAnalysis } from "../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "./FullScreenGlobe.js";
+import { HoloProductSim } from "./HoloProductSim.js";
+import { GraphLattice3D } from "./GraphLattice3D.js";
 
-interface PanelPos {
-  x: number;
-  y: number;
-}
+type HoloWindowId = "sim" | "lattice" | "nodes" | "charts";
 
 const ROLE_HOLO: Record<
   RouteStopRole,
@@ -65,100 +66,80 @@ function HoloCorners() {
   );
 }
 
-function DraggableHoloWindow({
+function ResizableHoloWindow({
   title,
-  initialPos,
-  widthClass,
+  defaultRect,
+  zIndex,
+  isSmallScreen,
+  onFocus,
   onClose,
   children,
 }: {
   title: string;
-  initialPos: PanelPos;
-  widthClass: string;
+  defaultRect: { x: number; y: number; width: number; height: number };
+  zIndex: number;
+  isSmallScreen: boolean;
+  onFocus: () => void;
   onClose: () => void;
   children: React.ReactNode;
 }) {
-  const [pos, setPos] = useState<PanelPos>(initialPos);
-  const [hovered, setHovered] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<{
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
-
-  useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      if (!dragRef.current) return;
-      const dx = e.clientX - dragRef.current.startX;
-      const dy = e.clientY - dragRef.current.startY;
-      const maxX = Math.max(16, window.innerWidth - 260);
-      const maxY = Math.max(64, window.innerHeight - 140);
-      setPos({
-        x: Math.max(12, Math.min(maxX, dragRef.current.origX + dx)),
-        y: Math.max(56, Math.min(maxY, dragRef.current.origY + dy)),
-      });
-    };
-    const onUp = () => {
-      dragRef.current = null;
-      setDragging(false);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-  }, []);
-
-  const tiltTransform =
-    hovered || dragging
-      ? "perspective(1100px) rotateY(0deg) translateZ(12px)"
-      : "perspective(1100px) rotateY(-6deg)";
-
-  return (
-    <section
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        left: `${pos.x}px`,
-        top: `${pos.y}px`,
-        transform: tiltTransform,
-        transition: dragging ? "none" : "transform 220ms ease",
-      }}
-      className={`fixed z-30 ${widthClass} max-w-[calc(100vw-24px)] rounded-[10px] border border-[#38BDF8]/45 bg-[#08131E]/86 text-[#E6F4F8] backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.5)] overflow-hidden`}
-    >
-      <HoloCorners />
-      <div
-        onPointerDown={(e) => {
-          setDragging(true);
-          dragRef.current = {
-            startX: e.clientX,
-            startY: e.clientY,
-            origX: pos.x,
-            origY: pos.y,
-          };
-        }}
-        className="px-3 py-2 border-b border-[#38BDF8]/25 bg-[#0D1E2E]/90 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing select-none"
+  if (isSmallScreen) {
+    return (
+      <section
+        style={{ zIndex: 35 }}
+        className="fixed inset-x-3 top-[116px] bottom-[80px] rounded-[10px] border border-[#38BDF8]/50 bg-[#08131E]/94 text-[#E6F4F8] backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden"
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <GripHorizontal size={14} className="text-[#38BDF8] shrink-0" />
+        <HoloCorners />
+        <div className="px-3 py-2 shrink-0 border-b border-[#38BDF8]/25 bg-[#0D1E2E]/95 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[#E6F4F8] truncate">
             {title}
           </span>
+          <button
+            type="button"
+            aria-label={`Close ${title}`}
+            onClick={onClose}
+            className="h-7 w-7 rounded-[6px] border border-[#38BDF8]/35 bg-[#08131E] text-[#BAE6FD] flex items-center justify-center cursor-pointer"
+          >
+            <X size={13} />
+          </button>
         </div>
-        <button
-          type="button"
-          aria-label={`Close ${title}`}
-          onClick={onClose}
-          className="h-6 w-6 rounded-[6px] border border-[#38BDF8]/30 bg-[#08131E]/80 text-[#BAE6FD] hover:bg-[#38BDF8]/20 flex items-center justify-center cursor-pointer shrink-0"
-        >
-          <X size={12} />
-        </button>
-      </div>
-      <div className="p-3">{children}</div>
-    </section>
+        <div className="flex-1 overflow-y-auto p-3">{children}</div>
+      </section>
+    );
+  }
+
+  return (
+    <Rnd
+      default={defaultRect}
+      minWidth={280}
+      minHeight={240}
+      bounds="window"
+      dragHandleClassName="holo-drag-handle"
+      onMouseDown={onFocus}
+      style={{ zIndex }}
+      className="fixed"
+    >
+      <section className="relative w-full h-full rounded-[10px] border border-[#38BDF8]/45 bg-[#08131E]/88 text-[#E6F4F8] backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.52)] flex flex-col overflow-hidden">
+        <HoloCorners />
+        <div className="holo-drag-handle px-3 py-2 shrink-0 border-b border-[#38BDF8]/25 bg-[#0D1E2E]/92 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing select-none">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <GripHorizontal size={14} className="text-[#38BDF8] shrink-0" />
+            <span className="text-xs font-semibold text-[#E6F4F8] truncate">
+              {title}
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label={`Close ${title}`}
+            onClick={onClose}
+            className="h-6 w-6 rounded-[6px] border border-[#38BDF8]/30 bg-[#08131E]/80 text-[#BAE6FD] hover:bg-[#38BDF8]/20 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X size={12} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3">{children}</div>
+      </section>
+    </Rnd>
   );
 }
 
@@ -189,11 +170,48 @@ export function SpatialHarnessOverlay({
   onCopyShareBrief: () => void;
   shareCopied: boolean;
 }) {
-  const [nodesOpen, setNodesOpen] = useState(
-    () => typeof window !== "undefined" && window.innerWidth >= 1024
+  const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 768 : false
   );
-  const [supplyOpen, setSupplyOpen] = useState(false);
-  const [chartsOpen, setChartsOpen] = useState(false);
+  const [openWindows, setOpenWindows] = useState<HoloWindowId[]>(() =>
+    typeof window !== "undefined" && window.innerWidth >= 1024 ? ["sim"] : []
+  );
+  const [zOrder, setZOrder] = useState<HoloWindowId[]>([
+    "nodes",
+    "charts",
+    "lattice",
+    "sim",
+  ]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsSmallScreen(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  const bringToFront = (id: HoloWindowId) => {
+    setZOrder((prev) => [...prev.filter((w) => w !== id), id]);
+  };
+
+  const toggleWindow = (id: HoloWindowId) => {
+    setOpenWindows((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((w) => w !== id);
+      }
+      bringToFront(id);
+      // On phones/narrow screens, show ONE focused spatial sheet at a time
+      if (isSmallScreen) return [id];
+      return [...prev, id];
+    });
+  };
+
+  const closeWindow = (id: HoloWindowId) => {
+    setOpenWindows((prev) => prev.filter((w) => w !== id));
+  };
+
+  const zFor = (id: HoloWindowId) => 22 + Math.max(0, zOrder.indexOf(id));
 
   const stopCards = useMemo(
     () =>
@@ -234,31 +252,45 @@ export function SpatialHarnessOverlay({
     [supplyChain]
   );
 
-  const rightX =
-    typeof window !== "undefined" ? Math.max(16, window.innerWidth - 348) : 960;
+  const isSemiconductor = products[0]?.type === "semiconductor";
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+  const rightX = Math.max(16, vw - 376);
 
   return (
     <>
-      {/* Holographic Deck Toggles (Always visible — right rail on narrow screens, top-right on wide screens) */}
+      {/* Spatial Multi-Display Taskbar / Deck */}
       <div className="fixed right-4 top-[116px] lg:top-4 z-30 flex flex-col lg:flex-row items-end lg:items-center gap-1.5">
         <button
           type="button"
-          onClick={onToggleExplode}
+          onClick={() => toggleWindow("sim")}
           className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
-            exploded
-              ? "border-[#34D399] bg-[#0B3328]/95 text-[#A7F3D0]"
+            openWindows.includes("sim")
+              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
               : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
           }`}
         >
-          <Expand size={14} className={exploded ? "text-[#34D399]" : "text-[#38BDF8]"} />
-          <span>Explode 3D</span>
+          <Box size={14} className="text-[#38BDF8]" />
+          <span>Holo Sim</span>
         </button>
 
         <button
           type="button"
-          onClick={() => setNodesOpen((v) => !v)}
+          onClick={() => toggleWindow("lattice")}
           className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
-            nodesOpen
+            openWindows.includes("lattice")
+              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
+          }`}
+        >
+          <Network size={14} className="text-[#38BDF8]" />
+          <span>3D Graph</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleWindow("nodes")}
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
+            openWindows.includes("nodes")
               ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
               : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
           }`}
@@ -269,28 +301,31 @@ export function SpatialHarnessOverlay({
 
         <button
           type="button"
-          onClick={() => setSupplyOpen((v) => !v)}
+          onClick={() => toggleWindow("charts")}
           className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
-            supplyOpen
-              ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
-              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
-          }`}
-        >
-          <Boxes size={14} className="text-[#38BDF8]" />
-          <span>Supply</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setChartsOpen((v) => !v)}
-          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
-            chartsOpen
+            openWindows.includes("charts")
               ? "border-[#38BDF8] bg-[#0C2A3E]/95 text-[#E6F4F8]"
               : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
           }`}
         >
           <BarChart3 size={14} className="text-[#38BDF8]" />
           <span>Charts</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleExplode}
+          className={`h-[38px] px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md shadow-[0_6px_20px_rgba(0,0,0,0.35)] transition-colors ${
+            exploded
+              ? "border-[#34D399] bg-[#0B3328]/95 text-[#A7F3D0]"
+              : "border-[#38BDF8]/50 bg-[#08131E]/88 text-[#BAE6FD] hover:bg-[#0D2133]/95"
+          }`}
+        >
+          <Expand
+            size={14}
+            className={exploded ? "text-[#34D399]" : "text-[#38BDF8]"}
+          />
+          <span>Explode</span>
         </button>
 
         <button
@@ -307,15 +342,57 @@ export function SpatialHarnessOverlay({
         </button>
       </div>
 
-      {/* Draggable Holographic Window 1: Active Route Spatial Nodes */}
-      {nodesOpen && (
-        <DraggableHoloWindow
-          title={`Spatial Nodes — ${products[0]?.name ?? "Research"}`}
-          initialPos={{ x: rightX, y: 66 }}
-          widthClass="w-[328px]"
-          onClose={() => setNodesOpen(false)}
+      {/* Window 1: Interactive 3D Holographic Product & Raw Materials Simulator */}
+      {openWindows.includes("sim") && (
+        <ResizableHoloWindow
+          title={`Holographic Simulation — ${products[0]?.name ?? "Product"}`}
+          defaultRect={{ x: rightX, y: 66, width: 356, height: 500 }}
+          zIndex={zFor("sim")}
+          isSmallScreen={isSmallScreen}
+          onFocus={() => bringToFront("sim")}
+          onClose={() => closeWindow("sim")}
         >
-          <div className="grid gap-2 max-h-[40vh] overflow-y-auto pr-0.5">
+          <HoloProductSim
+            supplyChain={supplyChain}
+            isSemiconductor={isSemiconductor}
+            onFocusOrigin={onFocusLocation}
+          />
+        </ResizableHoloWindow>
+      )}
+
+      {/* Window 2: 3D Glowing Graph-Node Lattice */}
+      {openWindows.includes("lattice") && (
+        <ResizableHoloWindow
+          title="3D Supply & Risk Lattice"
+          defaultRect={{
+            x: Math.max(16, rightX - 372),
+            y: 66,
+            width: 356,
+            height: 440,
+          }}
+          zIndex={zFor("lattice")}
+          isSmallScreen={isSmallScreen}
+          onFocus={() => bringToFront("lattice")}
+          onClose={() => closeWindow("lattice")}
+        >
+          <GraphLattice3D
+            supplyChain={supplyChain}
+            onFocusOrigin={onFocusLocation}
+          />
+        </ResizableHoloWindow>
+      )}
+
+      {/* Window 3: Active Route Spatial Nodes */}
+      {openWindows.includes("nodes") && (
+        <ResizableHoloWindow
+          title={`Spatial Nodes — ${products[0]?.name ?? "Research"}`}
+          defaultRect={{ x: rightX, y: 88, width: 340, height: 320 }}
+          zIndex={zFor("nodes")}
+          isSmallScreen={isSmallScreen}
+          onFocus={() => bringToFront("nodes")}
+          onClose={() => closeWindow("nodes")}
+        >
+          <div className="grid gap-2">
             {stopCards.map((card, idx) => {
               const roleMeta = ROLE_HOLO[card.stop.role];
               const isFocused = focusLocationId === card.stop.id;
@@ -366,52 +443,23 @@ export function SpatialHarnessOverlay({
               );
             })}
           </div>
-        </DraggableHoloWindow>
+        </ResizableHoloWindow>
       )}
 
-      {/* Draggable Holographic Window 2: Upstream Materials & Component Origins */}
-      {supplyOpen && supplyChain && (
-        <DraggableHoloWindow
-          title="Upstream Materials & Origins"
-          initialPos={{ x: Math.max(16, rightX - 344), y: 66 }}
-          widthClass="w-[328px]"
-          onClose={() => setSupplyOpen(false)}
-        >
-          <div className="grid gap-2 max-h-[48vh] overflow-y-auto pr-0.5">
-            {supplyChain.components.map((comp) => (
-              <button
-                key={comp.id}
-                type="button"
-                onClick={() => onFocusLocation(comp.primaryOriginId)}
-                className="text-left rounded-[8px] border border-[#38BDF8]/25 bg-[#0A1A28]/85 hover:border-[#38BDF8]/60 p-2.5 grid gap-1 cursor-pointer transition-colors"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#E6F4F8]">
-                    {comp.component}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-[6px] border border-[#38BDF8]/40 bg-[#0C2A3E]/85 text-[10px] font-semibold text-[#BAE6FD] shrink-0">
-                    {comp.primaryOriginName}
-                  </span>
-                </div>
-                <span className="text-[11px] text-[#94B8CD] leading-snug">
-                  {comp.tariffNote}
-                </span>
-                <span className="text-[11px] text-[#7DD3FC] leading-snug">
-                  {comp.logisticsNote}
-                </span>
-              </button>
-            ))}
-          </div>
-        </DraggableHoloWindow>
-      )}
-
-      {/* Draggable Holographic Window 3: Live Supply-Chain & Telemetry Charts */}
-      {chartsOpen && (
-        <DraggableHoloWindow
+      {/* Window 4: Live Supply-Chain & Route Telemetry Charts */}
+      {openWindows.includes("charts") && (
+        <ResizableHoloWindow
           title="Supply-Chain & Route Charts"
-          initialPos={{ x: rightX, y: nodesOpen ? 365 : 66 }}
-          widthClass="w-[328px]"
-          onClose={() => setChartsOpen(false)}
+          defaultRect={{
+            x: Math.max(16, rightX - 372),
+            y: 420,
+            width: 356,
+            height: 330,
+          }}
+          zIndex={zFor("charts")}
+          isSmallScreen={isSmallScreen}
+          onFocus={() => bringToFront("charts")}
+          onClose={() => closeWindow("charts")}
         >
           <div className="grid gap-3">
             {hubChartData.length > 0 && (
@@ -489,7 +537,7 @@ export function SpatialHarnessOverlay({
               </div>
             </div>
           </div>
-        </DraggableHoloWindow>
+        </ResizableHoloWindow>
       )}
     </>
   );

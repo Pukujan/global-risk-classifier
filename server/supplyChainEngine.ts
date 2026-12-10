@@ -1,5 +1,12 @@
 import type { ProductSpec, RouteStop } from "./types.js";
 
+export interface RawMaterialItem {
+  name: string;
+  origin: string;
+  originId: string;
+  riskLevel: "low" | "medium" | "high";
+}
+
 export interface ComponentOriginItem {
   id: string;
   component: string;
@@ -9,6 +16,7 @@ export interface ComponentOriginItem {
   alternateOriginName: string;
   tariffNote: string;
   logisticsNote: string;
+  rawMaterials: RawMaterialItem[];
 }
 
 export interface AssemblyHubScore {
@@ -34,13 +42,19 @@ export interface SupplyChainAnalysis {
 const EBIKE_COMPONENTS: ComponentOriginItem[] = [
   {
     id: "comp-cells",
-    component: "Lithium-Ion Battery Cells",
+    component: "Lithium-Ion Battery Pack",
     shareNote: "~85% global cell capacity in East Asia",
     primaryOriginId: "cn",
     primaryOriginName: "China",
     alternateOriginName: "South Korea / Japan",
     tariffNote: "U.S. Section 301 duty ~25%+ from China vs ~3.4% from Korea/Japan",
     logisticsNote: "Class 9 hazmat ocean/air freight; UN 38.3 transport test mandatory",
+    rawMaterials: [
+      { name: "Lithium Carbonate / Hydroxide", origin: "China (Refining)", originId: "cn", riskLevel: "high" },
+      { name: "NMC / LFP Cathode Powder", origin: "China / South Korea", originId: "kr", riskLevel: "high" },
+      { name: "Synthetic Graphite Anode", origin: "China", originId: "cn", riskLevel: "high" },
+      { name: "Electrolyte & Separator Film", origin: "Japan / South Korea", originId: "jp", riskLevel: "medium" },
+    ],
   },
   {
     id: "comp-motor",
@@ -51,16 +65,26 @@ const EBIKE_COMPONENTS: ComponentOriginItem[] = [
     alternateOriginName: "Taiwan",
     tariffNote: "Section 301 tariff applies if imported directly from mainland China",
     logisticsNote: "Standard container freight; 22–30 days ocean to U.S. West Coast",
+    rawMaterials: [
+      { name: "Neodymium Rare-Earth Magnets", origin: "China", originId: "cn", riskLevel: "high" },
+      { name: "Copper Stator Windings", origin: "China / Taiwan", originId: "tw", riskLevel: "medium" },
+      { name: "MOSFET Power Semiconductors", origin: "Taiwan / Japan", originId: "tw", riskLevel: "medium" },
+    ],
   },
   {
     id: "comp-frame",
     component: "Alloy Frame & Mechanicals",
-    shareNote: "Welded frame, fork, brakes",
+    shareNote: "Welded 6061 frame, fork, hydraulic brakes",
     primaryOriginId: "tw",
     primaryOriginName: "Taiwan",
     alternateOriginName: "Vietnam",
     tariffNote: "Avoids China Section 301 (~5.5%–11% standard MFN duty)",
     logisticsNote: "High volume cargo; pairs well with regional CKD assembly",
+    rawMaterials: [
+      { name: "6061-T6 Aluminum Tubing", origin: "Taiwan / Vietnam", originId: "tw", riskLevel: "low" },
+      { name: "Chromoly Steel Fasteners", origin: "Taiwan", originId: "tw", riskLevel: "low" },
+      { name: "Rubber Tires & Hydraulic Seals", origin: "Taiwan / SE Asia", originId: "sg", riskLevel: "low" },
+    ],
   },
 ];
 
@@ -125,6 +149,11 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     alternateOriginName: "South Korea",
     tariffNote: "Low MFN import duty into U.S.; governed by export licensing",
     logisticsNote: "Air freight temperature-controlled; Taiwan MOEA SHTC screening",
+    rawMaterials: [
+      { name: "Ultra-Pure 300mm Silicon Ingots", origin: "Japan / Taiwan", originId: "jp", riskLevel: "medium" },
+      { name: "EUV Photoresist & Etch Gases", origin: "Japan / South Korea", originId: "jp", riskLevel: "high" },
+      { name: "EUV Lithography Tooling", origin: "Netherlands", originId: "nl", riskLevel: "high" },
+    ],
   },
   {
     id: "comp-pcb",
@@ -135,6 +164,11 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     alternateOriginName: "Taiwan / Singapore",
     tariffNote: "U.S. Section 301 tariffs (25%+) on Chinese-origin boards/assemblies",
     logisticsNote: "Integrating advanced silicon inside China triggers BIS/MOFCOM friction",
+    rawMaterials: [
+      { name: "ABF Substrate & Copper Clad Laminate", origin: "Japan / Taiwan", originId: "tw", riskLevel: "medium" },
+      { name: "CNC Aluminum Thermal Heatsink", origin: "China / Vietnam", originId: "cn", riskLevel: "medium" },
+      { name: "MLCC Capacitors & Power Inductors", origin: "Japan / China", originId: "jp", riskLevel: "low" },
+    ],
   },
   {
     id: "comp-osat",
@@ -145,6 +179,10 @@ const SEMI_COMPONENTS: ComponentOriginItem[] = [
     alternateOriginName: "Taiwan / Japan",
     tariffNote: "Substantial transformation outside China lowers U.S. duty exposure",
     logisticsNote: "4–6 days air freight or 18–24 days ocean to U.S. hubs",
+    rawMaterials: [
+      { name: "HBM High-Bandwidth Memory Stacks", origin: "South Korea", originId: "kr", riskLevel: "high" },
+      { name: "Lead-Free Solder & Epoxy Underfill", origin: "Japan / Singapore", originId: "sg", riskLevel: "low" },
+    ],
   },
 ];
 

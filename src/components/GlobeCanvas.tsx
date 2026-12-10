@@ -560,15 +560,22 @@ export function GlobeCanvas({
       const controls = instance.controls();
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
+      controls.enablePan = true;
+      controls.screenSpacePanning = true;
       controls.autoRotate = !pausedRef.current;
       controls.autoRotateSpeed = 0.24;
-      controls.minDistance = 135;
-      controls.maxDistance = 460;
+      controls.minDistance = 120;
+      controls.maxDistance = 520;
 
       let gyroRaf = 0;
       const rig = buildGyroscopeRig();
       gyroRigRef.current = rig;
       instance.scene().add(rig.root);
+
+      let manualExpand = 1.0;
+      let ctrlDragActive = false;
+      let ctrlDragStart = { x: 0, y: 0, rx: 0, ry: 0, rz: 0 };
+      const manualTilt = { rx: 0, ry: 0, rz: 0 };
 
       const animateGyro = () => {
         if (!pausedRef.current && gyroRigRef.current) {
@@ -579,22 +586,52 @@ export function GlobeCanvas({
           r.outerRing.rotation.z += 0.0009;
           r.particles.rotation.y += 0.00035;
 
-          const target = gyroEnabledRef.current
+          const baseTarget = gyroEnabledRef.current
             ? gyroTargetRef.current
             : { rx: 0, ry: 0 };
-          r.root.rotation.x += (target.rx - r.root.rotation.x) * 0.06;
-          r.root.rotation.y += (target.ry - r.root.rotation.y) * 0.06;
+          const targetRx = baseTarget.rx + manualTilt.rx;
+          const targetRy = baseTarget.ry + manualTilt.ry;
+          r.root.rotation.x += (targetRx - r.root.rotation.x) * 0.08;
+          r.root.rotation.y += (targetRy - r.root.rotation.y) * 0.08;
+          r.root.rotation.z += (manualTilt.rz - r.root.rotation.z) * 0.08;
 
-          const targetScale = explodedRef.current ? 1.22 : 1.0;
+          const targetScale = explodedRef.current
+            ? Math.max(1.24, manualExpand)
+            : manualExpand;
           const nextScale =
-            r.root.scale.x + (targetScale - r.root.scale.x) * 0.07;
+            r.root.scale.x + (targetScale - r.root.scale.x) * 0.08;
           r.root.scale.set(nextScale, nextScale, nextScale);
         }
         gyroRaf = requestAnimationFrame(animateGyro);
       };
       gyroRaf = requestAnimationFrame(animateGyro);
 
+      const onPointerDownMultiAxis = (e: PointerEvent) => {
+        if (e.ctrlKey || e.metaKey) {
+          ctrlDragActive = true;
+          controls.enabled = false;
+          ctrlDragStart = {
+            x: e.clientX,
+            y: e.clientY,
+            rx: manualTilt.rx,
+            ry: manualTilt.ry,
+            rz: manualTilt.rz,
+          };
+        }
+      };
+
       const onPointerMoveGyro = (e: PointerEvent) => {
+        if (ctrlDragActive) {
+          const dx = (e.clientX - ctrlDragStart.x) * 0.008;
+          const dy = (e.clientY - ctrlDragStart.y) * 0.008;
+          if (e.shiftKey) {
+            manualTilt.rz = clamp(ctrlDragStart.rz + dx, -1.4, 1.4);
+          } else {
+            manualTilt.ry = clamp(ctrlDragStart.ry + dx, -1.6, 1.6);
+            manualTilt.rx = clamp(ctrlDragStart.rx + dy, -1.2, 1.2);
+          }
+          return;
+        }
         if (!gyroEnabledRef.current) return;
         const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
         const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
@@ -603,6 +640,21 @@ export function GlobeCanvas({
           ry: clamp(nx * 0.34, -0.38, 0.38),
         };
       };
+
+      const onPointerUpMultiAxis = () => {
+        if (ctrlDragActive) {
+          ctrlDragActive = false;
+          controls.enabled = true;
+        }
+      };
+
+      const onWheelExpand = (e: WheelEvent) => {
+        if (e.ctrlKey || e.altKey) {
+          e.preventDefault();
+          manualExpand = clamp(manualExpand - e.deltaY * 0.0012, 0.82, 1.65);
+        }
+      };
+
       const onDeviceOrientation = (e: DeviceOrientationEvent) => {
         if (!gyroEnabledRef.current) return;
         if (typeof e.beta === "number" && typeof e.gamma === "number") {
@@ -612,7 +664,11 @@ export function GlobeCanvas({
           };
         }
       };
+
+      container.addEventListener("pointerdown", onPointerDownMultiAxis);
+      container.addEventListener("wheel", onWheelExpand, { passive: false });
       window.addEventListener("pointermove", onPointerMoveGyro, { passive: true });
+      window.addEventListener("pointerup", onPointerUpMultiAxis, { passive: true });
       window.addEventListener("deviceorientation", onDeviceOrientation, {
         passive: true,
       });
@@ -623,7 +679,10 @@ export function GlobeCanvas({
       controls.addEventListener("start", onControlStart);
       controlsCleanup = () => {
         cancelAnimationFrame(gyroRaf);
+        container.removeEventListener("pointerdown", onPointerDownMultiAxis);
+        container.removeEventListener("wheel", onWheelExpand);
         window.removeEventListener("pointermove", onPointerMoveGyro);
+        window.removeEventListener("pointerup", onPointerUpMultiAxis);
         window.removeEventListener("deviceorientation", onDeviceOrientation);
         controls.removeEventListener("start", onControlStart);
         if (gyroRigRef.current) {
