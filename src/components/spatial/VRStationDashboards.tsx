@@ -63,7 +63,8 @@ export interface VRLiveDashboardData {
 }
 
 export interface VRLiveDashboardCallbacks {
-  onEnterFullScreen: (ws: SpatialWorkspace) => void;
+  onEnterFullScreen: (ws: SpatialWorkspace, graphMode?: "3d" | "2d") => void;
+  onEnterFocusPanel: (panel: "chat" | "projects") => void;
   onAskQuestion: (question: string) => void;
   onLoadChoiceInBlueprint: (choice: A2UIChoiceCard) => void;
   onDeepDiveChoice: (choice: A2UIChoiceCard) => void;
@@ -189,11 +190,16 @@ function DashboardHeader({
         {onFullScreen && (
           <button
             type="button"
-            aria-label={`Full screen ${title}`}
-            onClick={onFullScreen}
-            className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/50 flex items-center justify-center cursor-pointer"
+            aria-label={`Focus ${title}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onFullScreen();
+            }}
+            className="px-2 py-1 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:text-[#00F59B] hover:border-[#00F59B]/55 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <Maximize2 size={11} />
+            <Maximize2 size={10} />
+            <span>Focus</span>
           </button>
         )}
         <button
@@ -578,7 +584,7 @@ export function VRGraphDashboard({
         accentCls="text-[#7DD3FC]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
-        onFullScreen={() => callbacks.onEnterFullScreen("graph")}
+        onFullScreen={() => callbacks.onEnterFullScreen("graph", "3d")}
         onCollapse={onCollapse}
       />
 
@@ -870,6 +876,7 @@ export function VRChatDashboard({
         accentCls="text-[#00F59B]"
         autoScroll={autoFollow}
         onToggleAutoScroll={() => setAutoFollow((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFocusPanel("chat")}
         onCollapse={onCollapse}
       />
 
@@ -997,6 +1004,7 @@ export function VRProjectsDashboard({
         accentCls="text-[#7DD3FC]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFocusPanel("projects")}
         onCollapse={onCollapse}
       />
 
@@ -1091,7 +1099,7 @@ export function VRMultiChainDashboard({
         icon={<GitBranch size={14} />}
         title={`2D Multi-Chain Flow · ${data.productName}`}
         accentCls="text-[#00F59B]"
-        onFullScreen={() => callbacks.onEnterFullScreen("graph")}
+        onFullScreen={() => callbacks.onEnterFullScreen("graph", "2d")}
         onCollapse={onCollapse}
       />
       <div className="flex-1 min-h-0">

@@ -1150,7 +1150,8 @@ export function BlueprintWorkspace({
           </div>
 
           {inspectorTab === "parts" ? (
-            <div className="flex-1 overflow-y-auto p-3.5 grid gap-3.5 content-start">
+            <div className="flex-1 overflow-y-auto p-3.5">
+              <div className="spatial-focus-inner grid gap-3.5 content-start">
               {/* Compact Part Switcher Pills */}
               <div className="flex flex-wrap gap-1.5">
                 {components.map((comp) => {
@@ -1480,9 +1481,11 @@ export function BlueprintWorkspace({
                 </button>
               </>
             )}
+              </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-3.5 grid gap-2.5 content-start">
+          <div className="flex-1 overflow-y-auto p-3.5">
+            <div className="spatial-focus-inner grid gap-2.5 content-start">
             {assemblySteps.map((st, idx) => {
               const isOpen = expandedStep === st.step;
               const linkedPart = st.partId
@@ -1632,6 +1635,7 @@ export function BlueprintWorkspace({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
         </SpatialPanelHost>

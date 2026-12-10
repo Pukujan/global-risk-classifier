@@ -77,6 +77,12 @@
   border-radius: 10px;
 }
 
+[data-panel-fullscreen="true"] .spatial-focus-inner {
+  max-width: 60rem;
+  margin-inline: auto;
+  width: 100%;
+}
+
 .fade-slide-in {
   animation: fadeSlideIn 0.24s var(--ease) both;
 }

@@ -56,6 +56,7 @@ export function GraphWorkspace({
   onDropHubOnRoute,
   externalPanelOpen = false,
   externalPanelSide = "left",
+  preferredViewMode = null,
   onLocateOrigin,
   onAskAboutNode,
 }: {
@@ -74,6 +75,7 @@ export function GraphWorkspace({
   onDropHubOnRoute?: (hubId: string, role: RouteStopRole) => void;
   externalPanelOpen?: boolean;
   externalPanelSide?: "left" | "right";
+  preferredViewMode?: { mode: "3d" | "2d"; seq: number } | null;
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskAboutNode: (question: string) => void;
 }) {
@@ -90,8 +92,15 @@ export function GraphWorkspace({
   const [graphViewMode, setGraphViewMode] = useState<"3d" | "2d">("3d");
   const [layerFilter, setLayerFilter] = useState<GraphLayerFilter>("all");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorFullscreenDefault, setInspectorFullscreenDefault] =
+    useState(false);
   const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
   const [mobileEdge, setMobileEdge] = useState<"bottom" | "top">("bottom");
+
+  useEffect(() => {
+    if (!preferredViewMode) return;
+    setGraphViewMode(preferredViewMode.mode);
+  }, [preferredViewMode?.seq, preferredViewMode?.mode]);
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -537,8 +546,10 @@ export function GraphWorkspace({
         const hit = pickNode(e.clientX, e.clientY);
         if (hit) {
           setSelectedId(hit);
+          setInspectorFullscreenDefault(false);
           setInspectorOpen(true);
         } else {
+          setInspectorFullscreenDefault(false);
           setInspectorOpen(false);
         }
       }
@@ -805,6 +816,26 @@ export function GraphWorkspace({
               hubOverrides={hubOverrides}
               onLocateOrigin={onLocateOrigin}
               onSelectNodeAsk={onAskAboutNode}
+              onFocusNode={(picked) => {
+                const lowerLabel = picked.label.toLowerCase();
+                const matched =
+                  nodes.find((n) => n.id === picked.id) ??
+                  nodes.find((n) => n.label.toLowerCase() === lowerLabel) ??
+                  nodes.find(
+                    (n) =>
+                      lowerLabel.includes(n.label.toLowerCase()) ||
+                      n.label.toLowerCase().includes(lowerLabel.split(" (")[0])
+                  ) ??
+                  (picked.originId
+                    ? nodes.find((n) => n.originId === picked.originId)
+                    : undefined) ??
+                  nodes[0];
+                if (matched) {
+                  setSelectedId(matched.id);
+                  setInspectorFullscreenDefault(true);
+                  setInspectorOpen(true);
+                }
+              }}
             />
           </div>
         )}
@@ -848,6 +879,7 @@ export function GraphWorkspace({
                 }}
                 onClick={() => {
                   setSelectedId(n.id);
+                  setInspectorFullscreenDefault(false);
                   setInspectorOpen(true);
                 }}
                 style={{ opacity: 0 }}
@@ -953,6 +985,7 @@ export function GraphWorkspace({
           title={activeNode.label}
           icon={<Network size={15} />}
           placement={panelPlacement}
+          defaultFullscreen={inspectorFullscreenDefault}
           headerExtra={
             activeNode.originId ? (
               <button
@@ -972,9 +1005,13 @@ export function GraphWorkspace({
               setInspectorSide((s) => (s === "left" ? "right" : "left"));
             }
           }}
-          onClose={() => setInspectorOpen(false)}
+          onClose={() => {
+            setInspectorFullscreenDefault(false);
+            setInspectorOpen(false);
+          }}
         >
-          <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
+          <div className="flex-1 overflow-y-auto p-4">
+            <div className="spatial-focus-inner grid gap-4 content-start">
             <div className="flex items-start justify-around gap-2">
               <MetricGauge
                 value={activeNode.score}
@@ -1072,6 +1109,7 @@ export function GraphWorkspace({
               <MessageSquare size={14} />
               <span>Deep dive in Chat</span>
             </button>
+            </div>
           </div>
         </SpatialPanelHost>
       )}

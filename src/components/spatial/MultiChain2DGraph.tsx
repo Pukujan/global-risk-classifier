@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, RotateCcw } from "lucide-react";
+import { Maximize2, Pause, Play, RotateCcw } from "lucide-react";
 import type { JurisdictionSummary, RouteStop } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
@@ -79,6 +79,7 @@ export function MultiChain2DGraph({
   compact = false,
   onSelectNodeAsk,
   onLocateOrigin,
+  onFocusNode,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   routeStops: RouteStop[];
@@ -88,6 +89,7 @@ export function MultiChain2DGraph({
   compact?: boolean;
   onSelectNodeAsk?: (question: string) => void;
   onLocateOrigin?: (jurisdictionId: string) => void;
+  onFocusNode?: (node: { id: string; label: string; originId?: string }) => void;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -601,6 +603,22 @@ export function MultiChain2DGraph({
             <span className="text-[11px] font-semibold text-[#EBF4FA] truncate max-w-[160px]">
               {activeNode.label}
             </span>
+            {onFocusNode && (
+              <button
+                type="button"
+                onClick={() =>
+                  onFocusNode({
+                    id: activeNode.id,
+                    label: activeNode.label,
+                    originId: activeNode.originId,
+                  })
+                }
+                className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Maximize2 size={10} />
+                <span>Focus</span>
+              </button>
+            )}
             {activeNode.originId && onLocateOrigin && (
               <button
                 type="button"

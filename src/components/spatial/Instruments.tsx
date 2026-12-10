@@ -1,4 +1,5 @@
-import { memo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -227,8 +228,9 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   title,
   icon,
   placement,
-  fullscreen = false,
-  canFullscreen = false,
+  fullscreen,
+  defaultFullscreen = false,
+  canFullscreen = true,
   headerExtra,
   onFlip,
   onToggleFullscreen,
@@ -239,6 +241,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   icon: ReactNode;
   placement: PanelPlacement;
   fullscreen?: boolean;
+  defaultFullscreen?: boolean;
   canFullscreen?: boolean;
   headerExtra?: ReactNode;
   onFlip: () => void;
@@ -246,6 +249,44 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const [localFullscreen, setLocalFullscreen] = useState(defaultFullscreen);
+  const isControlledFullscreen =
+    fullscreen !== undefined && onToggleFullscreen !== undefined;
+  const isFullscreen = isControlledFullscreen
+    ? Boolean(fullscreen)
+    : localFullscreen;
+
+  const handleToggleFullscreen = () => {
+    if (isControlledFullscreen) {
+      onToggleFullscreen?.();
+    } else {
+      setLocalFullscreen((v) => !v);
+    }
+  };
+
+  useEffect(() => {
+    setLocalFullscreen(defaultFullscreen);
+  }, [defaultFullscreen]);
+
+  // Capture Escape when in Full-Screen Focus view so it cleanly exits Focus first
+  // without dismissing the underlying panel or workspace.
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (isControlledFullscreen) {
+          onToggleFullscreen?.();
+        } else {
+          setLocalFullscreen(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isFullscreen, isControlledFullscreen, onToggleFullscreen]);
+
   const vertical = placement === "top" || placement === "bottom";
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({
     x: 0,
@@ -260,7 +301,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   } | null>(null);
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if (fullscreen) return;
+    if (isFullscreen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input")) return;
     dragStartRef.current = {
@@ -315,7 +356,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   };
 
   const dragStyle =
-    !fullscreen && (dragOffset.x !== 0 || dragOffset.y !== 0)
+    !isFullscreen && (dragOffset.x !== 0 || dragOffset.y !== 0)
       ? {
           transform: `translate3d(${dragOffset.x.toFixed(1)}px, ${dragOffset.y.toFixed(1)}px, 0)`,
           opacity: Math.max(
@@ -326,23 +367,25 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         }
       : undefined;
 
-  return (
+  const panelNode = (
     <>
-      {fullscreen && (
+      {isFullscreen && (
         <div
           aria-hidden="true"
-          onClick={onClose}
-          className="fixed inset-0 z-40 bg-[#04080B]/70 backdrop-blur-sm"
+          data-spatial-panel="true"
+          onClick={handleToggleFullscreen}
+          className="fixed inset-0 z-[80] bg-[#04080B]/78 backdrop-blur-md"
         />
       )}
       <aside
         data-spatial-panel="true"
+        data-panel-fullscreen={isFullscreen ? "true" : "false"}
         aria-label={title}
         style={dragStyle}
         className={
-          fullscreen
-            ? "fixed inset-3 sm:inset-6 z-50 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden fade-slide-in"
-            : `fixed z-40 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
+          isFullscreen
+            ? "fixed inset-3 sm:inset-5 z-[85] rounded-[14px] spatial-glass border-[#00F59B]/35 shadow-[0_36px_110px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden fade-slide-in"
+            : `fixed z-[60] rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
         }
       >
       <header
@@ -350,8 +393,8 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         onPointerMove={handleHeaderPointerMove}
         onPointerUp={handleHeaderPointerUp}
         onPointerCancel={handleHeaderPointerUp}
-        className={`px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/90 flex items-center justify-between gap-2 select-none ${
-          fullscreen
+        className={`px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/92 flex items-center justify-between gap-2 select-none ${
+          isFullscreen
             ? ""
             : isDraggingPanel
             ? "cursor-grabbing"
@@ -359,7 +402,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          {!fullscreen && (
+          {!isFullscreen && (
             <GripHorizontal
               size={13}
               className="text-[#7C8E9E] shrink-0 opacity-65"
@@ -375,7 +418,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {headerExtra}
-          {!fullscreen && (
+          {!isFullscreen && (
             <button
               type="button"
               onClick={onFlip}
@@ -389,14 +432,33 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
               )}
             </button>
           )}
-          {canFullscreen && onToggleFullscreen && (
+          {canFullscreen && (
             <button
               type="button"
-              onClick={onToggleFullscreen}
-              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen chat"}
-              className="h-8 w-8 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/40 flex items-center justify-center cursor-pointer transition-colors"
+              onClick={handleToggleFullscreen}
+              aria-pressed={isFullscreen}
+              aria-label={
+                isFullscreen
+                  ? `Exit focus view for ${title}`
+                  : `Full screen focus view for ${title}`
+              }
+              className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                isFullscreen
+                  ? "border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/24"
+                  : "border-[#38BDF8]/32 bg-[#0D1924]/85 text-[#BAE6FD] hover:text-[#00F59B] hover:border-[#00F59B]/50"
+              }`}
             >
-              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {isFullscreen ? (
+                <>
+                  <Minimize2 size={13} />
+                  <span className="hidden sm:inline">Exit focus</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 size={13} />
+                  <span className="hidden sm:inline">Focus</span>
+                </>
+              )}
             </button>
           )}
           <button
@@ -415,4 +477,9 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
     </aside>
     </>
   );
+
+  if (typeof document !== "undefined") {
+    return createPortal(panelNode, document.body);
+  }
+  return panelNode;
 });

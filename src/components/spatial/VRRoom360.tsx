@@ -660,6 +660,9 @@ export function VRRoom360({
                 style={{ pointerEvents: "auto" }}
               >
                 <div
+                  onPointerDown={(e) => {
+                    if (isExpanded) e.stopPropagation();
+                  }}
                   className={`${
                     isExpanded ? st.expandedWidthClass : "w-[310px]"
                   } rounded-[14px] border backdrop-blur-xl p-4 shadow-[0_26px_72px_rgba(0,0,0,0.85)] transition-all duration-300 ${

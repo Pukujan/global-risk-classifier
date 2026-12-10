@@ -405,6 +405,12 @@ export default function App() {
     station: StationId;
     seq: number;
   } | null>(null);
+  const [graphViewRequest, setGraphViewRequest] = useState<{
+    mode: "3d" | "2d";
+    seq: number;
+  } | null>(null);
+  const [projectsFullscreenDefault, setProjectsFullscreenDefault] =
+    useState(false);
   const requestVrStation = (station: StationId) => {
     setVrFocusRequest((prev) => ({ station, seq: (prev?.seq ?? 0) + 1 }));
   };
@@ -1276,8 +1282,25 @@ export default function App() {
   );
 
   const vrCallbacks: VRLiveDashboardCallbacks = {
-    onEnterFullScreen: (ws) => {
+    onEnterFullScreen: (ws, graphMode) => {
+      if (ws === "graph" && graphMode) {
+        setGraphViewRequest((prev) => ({
+          mode: graphMode,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      }
       send({ type: "SWITCH_WORKSPACE", workspace: ws });
+    },
+    onEnterFocusPanel: (panel) => {
+      send({ type: "SET_OVERVIEW", open: false });
+      if (panel === "chat") {
+        send({ type: "OPEN_CHAT", fullscreen: true });
+      } else {
+        setProjectsFullscreenDefault(true);
+        if (activePanel !== "projects") {
+          send({ type: "TOGGLE_PANEL", panel: "projects" });
+        }
+      }
     },
     onAskQuestion: (q) => handleAsk("llm", q),
     onLoadChoiceInBlueprint: (choice) => {
@@ -1437,6 +1460,7 @@ export default function App() {
               onDropHubOnRoute={handleDropHubOnRoute}
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
               externalPanelSide={panelSide}
+              preferredViewMode={graphViewRequest}
               onLocateOrigin={(id) =>
                 send({ type: "LOCATE_ON_GLOBE", locationId: id })
               }
@@ -1508,6 +1532,7 @@ export default function App() {
                 if (overviewOpen) {
                   requestVrStation("projects");
                 } else {
+                  setProjectsFullscreenDefault(false);
                   send({ type: "TOGGLE_PANEL", panel: "projects" });
                 }
               }}
@@ -2156,7 +2181,8 @@ export default function App() {
         >
           {selectedLoc && selectedMetrics ? (
             <>
-              <div className="flex-1 overflow-y-auto p-4 grid gap-4 content-start">
+              <div className="flex-1 overflow-y-auto p-4">
+                <div className="spatial-focus-inner grid gap-4 content-start">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     {inRoute && selectedRouteIndex >= 0 && (
@@ -2668,6 +2694,7 @@ export default function App() {
                     )}
                   </div>
                 )}
+                </div>
               </div>
 
               <form
@@ -2728,24 +2755,30 @@ export default function App() {
           title="Projects & Chats"
           icon={<FolderOpen size={15} />}
           placement={panelPlacement}
+          defaultFullscreen={projectsFullscreenDefault}
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
-          onClose={() => send({ type: "CLOSE_PANEL" })}
+          onClose={() => {
+            setProjectsFullscreenDefault(false);
+            send({ type: "CLOSE_PANEL" });
+          }}
         >
-          <ProjectChatDrawer
-            sessions={sessions}
-            activeSessionId={activeSessionId}
-            shareCopied={shareCopied}
-            onStartNew={handleStartNewGuide}
-            onOpenSession={handleOpenSavedSession}
-            onDeleteSession={handleDeleteSession}
-            onCopyShareBrief={handleCopyShareBrief}
-            onOpenOntology={() => {
-              setSourcesTab("sources");
-              send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
-            }}
-          />
+          <div className="flex-1 flex flex-col overflow-hidden spatial-focus-inner">
+            <ProjectChatDrawer
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              shareCopied={shareCopied}
+              onStartNew={handleStartNewGuide}
+              onOpenSession={handleOpenSavedSession}
+              onDeleteSession={handleDeleteSession}
+              onCopyShareBrief={handleCopyShareBrief}
+              onOpenOntology={() => {
+                setSourcesTab("sources");
+                send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
+              }}
+            />
+          </div>
         </SpatialPanelHost>
       )}
 
