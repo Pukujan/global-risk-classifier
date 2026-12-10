@@ -8,8 +8,10 @@ import { storage } from "./storage.js";
 import {
   JURISDICTION_ATLAS,
   PRODUCT_TEMPLATES,
+  resolveJurisdictionChain,
   searchLocations,
 } from "./catalog.js";
+import { SEED_REGULATORY_RECORDS } from "./seedPipeline.js";
 import { runMarketAssessment, type ProgressCallback } from "./researchEngine.js";
 import {
   buildVisualKnowledgeResponse,
@@ -72,6 +74,67 @@ app.get("/api/locations/search", (req, res) => {
     locations: searchLocations(q),
     atlas: JURISDICTION_ATLAS,
   });
+});
+
+app.get("/api/traces", async (_req, res) => {
+  const [traces, graphStats] = await Promise.all([
+    octoClient.listRecentTraces(15),
+    octoClient.getGraphStats(),
+  ]);
+  res.json({ traces, graphStats });
+});
+
+app.get("/api/analytics/locations", async (_req, res) => {
+  const events = await storage.listBiEvents();
+  const checksByMarket: Record<string, number> = {};
+  for (const ev of events) {
+    if (ev.jurisdictionId) {
+      checksByMarket[ev.jurisdictionId] =
+        (checksByMarket[ev.jurisdictionId] ?? 0) + 1;
+    }
+  }
+
+  const byLocation = JURISDICTION_ATLAS.map((loc) => {
+    const chain = new Set(resolveJurisdictionChain(loc.id));
+    const records = SEED_REGULATORY_RECORDS.filter(
+      (r) =>
+        chain.has(r.jurisdictionId) &&
+        (r.kind === "active_law" || r.kind === "regulation")
+    );
+    const categories = {
+      ebike: records.filter((r) => r.appliesToProductTypes.includes("ebike")).length,
+      battery: records.filter((r) =>
+        r.appliesToProductTypes.includes("replacement_battery")
+      ).length,
+      charger: records.filter((r) => r.appliesToProductTypes.includes("charger")).length,
+      chip: records.filter((r) => r.appliesToProductTypes.includes("semiconductor")).length,
+    };
+    const standards = Array.from(
+      new Set(
+        records
+          .map((r) => r.requiredStandardCode)
+          .filter((x): x is string => Boolean(x))
+      )
+    );
+    const sources = records.slice(0, 3).map((r) => ({
+      title: r.sourceTitle,
+      url: r.sourceUrl,
+    }));
+    return {
+      id: loc.id,
+      name: loc.name,
+      code: loc.code,
+      region: loc.region,
+      reviewedChecklist: loc.reviewedChecklist,
+      totalRules: records.length,
+      checksRun: checksByMarket[loc.id] ?? 0,
+      categories,
+      standards,
+      sources,
+    };
+  });
+
+  res.json({ locations: byLocation });
 });
 
 app.get("/api/ontology", async (_req, res) => {
@@ -431,6 +494,7 @@ app.post("/api/research/run", async (req, res) => {
 });
 
 app.post("/api/chat/ask", async (req, res) => {
+  const traceStartMs = Date.now();
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
   const products = (req.body?.products as ProductSpec[] | undefined) ?? [];
@@ -609,6 +673,23 @@ app.post("/api/chat/ask", async (req, res) => {
   if (!answer) {
     answer = baseline.prose;
   }
+
+  const traceEndMs = Date.now();
+  void octoClient.recordOtelSpan({
+    name: "chat.ask",
+    startTimeMs: traceStartMs,
+    endTimeMs: traceEndMs,
+    spanKind: "LLM",
+    attributes: {
+      "llm.model_name": modelUsed,
+      "grc.provider": provider,
+      "grc.stops": normalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
+      "grc.products": effectiveProducts.map((p) => p.name).join(","),
+      "input.value": question,
+      "output.value": answer.slice(0, 900),
+    },
+    ok: provider !== "deterministic-fallback",
+  });
 
   if (sessionId) {
     const now = new Date().toISOString();

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   ArrowUp,
   ChevronRight,
   ExternalLink,
   Globe,
+  Maximize2,
   PanelLeft,
   Plus,
   SlidersHorizontal,
@@ -19,6 +21,15 @@ import {
 } from "./components/DynamicGuideCards.js";
 import { RichAnswerText } from "./components/RichAnswerText.js";
 import { VisualBlockView } from "./components/VisualBlocks.js";
+import {
+  AnalyticsDropdown,
+  type AnalyticsDropdownData,
+  type TraceItem,
+} from "./components/AnalyticsDropdown.js";
+import {
+  FullScreenGlobe,
+  type LocationAnalyticsItem,
+} from "./components/FullScreenGlobe.js";
 import { OntologyPane, type OntologyData } from "./components/OntologyPane.js";
 import {
   AnalyticsDashboard,
@@ -170,6 +181,8 @@ export default function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [analyticsDropdownOpen, setAnalyticsDropdownOpen] = useState(false);
+  const [fullGlobeOpen, setFullGlobeOpen] = useState(false);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
 
@@ -190,6 +203,7 @@ export default function App() {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const analyticsRef = useRef<HTMLDivElement | null>(null);
 
   const locationsQuery = useQuery<{ atlas: JurisdictionSummary[] }>({
     queryKey: ["locations"],
@@ -207,10 +221,25 @@ export default function App() {
     enabled: sourcesModalOpen,
   });
 
-  const analyticsQuery = useQuery<AnalyticsSummaryData>({
+  const analyticsQuery = useQuery<AnalyticsSummaryData & AnalyticsDropdownData>({
     queryKey: ["analytics"],
     queryFn: async () => (await fetch("/api/analytics/summary")).json(),
-    enabled: sourcesModalOpen,
+    enabled: sourcesModalOpen || analyticsDropdownOpen,
+  });
+
+  const tracesQuery = useQuery<{
+    traces: TraceItem[];
+    graphStats?: { totalVertices?: number };
+  }>({
+    queryKey: ["traces"],
+    queryFn: async () => (await fetch("/api/traces")).json(),
+    enabled: analyticsDropdownOpen,
+  });
+
+  const locationMetricsQuery = useQuery<{ locations: LocationAnalyticsItem[] }>({
+    queryKey: ["location-metrics"],
+    queryFn: async () => (await fetch("/api/analytics/locations")).json(),
+    enabled: fullGlobeOpen,
   });
 
   const createSessionMutation = useMutation({
@@ -232,6 +261,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setPopoverOpen(false);
+        setAnalyticsDropdownOpen(false);
         setSidebarOpen(false);
       }
     };
@@ -243,6 +273,13 @@ export default function App() {
       ) {
         setPopoverOpen(false);
       }
+      if (
+        analyticsDropdownOpen &&
+        analyticsRef.current &&
+        !analyticsRef.current.contains(e.target as Node)
+      ) {
+        setAnalyticsDropdownOpen(false);
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("mousedown", onDocClick);
@@ -250,7 +287,7 @@ export default function App() {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mousedown", onDocClick);
     };
-  }, [popoverOpen]);
+  }, [popoverOpen, analyticsDropdownOpen]);
 
   const atlas = locationsQuery.data?.atlas ?? [];
   const sessions = sessionsQuery.data?.sessions ?? [];
@@ -592,54 +629,93 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 relative" ref={popoverRef}>
+        <div className="flex items-center gap-2 relative">
           <button
             type="button"
-            aria-label="Options"
-            onClick={() => setPopoverOpen((v) => !v)}
-            className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
+            aria-label="Full screen globe"
+            onClick={() => {
+              setAnalyticsDropdownOpen(false);
+              setPopoverOpen(false);
+              setFullGlobeOpen(true);
+            }}
+            className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#0B4F3A] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
           >
-            <SlidersHorizontal size={16} />
+            <Maximize2 size={16} />
           </button>
 
-          {popoverOpen && (
-            <div className="absolute right-0 top-12 w-60 rounded-[10px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] p-2.5 shadow-[3px_3px_0_rgba(17,17,16,0.14)] grid gap-1.5 z-40 fade-slide-in">
-              <button
-                type="button"
-                onClick={() => {
-                  setPopoverOpen(false);
+          <div className="relative" ref={analyticsRef}>
+            <button
+              type="button"
+              aria-label="Analytics and traces"
+              onClick={() => {
+                setPopoverOpen(false);
+                setAnalyticsDropdownOpen((v) => !v);
+              }}
+              className={`h-10 px-3 rounded-[8px] border-[1.5px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                analyticsDropdownOpen
+                  ? "bg-[#0B4F3A] text-[#FAF9F6] border-[#0B4F3A]"
+                  : "border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9]"
+              }`}
+            >
+              <Activity size={15} />
+              <span className="hidden sm:inline">Analytics</span>
+            </button>
+
+            {analyticsDropdownOpen && (
+              <AnalyticsDropdown
+                analytics={analyticsQuery.data ?? null}
+                traces={tracesQuery.data?.traces ?? []}
+                totalVertices={tracesQuery.data?.graphStats?.totalVertices ?? 0}
+                onOpenFullGlobe={() => setFullGlobeOpen(true)}
+                onOpenOntology={() => {
                   setSourcesTab("sources");
                   setSourcesModalOpen(true);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
-              >
-                <span>Sources &amp; Ontology</span>
-                <ChevronRight size={14} className="text-[#3D3C38]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPopoverOpen(false);
-                  setSourcesTab("charts");
-                  setSourcesModalOpen(true);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
-              >
-                <span>Analytics</span>
-                <ChevronRight size={14} className="text-[#3D3C38]" />
-              </button>
-              <a
-                href="/moodboard.html"
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => setPopoverOpen(false)}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#0B4F3A] hover:bg-[#F1EFE9]"
-              >
-                <span>Brand Board</span>
-                <ExternalLink size={14} />
-              </a>
-            </div>
-          )}
+                onClose={() => setAnalyticsDropdownOpen(false)}
+              />
+            )}
+          </div>
+
+          <div className="relative" ref={popoverRef}>
+            <button
+              type="button"
+              aria-label="Options"
+              onClick={() => {
+                setAnalyticsDropdownOpen(false);
+                setPopoverOpen((v) => !v);
+              }}
+              className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#111110] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
+            >
+              <SlidersHorizontal size={16} />
+            </button>
+
+            {popoverOpen && (
+              <div className="absolute right-0 top-12 w-60 rounded-[10px] border-[1.5px] border-[#111110]/20 bg-[#FFFFFF] p-2.5 shadow-[3px_3px_0_rgba(17,17,16,0.14)] grid gap-1.5 z-40 fade-slide-in">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    setSourcesTab("sources");
+                    setSourcesModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#111110] hover:bg-[#F1EFE9] cursor-pointer"
+                >
+                  <span>Sources &amp; Ontology</span>
+                  <ChevronRight size={14} className="text-[#3D3C38]" />
+                </button>
+                <a
+                  href="/moodboard.html"
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => setPopoverOpen(false)}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-[8px] text-sm font-medium text-[#0B4F3A] hover:bg-[#F1EFE9]"
+                >
+                  <span>Brand Board</span>
+                  <ExternalLink size={14} />
+                </a>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -841,6 +917,17 @@ export default function App() {
           </form>
         </div>
       </footer>
+
+      {/* Full-Screen Interactive Globe with Location Charts */}
+      {fullGlobeOpen && (
+        <FullScreenGlobe
+          atlas={atlas}
+          routeStops={routeStops}
+          locationMetrics={locationMetricsQuery.data?.locations ?? []}
+          onToggleStop={handleToggleStop}
+          onClose={() => setFullGlobeOpen(false)}
+        />
+      )}
 
       {/* Sources & Analytics Dialog */}
       <Dialog open={sourcesModalOpen} onOpenChange={setSourcesModalOpen}>

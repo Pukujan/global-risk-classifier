@@ -399,6 +399,182 @@ export class OctoClient {
     return { provisioned, vertexCounts, totalVertices };
   }
 
+  async recordOtelSpan(params: {
+    name: string;
+    startTimeMs: number;
+    endTimeMs: number;
+    spanKind?: "LLM" | "CHAIN" | "TOOL";
+    attributes?: Record<string, string>;
+    ok?: boolean;
+  }): Promise<{ ok: boolean; traceId: string }> {
+    const randHex = (bytes: number) =>
+      Array.from({ length: bytes }, () =>
+        Math.floor(Math.random() * 256)
+          .toString(16)
+          .padStart(2, "0")
+      ).join("");
+    const traceIdHex = randHex(16);
+    const spanIdHex = randHex(8);
+
+    if (!this.cfg.apiKey) return { ok: false, traceId: traceIdHex };
+
+    const varint = (n: bigint): number[] => {
+      const out: number[] = [];
+      let v = n;
+      while (v > 0x7fn) {
+        out.push(Number((v & 0x7fn) | 0x80n));
+        v >>= 7n;
+      }
+      out.push(Number(v));
+      return out;
+    };
+    const fixed64 = (n: bigint): number[] => {
+      const buf = Buffer.alloc(8);
+      buf.writeBigUInt64LE(n);
+      return Array.from(buf);
+    };
+    const fieldBytes = (f: number, bytes: Uint8Array | number[]): number[] => {
+      const arr = Array.from(bytes);
+      return [...varint(BigInt((f << 3) | 2)), ...varint(BigInt(arr.length)), ...arr];
+    };
+    const fieldString = (f: number, str: string): number[] =>
+      fieldBytes(f, Buffer.from(str, "utf8"));
+    const fieldVarint = (f: number, n: number): number[] => [
+      ...varint(BigInt((f << 3) | 0)),
+      ...varint(BigInt(n)),
+    ];
+    const fieldFixed64 = (f: number, n: bigint): number[] => [
+      ...varint(BigInt((f << 3) | 1)),
+      ...fixed64(n),
+    ];
+    const kvString = (k: string, v: string): number[] => [
+      ...fieldString(1, k),
+      ...fieldBytes(2, fieldString(1, v)),
+    ];
+
+    const startNs = BigInt(Math.max(0, Math.round(params.startTimeMs))) * 1000000n;
+    const endNs =
+      BigInt(Math.max(Math.round(params.startTimeMs) + 1, Math.round(params.endTimeMs))) *
+      1000000n;
+
+    const attrs: Record<string, string> = {
+      "openinference.span.kind": params.spanKind ?? "LLM",
+      ...(params.attributes ?? {}),
+    };
+
+    const span: number[] = [
+      ...fieldBytes(1, Buffer.from(traceIdHex, "hex")),
+      ...fieldBytes(2, Buffer.from(spanIdHex, "hex")),
+      ...fieldString(5, params.name),
+      ...fieldVarint(6, 2),
+      ...fieldFixed64(7, startNs),
+      ...fieldFixed64(8, endNs),
+    ];
+    for (const [k, v] of Object.entries(attrs)) {
+      span.push(...fieldBytes(9, kvString(k, String(v).slice(0, 1200))));
+    }
+    span.push(...fieldBytes(15, fieldVarint(3, params.ok === false ? 2 : 1)));
+
+    const scopeSpans = [
+      ...fieldBytes(1, fieldString(1, "global-risk-classifier")),
+      ...fieldBytes(2, span),
+    ];
+    const resource = [
+      ...fieldBytes(1, kvString("service.name", "global-risk-classifier")),
+      ...fieldBytes(1, kvString("openinference.project.name", "geopolicy-checker")),
+    ];
+    const resourceSpans = [
+      ...fieldBytes(1, resource),
+      ...fieldBytes(2, scopeSpans),
+    ];
+    const body = Uint8Array.from(fieldBytes(1, resourceSpans));
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(
+        `${this.cfg.baseUrl}/api/workspaces/${this.cfg.workspaceId}/otel/v1/traces`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-protobuf",
+            Authorization: `Bearer ${this.cfg.apiKey}`,
+          },
+          body,
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timeout);
+      return { ok: res.ok, traceId: traceIdHex };
+    } catch {
+      return { ok: false, traceId: traceIdHex };
+    }
+  }
+
+  async listRecentTraces(limit = 12): Promise<
+    Array<{
+      id: string;
+      traceId: string;
+      name: string;
+      startTime: string;
+      endTime: string;
+      durationMs: number;
+      model?: string;
+      provider?: string;
+      question?: string;
+    }>
+  > {
+    if (!this.cfg.apiKey) return [];
+    const res = await this.request<{
+      data?: Array<{
+        id?: string;
+        name?: string;
+        context?: { trace_id?: string };
+        start_time?: string;
+        end_time?: string;
+        attributes?: Record<string, unknown>;
+      }>;
+    }>(
+      `/api/workspaces/${this.cfg.workspaceId}/otel/read/spans?limit=${limit}`,
+      { timeoutMs: 6000 }
+    );
+    if (!res.ok || !Array.isArray(res.data?.data)) return [];
+    return res.data.data.map((s) => {
+      const startMs = s.start_time ? Date.parse(s.start_time) : 0;
+      const endMs = s.end_time ? Date.parse(s.end_time) : startMs;
+      const attrs = s.attributes ?? {};
+      const llm = (attrs.llm as Record<string, unknown> | undefined) ?? {};
+      const grc = (attrs.grc as Record<string, unknown> | undefined) ?? {};
+      const inp = (attrs.input as Record<string, unknown> | undefined) ?? {};
+      return {
+        id: String(s.id ?? ""),
+        traceId: String(s.context?.trace_id ?? ""),
+        name: String(s.name ?? "span"),
+        startTime: String(s.start_time ?? ""),
+        endTime: String(s.end_time ?? ""),
+        durationMs: Math.max(0, endMs - startMs),
+        model:
+          typeof llm.model_name === "string"
+            ? llm.model_name
+            : typeof attrs["llm.model_name"] === "string"
+            ? String(attrs["llm.model_name"])
+            : undefined,
+        provider:
+          typeof grc.provider === "string"
+            ? grc.provider
+            : typeof attrs["grc.provider"] === "string"
+            ? String(attrs["grc.provider"])
+            : undefined,
+        question:
+          typeof inp.value === "string"
+            ? inp.value
+            : typeof attrs["input.value"] === "string"
+            ? String(attrs["input.value"])
+            : undefined,
+      };
+    });
+  }
+
   async recordPhoenixSpanAnnotation(annotation: {
     name: string;
     label: string;
