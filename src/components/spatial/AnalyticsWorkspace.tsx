@@ -62,6 +62,116 @@ interface FormattedFeedResponse {
   items: FormattedFeedDoc[];
 }
 
+function ExpandableNoticeCard({
+  tone,
+  title,
+  subtitle,
+  detail,
+  sourceTitle,
+  sourceUrl,
+  feedKey,
+  expanded,
+  onToggle,
+  onOpenFeedReader,
+  onExplain,
+}: {
+  tone: "danger" | "warn";
+  title: string;
+  subtitle: string;
+  detail: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  feedKey?: OpenFeedKey;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenFeedReader: (key: OpenFeedKey) => void;
+  onExplain: () => void;
+}) {
+  const isDanger = tone === "danger";
+  const boxCls = isDanger
+    ? expanded
+      ? "border-[#F87171]/65 bg-[#3F1215]/75"
+      : "border-[#F87171]/28 bg-[#3F1215]/45 hover:bg-[#3F1215]/70"
+    : expanded
+    ? "border-[#F59E0B]/65 bg-[#3B2609]/75"
+    : "border-[#F59E0B]/28 bg-[#3B2609]/45 hover:bg-[#3B2609]/70";
+  const titleCls = isDanger ? "text-[#FECACA]" : "text-[#FDE68A]";
+  const subCls = isDanger ? "text-[#FCA5A5]/85" : "text-[#FCD34D]/85";
+  const bodyCls = isDanger ? "text-[#FEE2E2]/90" : "text-[#FEF3C7]/90";
+  const dividerCls = isDanger
+    ? "border-[#F87171]/22"
+    : "border-[#F59E0B]/22";
+
+  return (
+    <div className={`rounded-[9px] border transition-colors ${boxCls}`}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={onToggle}
+        className="w-full text-left px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer"
+      >
+        <div className="min-w-0 grid gap-0.5">
+          <span className={`text-xs font-semibold leading-snug ${titleCls}`}>
+            {title}
+          </span>
+          <span className={`font-mono-code text-[11px] ${subCls}`}>
+            {subtitle}
+          </span>
+        </div>
+        <span className={`${titleCls} shrink-0 mt-0.5`}>
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </span>
+      </button>
+
+      {expanded && (
+        <div
+          className={`px-3 pb-3 pt-2 border-t ${dividerCls} grid gap-2.5 fade-slide-in`}
+        >
+          {detail && (
+            <p className={`m-0 text-xs leading-relaxed ${bodyCls}`}>{detail}</p>
+          )}
+          {sourceTitle && (
+            <div className="text-[11px] text-[#90A8BC]">
+              Source: <span className="text-[#EBF4FA]">{sourceTitle}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {feedKey && (
+              <button
+                type="button"
+                onClick={() => onOpenFeedReader(feedKey)}
+                className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <BookOpen size={11} />
+                <span>All live notices</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onExplain}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <MessageSquare size={11} />
+              <span>Explain in Chat</span>
+            </button>
+            {sourceUrl && (
+              <a
+                href={sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+              >
+                <span>Visit source website</span>
+                <ExternalLink size={11} />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AnalyticsWorkspace({
   analytics,
   supplyChain,
@@ -88,6 +198,13 @@ export function AnalyticsWorkspace({
   const [readerData, setReaderData] = useState<FormattedFeedResponse | null>(
     null
   );
+  const [expandedNoticeKey, setExpandedNoticeKey] = useState<string | null>(
+    null
+  );
+
+  const toggleNotice = (key: string) => {
+    setExpandedNoticeKey((prev) => (prev === key ? null : key));
+  };
 
   const handleOpenFeedReader = async (feedKey: OpenFeedKey) => {
     setReaderOpen(true);
@@ -320,60 +437,29 @@ export function AnalyticsWorkspace({
                 {(analytics?.incidents ?? []).length === 0 ? (
                   <div className="text-xs text-[#90A8BC]">None active</div>
                 ) : (
-                  (analytics?.incidents ?? []).map((inc) =>
-                    inc.feedKey ? (
-                      <button
-                        key={inc.id}
-                        type="button"
-                        onClick={() => handleOpenFeedReader(inc.feedKey!)}
-                        className="text-left rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#FECACA]">
-                            {inc.title}
-                          </span>
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FECACA]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FECACA] shrink-0">
-                            <BookOpen size={10} />
-                            <span>Read</span>
-                          </span>
-                        </div>
-                        <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                          {inc.jurisdictionName} ({inc.date})
-                        </span>
-                        {inc.summary && (
-                          <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
-                            {inc.summary}
-                          </span>
-                        )}
-                      </button>
-                    ) : (
-                      <a
-                        key={inc.id}
-                        href={inc.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 grid gap-1 transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#FECACA]">
-                            {inc.title}
-                          </span>
-                          <ExternalLink
-                            size={12}
-                            className="text-[#FECACA] shrink-0 mt-0.5"
-                          />
-                        </div>
-                        <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                          {inc.jurisdictionName} ({inc.date})
-                        </span>
-                        {inc.summary && (
-                          <span className="text-xs text-[#FEE2E2]/80 leading-relaxed">
-                            {inc.summary}
-                          </span>
-                        )}
-                      </a>
-                    )
-                  )
+                  (analytics?.incidents ?? []).map((inc) => {
+                    const key = `kpi-inc-${inc.id}`;
+                    return (
+                      <ExpandableNoticeCard
+                        key={key}
+                        tone="danger"
+                        title={inc.title}
+                        subtitle={`${inc.jurisdictionName} (${inc.date})`}
+                        detail={inc.summary}
+                        sourceTitle={inc.sourceTitle}
+                        sourceUrl={inc.sourceUrl}
+                        feedKey={inc.feedKey}
+                        expanded={expandedNoticeKey === key}
+                        onToggle={() => toggleNotice(key)}
+                        onOpenFeedReader={handleOpenFeedReader}
+                        onExplain={() =>
+                          onAskRule(
+                            `Explain the safety incident "${inc.title}" in ${inc.jurisdictionName} in plain English and how it affects my products.`
+                          )
+                        }
+                      />
+                    );
+                  })
                 )}
               </div>
             )}
@@ -383,60 +469,29 @@ export function AnalyticsWorkspace({
                 {(analytics?.futureOutlook ?? []).length === 0 ? (
                   <div className="text-xs text-[#90A8BC]">None tracked</div>
                 ) : (
-                  (analytics?.futureOutlook ?? []).map((f) =>
-                    f.feedKey ? (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => handleOpenFeedReader(f.feedKey!)}
-                        className="text-left rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#FDE68A]">
-                            {f.title}
-                          </span>
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FDE68A]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FDE68A] shrink-0">
-                            <BookOpen size={10} />
-                            <span>Read</span>
-                          </span>
-                        </div>
-                        <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                          {f.jurisdictionName} — {f.timeline}
-                        </span>
-                        {f.impact && (
-                          <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
-                            {f.impact}
-                          </span>
-                        )}
-                      </button>
-                    ) : (
-                      <a
-                        key={f.id}
-                        href={f.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 grid gap-1 transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#FDE68A]">
-                            {f.title}
-                          </span>
-                          <ExternalLink
-                            size={12}
-                            className="text-[#FDE68A] shrink-0 mt-0.5"
-                          />
-                        </div>
-                        <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                          {f.jurisdictionName} — {f.timeline}
-                        </span>
-                        {f.impact && (
-                          <span className="text-xs text-[#FEF3C7]/80 leading-relaxed">
-                            {f.impact}
-                          </span>
-                        )}
-                      </a>
-                    )
-                  )
+                  (analytics?.futureOutlook ?? []).map((f) => {
+                    const key = `kpi-up-${f.id}`;
+                    return (
+                      <ExpandableNoticeCard
+                        key={key}
+                        tone="warn"
+                        title={f.title}
+                        subtitle={`${f.jurisdictionName} — ${f.timeline}`}
+                        detail={f.impact}
+                        sourceTitle={f.sourceTitle}
+                        sourceUrl={f.sourceUrl}
+                        feedKey={f.feedKey}
+                        expanded={expandedNoticeKey === key}
+                        onToggle={() => toggleNotice(key)}
+                        onOpenFeedReader={handleOpenFeedReader}
+                        onExplain={() =>
+                          onAskRule(
+                            `Explain "${f.title}" (${f.jurisdictionName}, ${f.timeline}) in plain English and what to prepare for.`
+                          )
+                        }
+                      />
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1184,107 +1239,65 @@ export function AnalyticsWorkspace({
                 )}
 
                 {densityView === "incidents" && (
-                  <div className="grid gap-1.5 max-h-[220px] overflow-y-auto pr-1">
+                  <div className="grid gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {(analytics?.incidents ?? []).length === 0 ? (
                       <div className="text-xs text-[#90A8BC]">None active</div>
                     ) : (
-                      (analytics?.incidents ?? []).map((inc) =>
-                        inc.feedKey ? (
-                          <button
-                            key={inc.id}
-                            type="button"
-                            onClick={() => handleOpenFeedReader(inc.feedKey!)}
-                            className="text-left rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 cursor-pointer transition-colors"
-                          >
-                            <div className="min-w-0 grid gap-0.5">
-                              <span className="text-xs font-semibold text-[#FECACA] leading-snug">
-                                {inc.title}
-                              </span>
-                              <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
-                                {inc.jurisdictionName} ({inc.date})
-                              </span>
-                            </div>
-                            <BookOpen
-                              size={12}
-                              className="text-[#FECACA] shrink-0 mt-0.5"
-                            />
-                          </button>
-                        ) : (
-                          <a
-                            key={inc.id}
-                            href={inc.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-[7px] border border-[#F87171]/30 bg-[#3F1215]/55 hover:bg-[#3F1215]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
-                          >
-                            <div className="min-w-0 grid gap-0.5">
-                              <span className="text-xs font-semibold text-[#FECACA] leading-snug">
-                                {inc.title}
-                              </span>
-                              <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
-                                {inc.jurisdictionName} ({inc.date})
-                              </span>
-                            </div>
-                            <ExternalLink
-                              size={11}
-                              className="text-[#FECACA] shrink-0 mt-0.5"
-                            />
-                          </a>
-                        )
-                      )
+                      (analytics?.incidents ?? []).map((inc) => {
+                        const key = `den-inc-${inc.id}`;
+                        return (
+                          <ExpandableNoticeCard
+                            key={key}
+                            tone="danger"
+                            title={inc.title}
+                            subtitle={`${inc.jurisdictionName} (${inc.date})`}
+                            detail={inc.summary}
+                            sourceTitle={inc.sourceTitle}
+                            sourceUrl={inc.sourceUrl}
+                            feedKey={inc.feedKey}
+                            expanded={expandedNoticeKey === key}
+                            onToggle={() => toggleNotice(key)}
+                            onOpenFeedReader={handleOpenFeedReader}
+                            onExplain={() =>
+                              onAskRule(
+                                `Explain the safety incident "${inc.title}" in ${inc.jurisdictionName} in plain English and how it affects my products.`
+                              )
+                            }
+                          />
+                        );
+                      })
                     )}
                   </div>
                 )}
 
                 {densityView === "upcoming" && (
-                  <div className="grid gap-1.5 max-h-[220px] overflow-y-auto pr-1">
+                  <div className="grid gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {(analytics?.futureOutlook ?? []).length === 0 ? (
                       <div className="text-xs text-[#90A8BC]">None tracked</div>
                     ) : (
-                      (analytics?.futureOutlook ?? []).map((f) =>
-                        f.feedKey ? (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => handleOpenFeedReader(f.feedKey!)}
-                            className="text-left rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 cursor-pointer transition-colors"
-                          >
-                            <div className="min-w-0 grid gap-0.5">
-                              <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
-                                {f.title}
-                              </span>
-                              <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
-                                {f.jurisdictionName} — {f.timeline}
-                              </span>
-                            </div>
-                            <BookOpen
-                              size={12}
-                              className="text-[#FDE68A] shrink-0 mt-0.5"
-                            />
-                          </button>
-                        ) : (
-                          <a
-                            key={f.id}
-                            href={f.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-[7px] border border-[#F59E0B]/30 bg-[#3B2609]/55 hover:bg-[#3B2609]/85 px-2.5 py-2 flex items-start justify-between gap-2 transition-colors"
-                          >
-                            <div className="min-w-0 grid gap-0.5">
-                              <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
-                                {f.title}
-                              </span>
-                              <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
-                                {f.jurisdictionName} — {f.timeline}
-                              </span>
-                            </div>
-                            <ExternalLink
-                              size={11}
-                              className="text-[#FDE68A] shrink-0 mt-0.5"
-                            />
-                          </a>
-                        )
-                      )
+                      (analytics?.futureOutlook ?? []).map((f) => {
+                        const key = `den-up-${f.id}`;
+                        return (
+                          <ExpandableNoticeCard
+                            key={key}
+                            tone="warn"
+                            title={f.title}
+                            subtitle={`${f.jurisdictionName} — ${f.timeline}`}
+                            detail={f.impact}
+                            sourceTitle={f.sourceTitle}
+                            sourceUrl={f.sourceUrl}
+                            feedKey={f.feedKey}
+                            expanded={expandedNoticeKey === key}
+                            onToggle={() => toggleNotice(key)}
+                            onOpenFeedReader={handleOpenFeedReader}
+                            onExplain={() =>
+                              onAskRule(
+                                `Explain "${f.title}" (${f.jurisdictionName}, ${f.timeline}) in plain English and what to prepare for.`
+                              )
+                            }
+                          />
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -1361,50 +1374,29 @@ export function AnalyticsWorkspace({
             {(analytics?.incidents ?? []).length === 0 ? (
               <div className="text-xs text-[#90A8BC]">None active</div>
             ) : (
-              (analytics?.incidents ?? []).slice(0, 6).map((inc) =>
-                inc.feedKey ? (
-                  <button
-                    key={inc.id}
-                    type="button"
-                    onClick={() => handleOpenFeedReader(inc.feedKey!)}
-                    className="text-left rounded-[8px] border border-[#F87171]/25 bg-[#3F1215]/45 hover:bg-[#3F1215]/75 px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer transition-colors"
-                  >
-                    <div className="min-w-0 grid gap-0.5">
-                      <span className="text-xs font-semibold text-[#FECACA]">
-                        {inc.title}
-                      </span>
-                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                        {inc.jurisdictionName} ({inc.date})
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FECACA]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FECACA] shrink-0">
-                      <BookOpen size={10} />
-                      <span>Read</span>
-                    </span>
-                  </button>
-                ) : (
-                  <a
-                    key={inc.id}
-                    href={inc.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-[8px] border border-[#F87171]/25 bg-[#3F1215]/45 hover:bg-[#3F1215]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
-                  >
-                    <div className="min-w-0 grid gap-0.5">
-                      <span className="text-xs font-semibold text-[#FECACA]">
-                        {inc.title}
-                      </span>
-                      <span className="font-mono-code text-[11px] text-[#FCA5A5]/80">
-                        {inc.jurisdictionName} ({inc.date})
-                      </span>
-                    </div>
-                    <ExternalLink
-                      size={12}
-                      className="text-[#FECACA] shrink-0 mt-0.5"
-                    />
-                  </a>
-                )
-              )
+              (analytics?.incidents ?? []).slice(0, 6).map((inc) => {
+                const key = `feed-inc-${inc.id}`;
+                return (
+                  <ExpandableNoticeCard
+                    key={key}
+                    tone="danger"
+                    title={inc.title}
+                    subtitle={`${inc.jurisdictionName} (${inc.date})`}
+                    detail={inc.summary}
+                    sourceTitle={inc.sourceTitle}
+                    sourceUrl={inc.sourceUrl}
+                    feedKey={inc.feedKey}
+                    expanded={expandedNoticeKey === key}
+                    onToggle={() => toggleNotice(key)}
+                    onOpenFeedReader={handleOpenFeedReader}
+                    onExplain={() =>
+                      onAskRule(
+                        `Explain the safety incident "${inc.title}" in ${inc.jurisdictionName} in plain English and how it affects my products.`
+                      )
+                    }
+                  />
+                );
+              })
             )}
           </section>
 
@@ -1416,50 +1408,29 @@ export function AnalyticsWorkspace({
             {(analytics?.futureOutlook ?? []).length === 0 ? (
               <div className="text-xs text-[#90A8BC]">None tracked</div>
             ) : (
-              (analytics?.futureOutlook ?? []).slice(0, 6).map((f) =>
-                f.feedKey ? (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => handleOpenFeedReader(f.feedKey!)}
-                    className="text-left rounded-[8px] border border-[#F59E0B]/25 bg-[#3B2609]/45 hover:bg-[#3B2609]/75 px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer transition-colors"
-                  >
-                    <div className="min-w-0 grid gap-0.5">
-                      <span className="text-xs font-semibold text-[#FDE68A]">
-                        {f.title}
-                      </span>
-                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                        {f.jurisdictionName} — {f.timeline}
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[#FDE68A]/35 bg-[#081118]/50 text-[10px] font-semibold text-[#FDE68A] shrink-0">
-                      <BookOpen size={10} />
-                      <span>Read</span>
-                    </span>
-                  </button>
-                ) : (
-                  <a
-                    key={f.id}
-                    href={f.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-[8px] border border-[#F59E0B]/25 bg-[#3B2609]/45 hover:bg-[#3B2609]/75 px-3 py-2.5 flex items-start justify-between gap-2 transition-colors"
-                  >
-                    <div className="min-w-0 grid gap-0.5">
-                      <span className="text-xs font-semibold text-[#FDE68A]">
-                        {f.title}
-                      </span>
-                      <span className="font-mono-code text-[11px] text-[#FCD34D]/80">
-                        {f.jurisdictionName} — {f.timeline}
-                      </span>
-                    </div>
-                    <ExternalLink
-                      size={12}
-                      className="text-[#FDE68A] shrink-0 mt-0.5"
-                    />
-                  </a>
-                )
-              )
+              (analytics?.futureOutlook ?? []).slice(0, 6).map((f) => {
+                const key = `feed-up-${f.id}`;
+                return (
+                  <ExpandableNoticeCard
+                    key={key}
+                    tone="warn"
+                    title={f.title}
+                    subtitle={`${f.jurisdictionName} — ${f.timeline}`}
+                    detail={f.impact}
+                    sourceTitle={f.sourceTitle}
+                    sourceUrl={f.sourceUrl}
+                    feedKey={f.feedKey}
+                    expanded={expandedNoticeKey === key}
+                    onToggle={() => toggleNotice(key)}
+                    onOpenFeedReader={handleOpenFeedReader}
+                    onExplain={() =>
+                      onAskRule(
+                        `Explain "${f.title}" (${f.jurisdictionName}, ${f.timeline}) in plain English and what to prepare for.`
+                      )
+                    }
+                  />
+                );
+              })
             )}
           </section>
         </div>

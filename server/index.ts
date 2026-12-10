@@ -821,6 +821,8 @@ app.get("/api/analytics/locations", async (_req, res) => {
       .map((r) => ({
         title: r.title,
         date: extractDateHint(r.effectiveDate, r.summary) || "2026",
+        summary: r.summary,
+        sourceTitle: r.sourceTitle,
         sourceUrl: r.sourceUrl,
         liveSynced: r.liveSynced,
       }));
@@ -832,16 +834,21 @@ app.get("/api/analytics/locations", async (_req, res) => {
           title: r.title,
           timeline:
             r.liveSynced && dateHint !== "Live"
-              ? `Live feed · ${dateHint}`
+              ? `Published ${dateHint}`
               : r.statusText || "Pending",
+          summary: r.summary,
+          sourceTitle: r.sourceTitle,
           sourceUrl: r.sourceUrl,
           liveSynced: r.liveSynced,
         };
       });
     if (chain.has("eu")) {
       locUpcoming.push({
-        title: "EU Digital Battery Passport",
-        timeline: "Feb 2027",
+        title: "EU Digital Battery Passport (Regulation 2023/1542)",
+        timeline: "Effective Feb 2027",
+        summary:
+          "Requires QR-linked digital battery passports, carbon-footprint declarations, and supply-chain due diligence for LMT and industrial batteries sold in the EU.",
+        sourceTitle: "EUR-Lex · Regulation (EU) 2023/1542",
         sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
         liveSynced: false,
       });

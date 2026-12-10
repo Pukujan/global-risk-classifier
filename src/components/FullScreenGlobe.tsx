@@ -36,8 +36,20 @@ export interface LocationAnalyticsItem {
   upcomingCount: number;
   riskLevel: "High" | "Moderate" | "Low";
   rules?: LocationRuleSummary[];
-  incidents: Array<{ title: string; date: string; sourceUrl: string }>;
-  upcoming: Array<{ title: string; timeline: string; sourceUrl: string }>;
+  incidents: Array<{
+    title: string;
+    date: string;
+    summary?: string;
+    sourceTitle?: string;
+    sourceUrl: string;
+  }>;
+  upcoming: Array<{
+    title: string;
+    timeline: string;
+    summary?: string;
+    sourceTitle?: string;
+    sourceUrl: string;
+  }>;
   categories: {
     ebike: number;
     battery: number;

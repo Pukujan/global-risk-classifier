@@ -1991,28 +1991,82 @@ export default function App() {
                         None active
                       </div>
                     ) : (
-                      selectedMetrics.incidents.map((inc, idx) => (
-                        <a
-                          key={idx}
-                          href={inc.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 flex items-start justify-between gap-2 transition-colors"
-                        >
-                          <div className="min-w-0 grid gap-0.5">
-                            <span className="text-xs font-semibold text-[#FECACA] leading-snug">
-                              {inc.title}
-                            </span>
-                            <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
-                              {inc.date}
-                            </span>
+                      selectedMetrics.incidents.map((inc, idx) => {
+                        const itemId = `loc-inc-${idx}`;
+                        const isOpen = expandedLocRuleId === itemId;
+                        return (
+                          <div
+                            key={itemId}
+                            className={`rounded-[9px] border transition-colors ${
+                              isOpen
+                                ? "border-[#F87171]/65 bg-[#3F1215]/75"
+                                : "border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/70"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-expanded={isOpen}
+                              onClick={() =>
+                                setExpandedLocRuleId((prev) =>
+                                  prev === itemId ? null : itemId
+                                )
+                              }
+                              className="w-full text-left p-3 flex items-start justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="min-w-0 grid gap-0.5">
+                                <span className="text-xs font-semibold text-[#FECACA] leading-snug">
+                                  {inc.title}
+                                </span>
+                                <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                                  {inc.date}
+                                </span>
+                              </div>
+                              <span className="text-[#FECACA] shrink-0 mt-0.5">
+                                {isOpen ? (
+                                  <ChevronDown size={14} />
+                                ) : (
+                                  <ChevronRight size={14} />
+                                )}
+                              </span>
+                            </button>
+                            {isOpen && (
+                              <div className="px-3 pb-3 pt-2 border-t border-[#F87171]/22 grid gap-2.5 fade-slide-in">
+                                {inc.summary && (
+                                  <p className="m-0 text-xs text-[#FEE2E2]/90 leading-relaxed">
+                                    {inc.summary}
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleAsk(
+                                        "llm",
+                                        `Explain the safety incident "${inc.title}" in ${selectedLoc.name.split(",")[0]} in plain English`
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <MessageSquare size={11} />
+                                    <span>Explain in Chat</span>
+                                  </button>
+                                  {inc.sourceUrl && (
+                                    <a
+                                      href={inc.sourceUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <span>Visit source website</span>
+                                      <ExternalLink size={10} />
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <ExternalLink
-                            size={12}
-                            className="text-[#FECACA] shrink-0 mt-0.5"
-                          />
-                        </a>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -2027,28 +2081,82 @@ export default function App() {
                         None tracked
                       </div>
                     ) : (
-                      selectedMetrics.upcoming.map((u, idx) => (
-                        <a
-                          key={idx}
-                          href={u.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 flex items-start justify-between gap-2 transition-colors"
-                        >
-                          <div className="min-w-0 grid gap-0.5">
-                            <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
-                              {u.title}
-                            </span>
-                            <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
-                              {u.timeline}
-                            </span>
+                      selectedMetrics.upcoming.map((u, idx) => {
+                        const itemId = `loc-up-${idx}`;
+                        const isOpen = expandedLocRuleId === itemId;
+                        return (
+                          <div
+                            key={itemId}
+                            className={`rounded-[9px] border transition-colors ${
+                              isOpen
+                                ? "border-[#F59E0B]/65 bg-[#3B2609]/75"
+                                : "border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/70"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-expanded={isOpen}
+                              onClick={() =>
+                                setExpandedLocRuleId((prev) =>
+                                  prev === itemId ? null : itemId
+                                )
+                              }
+                              className="w-full text-left p-3 flex items-start justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="min-w-0 grid gap-0.5">
+                                <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
+                                  {u.title}
+                                </span>
+                                <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                                  {u.timeline}
+                                </span>
+                              </div>
+                              <span className="text-[#FDE68A] shrink-0 mt-0.5">
+                                {isOpen ? (
+                                  <ChevronDown size={14} />
+                                ) : (
+                                  <ChevronRight size={14} />
+                                )}
+                              </span>
+                            </button>
+                            {isOpen && (
+                              <div className="px-3 pb-3 pt-2 border-t border-[#F59E0B]/22 grid gap-2.5 fade-slide-in">
+                                {u.summary && (
+                                  <p className="m-0 text-xs text-[#FEF3C7]/90 leading-relaxed">
+                                    {u.summary}
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleAsk(
+                                        "llm",
+                                        `Explain "${u.title}" in ${selectedLoc.name.split(",")[0]} (${u.timeline}) in plain English`
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <MessageSquare size={11} />
+                                    <span>Explain in Chat</span>
+                                  </button>
+                                  {u.sourceUrl && (
+                                    <a
+                                      href={u.sourceUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <span>Visit source website</span>
+                                      <ExternalLink size={10} />
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <ExternalLink
-                            size={12}
-                            className="text-[#FDE68A] shrink-0 mt-0.5"
-                          />
-                        </a>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
