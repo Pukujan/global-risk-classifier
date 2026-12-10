@@ -548,26 +548,70 @@ app.get("/api/analytics/compliance", async (_req, res) => {
   // Tracked EU 2027 digital battery passport rollout in Europe
   regionBuckets.Europe.upcoming += 1;
 
+  type ComplianceDomainKey = "safety" | "trade" | "export" | "env";
+
+  const classifyRuleDomains = (r: {
+    title: string;
+    summary: string;
+    requiredStandardCode?: string | null;
+    appliesToProductTypes: string[];
+  }): ComplianceDomainKey[] => {
+    const text = `${r.title} ${r.summary} ${r.requiredStandardCode ?? ""}`.toLowerCase();
+    const out = new Set<ComplianceDomainKey>();
+    if (
+      /\b(safety|ul\s*2|ce\b|ukca|ccc|kc\b|pse|csa|sirim|nom|bis\b|qcvn|cr mark|cmvr|fmtti|fire|thermal|mechanical|conformity|electrical|certification)\b/.test(
+        text
+      )
+    ) {
+      out.add("safety");
+    }
+    if (
+      /\b(customs|origin|usmca|cusma|evfta|cptpp|rcep|atiga|immex|tariff|duty|dgft|carm|cbsa|transshipment|anti-circumvention|import licens|foreign trade)\b/.test(
+        text
+      )
+    ) {
+      out.add("trade");
+    }
+    if (
+      /\b(export control|strategic|dual-use|semiconductor|bis\b.*export|ear\b|ecju|miti|sta\b|eocn|wassenaar|radio|telecom|ised|mic\b|ict mark|chip|compute)\b/.test(
+        text
+      ) ||
+      r.appliesToProductTypes.includes("semiconductor")
+    ) {
+      out.add("export");
+    }
+    if (
+      /\b(battery|lithium|un\s*38\.3|epr\b|recycl|triman|passport|carbon|hazmat|environment|packaging|emissions|energy)\b/.test(
+        text
+      ) ||
+      r.appliesToProductTypes.includes("replacement_battery")
+    ) {
+      out.add("env");
+    }
+    if (out.size === 0) out.add("safety");
+    return Array.from(out);
+  };
+
   const byCategory = [
     {
-      category: "E-bike",
-      count: activeRecords.filter((r) => r.appliesToProductTypes.includes("ebike")).length,
+      key: "safety" as const,
+      category: "Safety & Certs",
+      count: activeRecords.filter((r) => classifyRuleDomains(r).includes("safety")).length,
     },
     {
-      category: "Battery",
-      count: activeRecords.filter((r) =>
-        r.appliesToProductTypes.includes("replacement_battery")
-      ).length,
+      key: "trade" as const,
+      category: "Trade & Origin",
+      count: activeRecords.filter((r) => classifyRuleDomains(r).includes("trade")).length,
     },
     {
-      category: "Charger",
-      count: activeRecords.filter((r) => r.appliesToProductTypes.includes("charger")).length,
+      key: "export" as const,
+      category: "Tech & Export",
+      count: activeRecords.filter((r) => classifyRuleDomains(r).includes("export")).length,
     },
     {
-      category: "Chip",
-      count: activeRecords.filter((r) =>
-        r.appliesToProductTypes.includes("semiconductor")
-      ).length,
+      key: "env" as const,
+      category: "Energy & Env",
+      count: activeRecords.filter((r) => classifyRuleDomains(r).includes("env")).length,
     },
   ];
 
@@ -645,6 +689,7 @@ app.get("/api/analytics/compliance", async (_req, res) => {
     jurisdictionName: r.jurisdictionName,
     region: regionOf(r.jurisdictionId),
     productTypes: r.appliesToProductTypes,
+    domains: classifyRuleDomains(r),
     effectiveDate: r.effectiveDate ?? r.introducedDate ?? "2026",
     sourceTitle: r.sourceTitle,
     sourceUrl: r.sourceUrl,
@@ -698,13 +743,11 @@ app.get("/api/analytics/compliance", async (_req, res) => {
     const b = buckets.get(yr);
     if (!b) continue;
     b.newRules += 1;
-    const isChip = r.appliesToProductTypes.includes("semiconductor");
-    const isBattery =
-      r.appliesToProductTypes.includes("ebike") ||
-      r.appliesToProductTypes.includes("replacement_battery") ||
-      r.appliesToProductTypes.includes("charger");
-    if (isChip) b.newChips += 1;
-    if (isBattery) b.newBattery += 1;
+    const doms = classifyRuleDomains(r);
+    const isTradeOrExport = doms.includes("trade") || doms.includes("export");
+    const isSafetyOrEnv = doms.includes("safety") || doms.includes("env");
+    if (isTradeOrExport) b.newChips += 1;
+    if (isSafetyOrEnv) b.newBattery += 1;
     b.events.push({
       id: r.id,
       title: r.title,
@@ -862,6 +905,48 @@ app.get("/api/analytics/locations", async (_req, res) => {
       });
     }
 
+    const classifyLocDomains = (r: {
+      title: string;
+      summary: string;
+      requiredStandardCode?: string | null;
+      appliesToProductTypes: string[];
+    }): Array<"safety" | "trade" | "export" | "env"> => {
+      const text = `${r.title} ${r.summary} ${r.requiredStandardCode ?? ""}`.toLowerCase();
+      const out = new Set<"safety" | "trade" | "export" | "env">();
+      if (
+        /\b(safety|ul\s*2|ce\b|ukca|ccc|kc\b|pse|csa|sirim|nom|bis\b|qcvn|cr mark|cmvr|fmtti|fire|thermal|mechanical|conformity|electrical|certification)\b/.test(
+          text
+        )
+      ) {
+        out.add("safety");
+      }
+      if (
+        /\b(customs|origin|usmca|cusma|evfta|cptpp|rcep|atiga|immex|tariff|duty|dgft|carm|cbsa|transshipment|anti-circumvention|import licens|foreign trade)\b/.test(
+          text
+        )
+      ) {
+        out.add("trade");
+      }
+      if (
+        /\b(export control|strategic|dual-use|semiconductor|bis\b.*export|ear\b|ecju|miti|sta\b|eocn|wassenaar|radio|telecom|ised|mic\b|ict mark|chip|compute)\b/.test(
+          text
+        ) ||
+        r.appliesToProductTypes.includes("semiconductor")
+      ) {
+        out.add("export");
+      }
+      if (
+        /\b(battery|lithium|un\s*38\.3|epr\b|recycl|triman|passport|carbon|hazmat|environment|packaging|emissions|energy)\b/.test(
+          text
+        ) ||
+        r.appliesToProductTypes.includes("replacement_battery")
+      ) {
+        out.add("env");
+      }
+      if (out.size === 0) out.add("safety");
+      return Array.from(out);
+    };
+
     const categories = {
       ebike: records.filter((r) => r.appliesToProductTypes.includes("ebike")).length,
       battery: records.filter((r) =>
@@ -869,6 +954,12 @@ app.get("/api/analytics/locations", async (_req, res) => {
       ).length,
       charger: records.filter((r) => r.appliesToProductTypes.includes("charger")).length,
       chip: records.filter((r) => r.appliesToProductTypes.includes("semiconductor")).length,
+    };
+    const domains = {
+      safety: records.filter((r) => classifyLocDomains(r).includes("safety")).length,
+      trade: records.filter((r) => classifyLocDomains(r).includes("trade")).length,
+      export: records.filter((r) => classifyLocDomains(r).includes("export")).length,
+      env: records.filter((r) => classifyLocDomains(r).includes("env")).length,
     };
     const standards = Array.from(
       new Set(
@@ -903,6 +994,7 @@ app.get("/api/analytics/locations", async (_req, res) => {
       summary: r.summary,
       effectiveDate: r.effectiveDate ?? r.introducedDate ?? "Active",
       productTypes: r.appliesToProductTypes,
+      domains: classifyLocDomains(r),
       sourceTitle: r.sourceTitle,
       sourceUrl: r.sourceUrl,
     }));
@@ -918,6 +1010,7 @@ app.get("/api/analytics/locations", async (_req, res) => {
       upcomingCount: locUpcoming.length,
       liveSynced: locLiveCount > 0,
       liveCount: locLiveCount,
+      domains,
       riskLevel,
       rules,
       incidents: locIncidents,

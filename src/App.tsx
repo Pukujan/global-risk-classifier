@@ -388,7 +388,7 @@ export default function App() {
     "rules"
   );
   const [locCategoryFilter, setLocCategoryFilter] = useState<
-    "all" | "ebike" | "battery" | "charger" | "chip"
+    "all" | "safety" | "trade" | "export" | "env"
   >("all");
   const [expandedLocRuleId, setExpandedLocRuleId] = useState<string | null>(
     null
@@ -666,11 +666,17 @@ export default function App() {
 
   const locationChartData = useMemo(() => {
     if (!selectedMetrics) return [];
+    const dom = selectedMetrics.domains ?? {
+      safety: selectedMetrics.totalRules,
+      trade: 0,
+      export: selectedMetrics.categories.chip,
+      env: selectedMetrics.categories.battery,
+    };
     return [
-      { key: "ebike" as const, label: "E-bike", count: selectedMetrics.categories.ebike },
-      { key: "battery" as const, label: "Battery", count: selectedMetrics.categories.battery },
-      { key: "charger" as const, label: "Charger", count: selectedMetrics.categories.charger },
-      { key: "chip" as const, label: "Chip", count: selectedMetrics.categories.chip },
+      { key: "safety" as const, label: "Safety", count: dom.safety },
+      { key: "trade" as const, label: "Trade", count: dom.trade },
+      { key: "export" as const, label: "Export", count: dom.export },
+      { key: "env" as const, label: "Energy", count: dom.env },
     ];
   }, [selectedMetrics]);
 
@@ -683,14 +689,9 @@ export default function App() {
   const filteredLocationRules = useMemo(() => {
     const all = selectedMetrics?.rules ?? [];
     if (locCategoryFilter === "all") return all;
-    const typeMap: Record<"ebike" | "battery" | "charger" | "chip", string> = {
-      ebike: "ebike",
-      battery: "replacement_battery",
-      charger: "charger",
-      chip: "semiconductor",
-    };
-    const want = typeMap[locCategoryFilter];
-    return all.filter((r) => r.productTypes.includes(want));
+    return all.filter((r) =>
+      Array.isArray(r.domains) ? r.domains.includes(locCategoryFilter) : true
+    );
   }, [selectedMetrics, locCategoryFilter]);
 
   const scrollChatToBottom = () => {
@@ -2271,21 +2272,43 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Interactive By-Product Bar Chart & Clickable Filter Buttons */}
+                {/* Interactive Risk Domain Bar Chart & Live Product Scan */}
                 <div className="grid gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#EBF4FA]">
-                      By product
-                    </span>
-                    {locCategoryFilter !== "all" && (
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-semibold text-[#EBF4FA]">
+                        By risk domain
+                      </span>
+                      <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#0D1924] border border-[#94C5E8]/20 text-[#7DD3FC] truncate max-w-[160px]">
+                        {effectiveProducts[0]?.name ?? "Global"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {locCategoryFilter !== "all" && (
+                        <button
+                          type="button"
+                          onClick={() => setLocCategoryFilter("all")}
+                          className="text-[11px] font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                        >
+                          Show all
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setLocCategoryFilter("all")}
-                        className="text-[11px] font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                        onClick={() =>
+                          handleAsk(
+                            "llm",
+                            `Run a live regulatory, customs, tariff, and certification scan for ${
+                              effectiveProducts[0]?.name ?? "my product"
+                            } in ${selectedLoc.name.split(",")[0]} (include exact agencies, mandatory marks, origin rules, and duties)`
+                          )
+                        }
+                        className="px-2 py-0.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/22 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
-                        Show all
+                        <Sparkles size={10} />
+                        <span>Live scan</span>
                       </button>
-                    )}
+                    </div>
                   </div>
                   <div className="h-32 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
                     <ResponsiveContainer width="100%" height="100%">
@@ -2323,7 +2346,7 @@ export default function App() {
                           onClick={(barData) => {
                             const key = (
                               barData as unknown as {
-                                key?: "ebike" | "battery" | "charger" | "chip";
+                                key?: "safety" | "trade" | "export" | "env";
                               }
                             )?.key;
                             if (!key) return;
@@ -2400,7 +2423,7 @@ export default function App() {
                         <span className="text-xs text-[#90A8BC]">
                           No specific{" "}
                           {locCategoryFilter === "all"
-                            ? "product"
+                            ? "domain"
                             : locationChartData
                                 .find((c) => c.key === locCategoryFilter)
                                 ?.label.toLowerCase()}{" "}

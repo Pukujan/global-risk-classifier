@@ -258,18 +258,18 @@ export function AnalyticsWorkspace({
   const regionChart = analytics?.byRegion ?? [];
   const categoryChart = analytics?.byCategory ?? [];
 
-  const categoryTypeMap: Record<string, string> = {
-    "E-bike": "ebike",
-    Battery: "replacement_battery",
-    Charger: "charger",
-    Chip: "semiconductor",
+  const categoryDomainMap: Record<string, "safety" | "trade" | "export" | "env"> = {
+    "Safety & Certs": "safety",
+    "Trade & Origin": "trade",
+    "Tech & Export": "export",
+    "Energy & Env": "env",
   };
 
   const filteredDensityRules = (analytics?.activeRulesList ?? []).filter((r) => {
     if (selectedRegion && r.region && r.region !== selectedRegion) return false;
     if (selectedCategory) {
-      const targetType = categoryTypeMap[selectedCategory];
-      if (targetType && r.productTypes && !r.productTypes.includes(targetType)) {
+      const targetDomain = categoryDomainMap[selectedCategory];
+      if (targetDomain && r.domains && !r.domains.includes(targetDomain)) {
         return false;
       }
     }
@@ -646,7 +646,7 @@ export function AnalyticsWorkspace({
                     <Line
                       type="monotone"
                       dataKey="batteryRules"
-                      name="E-bike & Battery rules"
+                      name="Safety & Energy rules"
                       stroke={ORBIT_ACCENT}
                       strokeWidth={2.2}
                       dot={{ r: 3.5, fill: ORBIT_ACCENT }}
@@ -654,7 +654,7 @@ export function AnalyticsWorkspace({
                     <Line
                       type="monotone"
                       dataKey="chipRules"
-                      name="AI & Chip controls"
+                      name="Trade & Export controls"
                       stroke={ORBIT_CYAN}
                       strokeWidth={2.2}
                       dot={{ r: 3.5, fill: ORBIT_CYAN }}

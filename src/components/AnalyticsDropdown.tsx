@@ -38,7 +38,7 @@ export interface ComplianceAnalyticsData {
     upcoming: number;
     incidents: number;
   }>;
-  byCategory: Array<{ category: string; count: number }>;
+  byCategory: Array<{ key?: string; category: string; count: number }>;
   historyTimeline?: ComplianceHistoryPoint[];
   activityHistory?: Array<{ date: string; guides: number }>;
   incidents: Array<{
@@ -69,6 +69,7 @@ export interface ComplianceAnalyticsData {
     jurisdictionName: string;
     region?: string;
     productTypes?: string[];
+    domains?: Array<"safety" | "trade" | "export" | "env">;
     effectiveDate?: string;
     sourceTitle: string;
     sourceUrl: string;

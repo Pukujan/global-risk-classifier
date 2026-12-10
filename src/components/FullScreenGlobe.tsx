@@ -21,6 +21,7 @@ export interface LocationRuleSummary {
   summary: string;
   effectiveDate: string;
   productTypes: string[];
+  domains?: Array<"safety" | "trade" | "export" | "env">;
   sourceTitle: string;
   sourceUrl: string;
 }
@@ -55,6 +56,12 @@ export interface LocationAnalyticsItem {
     battery: number;
     charger: number;
     chip: number;
+  };
+  domains?: {
+    safety: number;
+    trade: number;
+    export: number;
+    env: number;
   };
   standards: string[];
   sources: Array<{ title: string; url: string }>;
@@ -131,11 +138,17 @@ export function FullScreenGlobe({
 
   const locationChartData = useMemo(() => {
     if (!selectedMetrics) return [];
+    const dom = selectedMetrics.domains ?? {
+      safety: selectedMetrics.totalRules,
+      trade: 0,
+      export: selectedMetrics.categories.chip,
+      env: selectedMetrics.categories.battery,
+    };
     return [
-      { label: "E-bike", count: selectedMetrics.categories.ebike },
-      { label: "Battery", count: selectedMetrics.categories.battery },
-      { label: "Charger", count: selectedMetrics.categories.charger },
-      { label: "Chip", count: selectedMetrics.categories.chip },
+      { label: "Safety", count: dom.safety },
+      { label: "Trade", count: dom.trade },
+      { label: "Export", count: dom.export },
+      { label: "Energy", count: dom.env },
     ];
   }, [selectedMetrics]);
 
