@@ -14,6 +14,17 @@ import {
 import { Button } from "@/components/ui/button";
 import type { JurisdictionSummary, RouteStop } from "../../server/types.js";
 
+export interface LocationRuleSummary {
+  id: string;
+  code: string;
+  title: string;
+  summary: string;
+  effectiveDate: string;
+  productTypes: string[];
+  sourceTitle: string;
+  sourceUrl: string;
+}
+
 export interface LocationAnalyticsItem {
   id: string;
   name: string;
@@ -24,6 +35,7 @@ export interface LocationAnalyticsItem {
   incidentsCount: number;
   upcomingCount: number;
   riskLevel: "High" | "Moderate" | "Low";
+  rules?: LocationRuleSummary[];
   incidents: Array<{ title: string; date: string; sourceUrl: string }>;
   upcoming: Array<{ title: string; timeline: string; sourceUrl: string }>;
   categories: {

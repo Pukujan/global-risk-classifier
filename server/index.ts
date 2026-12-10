@@ -798,6 +798,17 @@ app.get("/api/analytics/locations", async (_req, res) => {
         : records.length >= 2
         ? "Moderate"
         : "Low";
+    const rules = records.map((r) => ({
+      id: r.id,
+      code: r.requiredStandardCode ?? (r.liveSynced ? "LIVE" : "LAW"),
+      title: r.title,
+      summary: r.summary,
+      effectiveDate: r.effectiveDate ?? r.introducedDate ?? "Active",
+      productTypes: r.appliesToProductTypes,
+      sourceTitle: r.sourceTitle,
+      sourceUrl: r.sourceUrl,
+    }));
+
     return {
       id: loc.id,
       name: loc.name,
@@ -810,6 +821,7 @@ app.get("/api/analytics/locations", async (_req, res) => {
       liveSynced: locLiveCount > 0,
       liveCount: locLiveCount,
       riskLevel,
+      rules,
       incidents: locIncidents,
       upcoming: locUpcoming,
       categories,

@@ -735,7 +735,6 @@ export function AnalyticsWorkspace({
                 value={totals.activeRules}
                 max={Math.max(30, totals.activeRules)}
                 label="Active rules"
-                sub={`${totals.activeRules}`}
                 tone="accent"
                 size={90}
               />
@@ -743,7 +742,6 @@ export function AnalyticsWorkspace({
                 value={totals.incidents}
                 max={Math.max(10, totals.incidents)}
                 label="Live recalls"
-                sub={`${totals.incidents}`}
                 tone="danger"
                 size={90}
               />
@@ -751,7 +749,6 @@ export function AnalyticsWorkspace({
                 value={totals.upcoming}
                 max={Math.max(10, totals.upcoming)}
                 label="Upcoming"
-                sub={`${totals.upcoming}`}
                 tone="warn"
                 size={90}
               />

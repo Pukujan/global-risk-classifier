@@ -3,12 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMachine } from "@xstate/react";
 import {
   Activity,
-  AlertTriangle,
   ArrowUp,
   Box,
-  CalendarClock,
   Check,
   ChevronDown,
+  ChevronRight,
   ExternalLink,
   FolderOpen,
   GitBranch,
@@ -28,6 +27,7 @@ import {
   BarChart,
   Cell,
   ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
@@ -55,7 +55,6 @@ import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
 import {
-  Disclosure,
   MetricGauge,
   ORBIT_ACCENT,
   ORBIT_CYAN,
@@ -364,6 +363,15 @@ export default function App() {
   const [busyQuery, setBusyQuery] = useState(false);
   const [walkStops, setWalkStops] = useState<GraphWalkStopItem[]>([]);
   const [walkLoading, setWalkLoading] = useState(false);
+  const [locDrill, setLocDrill] = useState<"rules" | "incidents" | "upcoming">(
+    "rules"
+  );
+  const [locCategoryFilter, setLocCategoryFilter] = useState<
+    "all" | "ebike" | "battery" | "charger" | "chip"
+  >("all");
+  const [expandedLocRuleId, setExpandedLocRuleId] = useState<string | null>(
+    null
+  );
 
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -552,12 +560,31 @@ export default function App() {
   const locationChartData = useMemo(() => {
     if (!selectedMetrics) return [];
     return [
-      { label: "E-bike", count: selectedMetrics.categories.ebike },
-      { label: "Battery", count: selectedMetrics.categories.battery },
-      { label: "Charger", count: selectedMetrics.categories.charger },
-      { label: "Chip", count: selectedMetrics.categories.chip },
+      { key: "ebike" as const, label: "E-bike", count: selectedMetrics.categories.ebike },
+      { key: "battery" as const, label: "Battery", count: selectedMetrics.categories.battery },
+      { key: "charger" as const, label: "Charger", count: selectedMetrics.categories.charger },
+      { key: "chip" as const, label: "Chip", count: selectedMetrics.categories.chip },
     ];
   }, [selectedMetrics]);
+
+  useEffect(() => {
+    setLocDrill("rules");
+    setLocCategoryFilter("all");
+    setExpandedLocRuleId(null);
+  }, [selectedLocationId]);
+
+  const filteredLocationRules = useMemo(() => {
+    const all = selectedMetrics?.rules ?? [];
+    if (locCategoryFilter === "all") return all;
+    const typeMap: Record<"ebike" | "battery" | "charger" | "chip", string> = {
+      ebike: "ebike",
+      battery: "replacement_battery",
+      charger: "charger",
+      chip: "semiconductor",
+    };
+    const want = typeMap[locCategoryFilter];
+    return all.filter((r) => r.productTypes.includes(want));
+  }, [selectedMetrics, locCategoryFilter]);
 
   const scrollChatToBottom = () => {
     requestAnimationFrame(() => {
@@ -1595,39 +1622,80 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Circular Gauges */}
-                <div className="flex items-start justify-around gap-2">
-                  <MetricGauge
-                    value={selectedMetrics.totalRules}
-                    max={Math.max(8, selectedMetrics.totalRules)}
-                    label="Active rules"
-                    sub={`${selectedMetrics.totalRules}`}
-                    tone="accent"
-                    size={88}
-                  />
-                  <MetricGauge
-                    value={selectedMetrics.incidentsCount}
-                    max={Math.max(5, selectedMetrics.incidentsCount)}
-                    label="Incidents"
-                    sub={`${selectedMetrics.incidentsCount}`}
-                    tone="danger"
-                    size={88}
-                  />
-                  <MetricGauge
-                    value={selectedMetrics.upcomingCount}
-                    max={Math.max(5, selectedMetrics.upcomingCount)}
-                    label="Upcoming"
-                    sub={`${selectedMetrics.upcomingCount}`}
-                    tone="warn"
-                    size={88}
-                  />
+                {/* Clickable Circular Gauges */}
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={locDrill === "rules"}
+                    onClick={() => setLocDrill("rules")}
+                    className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                      locDrill === "rules"
+                        ? "border-[#00F59B]/60 bg-[#00F59B]/10"
+                        : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                    }`}
+                  >
+                    <MetricGauge
+                      value={selectedMetrics.totalRules}
+                      max={Math.max(8, selectedMetrics.totalRules)}
+                      label="Active rules"
+                      tone="accent"
+                      size={80}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={locDrill === "incidents"}
+                    onClick={() => setLocDrill("incidents")}
+                    className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                      locDrill === "incidents"
+                        ? "border-[#F87171]/60 bg-[#3F1215]/45"
+                        : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                    }`}
+                  >
+                    <MetricGauge
+                      value={selectedMetrics.incidentsCount}
+                      max={Math.max(5, selectedMetrics.incidentsCount)}
+                      label="Incidents"
+                      tone="danger"
+                      size={80}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={locDrill === "upcoming"}
+                    onClick={() => setLocDrill("upcoming")}
+                    className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
+                      locDrill === "upcoming"
+                        ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
+                        : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                    }`}
+                  >
+                    <MetricGauge
+                      value={selectedMetrics.upcomingCount}
+                      max={Math.max(5, selectedMetrics.upcomingCount)}
+                      label="Upcoming"
+                      tone="warn"
+                      size={80}
+                    />
+                  </button>
                 </div>
 
-                {/* Category Coverage Bar Chart */}
-                <div className="grid gap-1.5">
-                  <span className="text-xs font-semibold text-[#EBF4FA]">
-                    By product
-                  </span>
+                {/* Interactive By-Product Bar Chart & Clickable Filter Buttons */}
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#EBF4FA]">
+                      By product
+                    </span>
+                    {locCategoryFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setLocCategoryFilter("all")}
+                        className="text-[11px] font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                      >
+                        Show all
+                      </button>
+                    )}
+                  </div>
                   <div className="h-32 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
@@ -1646,88 +1714,286 @@ export default function App() {
                           tickLine={false}
                           allowDecimals={false}
                         />
-                        <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                          {locationChartData.map((entry, idx) => (
-                            <Cell
-                              key={entry.label}
-                              fill={idx % 2 === 0 ? ORBIT_ACCENT : ORBIT_CYAN}
-                            />
-                          ))}
+                        <Tooltip
+                          cursor={{ fill: "rgba(56,189,248,0.08)" }}
+                          contentStyle={{
+                            backgroundColor: "#081118",
+                            border: "1px solid rgba(56,189,248,0.35)",
+                            borderRadius: "8px",
+                            fontSize: "12px",
+                            color: "#EBF4FA",
+                          }}
+                        />
+                        <Bar
+                          dataKey="count"
+                          name="Rules"
+                          radius={[4, 4, 0, 0]}
+                          cursor="pointer"
+                          onClick={(barData) => {
+                            const key = (
+                              barData as unknown as {
+                                key?: "ebike" | "battery" | "charger" | "chip";
+                              }
+                            )?.key;
+                            if (!key) return;
+                            setLocDrill("rules");
+                            setLocCategoryFilter((prev) =>
+                              prev === key ? "all" : key
+                            );
+                          }}
+                        >
+                          {locationChartData.map((entry, idx) => {
+                            const active =
+                              locCategoryFilter === "all" ||
+                              locCategoryFilter === entry.key;
+                            return (
+                              <Cell
+                                key={entry.label}
+                                fill={idx % 2 === 0 ? ORBIT_ACCENT : ORBIT_CYAN}
+                                fillOpacity={active ? 1 : 0.28}
+                              />
+                            );
+                          })}
                         </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {locationChartData.map((entry) => {
+                      const isSel = locCategoryFilter === entry.key;
+                      return (
+                        <button
+                          key={entry.key}
+                          type="button"
+                          aria-pressed={isSel}
+                          onClick={() => {
+                            setLocDrill("rules");
+                            setLocCategoryFilter((prev) =>
+                              prev === entry.key ? "all" : entry.key
+                            );
+                          }}
+                          className={`px-2 py-1.5 rounded-[7px] border text-[11px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                            isSel
+                              ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                              : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#C2D6E6] hover:border-[#38BDF8]/50"
+                          }`}
+                        >
+                          <span className="truncate">{entry.label}</span>
+                          <span className="font-mono-code text-[10px] opacity-80">
+                            {entry.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {/* Clickable Standard Codes */}
-                {selectedMetrics.standards.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedMetrics.standards.slice(0, 6).map((std) => (
-                      <button
-                        key={std}
-                        type="button"
-                        onClick={() =>
-                          handleAsk(
-                            "llm",
-                            `Explain ${std} in ${selectedLoc.name.split(",")[0]} in plain English`
-                          )
-                        }
-                        className="font-mono-code text-[11px] font-medium px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0D1924] hover:border-[#00F59B] hover:text-[#00F59B] text-[#EBF4FA] cursor-pointer transition-colors"
-                      >
-                        {std}
-                      </button>
-                    ))}
+                {/* Live Interactive Breakdown Based on Selected Gauge */}
+                {locDrill === "rules" && (
+                  <div className="grid gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#EBF4FA]">
+                        {locCategoryFilter === "all"
+                          ? `Active rules (${filteredLocationRules.length})`
+                          : `${
+                              locationChartData.find(
+                                (c) => c.key === locCategoryFilter
+                              )?.label ?? "Filtered"
+                            } rules (${filteredLocationRules.length})`}
+                      </span>
+                    </div>
+
+                    {filteredLocationRules.length === 0 ? (
+                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 grid gap-2">
+                        <span className="text-xs text-[#90A8BC]">
+                          No specific{" "}
+                          {locCategoryFilter === "all"
+                            ? "product"
+                            : locationChartData
+                                .find((c) => c.key === locCategoryFilter)
+                                ?.label.toLowerCase()}{" "}
+                          rules tracked for {selectedLoc.name.split(",")[0]} yet.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAsk(
+                              "llm",
+                              `What rules or permits apply to ${
+                                locCategoryFilter === "all"
+                                  ? effectiveProducts[0]?.name ?? "my product"
+                                  : locationChartData.find(
+                                      (c) => c.key === locCategoryFilter
+                                    )?.label
+                              } in ${selectedLoc.name.split(",")[0]}?`
+                            )
+                          }
+                          className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare size={12} />
+                          <span>Check live in Chat</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid gap-2">
+                        {filteredLocationRules.map((rule) => {
+                          const isOpen = expandedLocRuleId === rule.id;
+                          return (
+                            <div
+                              key={rule.id}
+                              className={`rounded-[9px] border transition-colors ${
+                                isOpen
+                                  ? "border-[#00F59B]/55 bg-[#0A1C26]"
+                                  : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                onClick={() =>
+                                  setExpandedLocRuleId((prev) =>
+                                    prev === rule.id ? null : rule.id
+                                  )
+                                }
+                                className="w-full text-left px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer"
+                              >
+                                <div className="min-w-0 grid gap-1">
+                                  <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                                    {rule.title}
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B]">
+                                      {rule.code}
+                                    </span>
+                                    <span className="font-mono-code text-[10px] text-[#90A8BC]">
+                                      {rule.effectiveDate}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="text-[#90A8BC] shrink-0 mt-0.5">
+                                  {isOpen ? (
+                                    <ChevronDown
+                                      size={14}
+                                      className="text-[#00F59B]"
+                                    />
+                                  ) : (
+                                    <ChevronRight size={14} />
+                                  )}
+                                </span>
+                              </button>
+
+                              {isOpen && (
+                                <div className="px-3 pb-3 pt-1 border-t border-[#94C5E8]/12 grid gap-2.5 fade-slide-in">
+                                  <p className="m-0 text-xs text-[#C2D6E6] leading-relaxed">
+                                    {rule.summary}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleAsk(
+                                          "llm",
+                                          `Explain ${rule.title} (${rule.code}) in ${selectedLoc.name.split(",")[0]} in plain English`
+                                        )
+                                      }
+                                      className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <MessageSquare size={11} />
+                                      <span>Explain in Chat</span>
+                                    </button>
+                                    {rule.sourceUrl && (
+                                      <a
+                                        href={rule.sourceUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/40 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                                      >
+                                        <span>Official source</span>
+                                        <ExternalLink size={10} />
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {selectedMetrics.incidents.length > 0 && (
-                  <Disclosure
-                    label={`Safety incidents (${selectedMetrics.incidents.length})`}
-                  >
-                    <div className="grid gap-1.5">
-                      {selectedMetrics.incidents.map((inc, idx) => (
+                {locDrill === "incidents" && (
+                  <div className="grid gap-2">
+                    <span className="text-xs font-semibold text-[#FECACA]">
+                      Safety incidents ({selectedMetrics.incidents.length})
+                    </span>
+                    {selectedMetrics.incidents.length === 0 ? (
+                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 text-xs text-[#90A8BC]">
+                        None active
+                      </div>
+                    ) : (
+                      selectedMetrics.incidents.map((inc, idx) => (
                         <a
                           key={idx}
                           href={inc.sourceUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center justify-between gap-2 text-[#FECACA] hover:underline"
+                          className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/50 hover:bg-[#3F1215]/80 p-3 flex items-start justify-between gap-2 transition-colors"
                         >
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <AlertTriangle size={12} className="shrink-0" />
-                            <span className="truncate">{inc.title}</span>
-                          </span>
-                          <ExternalLink size={11} className="shrink-0" />
+                          <div className="min-w-0 grid gap-0.5">
+                            <span className="text-xs font-semibold text-[#FECACA] leading-snug">
+                              {inc.title}
+                            </span>
+                            <span className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                              {inc.date}
+                            </span>
+                          </div>
+                          <ExternalLink
+                            size={12}
+                            className="text-[#FECACA] shrink-0 mt-0.5"
+                          />
                         </a>
-                      ))}
-                    </div>
-                  </Disclosure>
+                      ))
+                    )}
+                  </div>
                 )}
 
-                {selectedMetrics.upcoming.length > 0 && (
-                  <Disclosure
-                    label={`Upcoming bills (${selectedMetrics.upcoming.length})`}
-                  >
-                    <div className="grid gap-1.5">
-                      {selectedMetrics.upcoming.map((u, idx) => (
+                {locDrill === "upcoming" && (
+                  <div className="grid gap-2">
+                    <span className="text-xs font-semibold text-[#FDE68A]">
+                      Upcoming bills ({selectedMetrics.upcoming.length})
+                    </span>
+                    {selectedMetrics.upcoming.length === 0 ? (
+                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 text-xs text-[#90A8BC]">
+                        None tracked
+                      </div>
+                    ) : (
+                      selectedMetrics.upcoming.map((u, idx) => (
                         <a
                           key={idx}
                           href={u.sourceUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center justify-between gap-2 text-[#FDE68A] hover:underline"
+                          className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/50 hover:bg-[#3B2609]/80 p-3 flex items-start justify-between gap-2 transition-colors"
                         >
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <CalendarClock size={12} className="shrink-0" />
-                            <span className="truncate">
-                              {u.title} — {u.timeline}
+                          <div className="min-w-0 grid gap-0.5">
+                            <span className="text-xs font-semibold text-[#FDE68A] leading-snug">
+                              {u.title}
                             </span>
-                          </span>
-                          <ExternalLink size={11} className="shrink-0" />
+                            <span className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                              {u.timeline}
+                            </span>
+                          </div>
+                          <ExternalLink
+                            size={12}
+                            className="text-[#FDE68A] shrink-0 mt-0.5"
+                          />
                         </a>
-                      ))}
-                    </div>
-                  </Disclosure>
+                      ))
+                    )}
+                  </div>
                 )}
               </div>
 
