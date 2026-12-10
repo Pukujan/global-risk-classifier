@@ -84,16 +84,131 @@ app.get("/api/traces", async (_req, res) => {
   res.json({ traces, graphStats });
 });
 
-app.get("/api/analytics/locations", async (_req, res) => {
-  const events = await storage.listBiEvents();
-  const checksByMarket: Record<string, number> = {};
-  for (const ev of events) {
-    if (ev.jurisdictionId) {
-      checksByMarket[ev.jurisdictionId] =
-        (checksByMarket[ev.jurisdictionId] ?? 0) + 1;
-    }
-  }
+app.get("/api/analytics/compliance", (_req, res) => {
+  const activeRecords = SEED_REGULATORY_RECORDS.filter(
+    (r) => r.kind === "active_law" || r.kind === "regulation"
+  );
+  const pendingRecords = SEED_REGULATORY_RECORDS.filter(
+    (r) => r.kind === "pending_bill"
+  );
+  const incidentRecords = SEED_REGULATORY_RECORDS.filter(
+    (r) => r.kind === "safety_alert"
+  );
 
+  const regionOf = (jId: string): "Americas" | "Europe" | "Middle East" | "Asia" => {
+    const loc = JURISDICTION_ATLAS.find((j) => j.id === jId);
+    if (loc?.region === "europe") return "Europe";
+    if (loc?.region === "middle_east") return "Middle East";
+    if (loc?.region === "asia") return "Asia";
+    return "Americas";
+  };
+
+  const regionBuckets: Record<
+    string,
+    { region: string; rules: number; upcoming: number; incidents: number }
+  > = {
+    Americas: { region: "Americas", rules: 0, upcoming: 0, incidents: 0 },
+    Europe: { region: "Europe", rules: 0, upcoming: 0, incidents: 0 },
+    "Middle East": { region: "Middle East", rules: 0, upcoming: 0, incidents: 0 },
+    Asia: { region: "Asia", rules: 0, upcoming: 0, incidents: 0 },
+  };
+
+  for (const r of activeRecords) regionBuckets[regionOf(r.jurisdictionId)].rules += 1;
+  for (const r of pendingRecords) regionBuckets[regionOf(r.jurisdictionId)].upcoming += 1;
+  for (const r of incidentRecords) regionBuckets[regionOf(r.jurisdictionId)].incidents += 1;
+  // Tracked EU 2027 digital battery passport rollout in Europe
+  regionBuckets.Europe.upcoming += 1;
+
+  const byCategory = [
+    {
+      category: "E-bike",
+      count: activeRecords.filter((r) => r.appliesToProductTypes.includes("ebike")).length,
+    },
+    {
+      category: "Battery",
+      count: activeRecords.filter((r) =>
+        r.appliesToProductTypes.includes("replacement_battery")
+      ).length,
+    },
+    {
+      category: "Charger",
+      count: activeRecords.filter((r) => r.appliesToProductTypes.includes("charger")).length,
+    },
+    {
+      category: "Chip",
+      count: activeRecords.filter((r) =>
+        r.appliesToProductTypes.includes("semiconductor")
+      ).length,
+    },
+  ];
+
+  const incidents = incidentRecords.map((r) => ({
+    id: r.id,
+    title: r.title,
+    jurisdictionName: r.jurisdictionName,
+    date: r.effectiveDate ?? "2026",
+    summary: r.summary,
+    sourceTitle: r.sourceTitle,
+    sourceUrl: r.sourceUrl,
+  }));
+
+  const futureOutlook = [
+    ...pendingRecords.map((r) => ({
+      id: r.id,
+      title: r.title,
+      jurisdictionName: r.jurisdictionName,
+      timeline: r.statusText ?? "Pending legislation",
+      impact: r.summary,
+      sourceTitle: r.sourceTitle,
+      sourceUrl: r.sourceUrl,
+    })),
+    {
+      id: "eu-2023-1542-passport-2027",
+      title: "EU Digital Battery Passport (Regulation 2023/1542)",
+      jurisdictionName: "European Union",
+      timeline: "Effective Feb 2027",
+      impact:
+        "Requires QR-linked digital battery passports, carbon-footprint declarations, and supply-chain due diligence for LMT and industrial batteries sold in the EU.",
+      sourceTitle: "EUR-Lex · Regulation (EU) 2023/1542",
+      sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
+    },
+    {
+      id: "bis-ai-chip-tier-updates",
+      title: "U.S. BIS & Allied Advanced Compute Export Controls",
+      jurisdictionName: "United States / Global",
+      timeline: "Ongoing 2026–2027 review",
+      impact:
+        "Periodic threshold tightening on performance density, HBM bandwidth, and regional transshipment screening for AI accelerators.",
+      sourceTitle: "U.S. Bureau of Industry and Security",
+      sourceUrl: "https://www.bis.gov/",
+    },
+  ];
+
+  const activeRulesList = activeRecords.slice(0, 12).map((r) => ({
+    id: r.id,
+    code: r.requiredStandardCode ?? "LAW",
+    title: r.title,
+    jurisdictionName: r.jurisdictionName,
+    sourceTitle: r.sourceTitle,
+    sourceUrl: r.sourceUrl,
+  }));
+
+  res.json({
+    totals: {
+      activeRules: activeRecords.length,
+      incidents: incidents.length,
+      upcoming: futureOutlook.length,
+      reviewedMarkets: JURISDICTION_ATLAS.filter((j) => j.reviewedChecklist).length,
+    },
+    byRegion: Object.values(regionBuckets),
+    byCategory,
+    incidents,
+    futureOutlook,
+    activeRulesList,
+  });
+});
+
+app.get("/api/analytics/locations", async (_req, res) => {
   const byLocation = JURISDICTION_ATLAS.map((loc) => {
     const chain = new Set(resolveJurisdictionChain(loc.id));
     const records = SEED_REGULATORY_RECORDS.filter(
@@ -101,6 +216,28 @@ app.get("/api/analytics/locations", async (_req, res) => {
         chain.has(r.jurisdictionId) &&
         (r.kind === "active_law" || r.kind === "regulation")
     );
+    const locIncidents = SEED_REGULATORY_RECORDS.filter(
+      (r) => chain.has(r.jurisdictionId) && r.kind === "safety_alert"
+    ).map((r) => ({
+      title: r.title,
+      date: r.effectiveDate ?? "2026",
+      sourceUrl: r.sourceUrl,
+    }));
+    const locUpcoming = SEED_REGULATORY_RECORDS.filter(
+      (r) => chain.has(r.jurisdictionId) && r.kind === "pending_bill"
+    ).map((r) => ({
+      title: r.title,
+      timeline: r.statusText ?? "Pending",
+      sourceUrl: r.sourceUrl,
+    }));
+    if (chain.has("eu")) {
+      locUpcoming.push({
+        title: "EU Digital Battery Passport",
+        timeline: "Feb 2027",
+        sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
+      });
+    }
+
     const categories = {
       ebike: records.filter((r) => r.appliesToProductTypes.includes("ebike")).length,
       battery: records.filter((r) =>
@@ -120,6 +257,12 @@ app.get("/api/analytics/locations", async (_req, res) => {
       title: r.sourceTitle,
       url: r.sourceUrl,
     }));
+    const riskLevel =
+      records.length >= 4 || locIncidents.length > 0
+        ? "High"
+        : records.length >= 2
+        ? "Moderate"
+        : "Low";
     return {
       id: loc.id,
       name: loc.name,
@@ -127,7 +270,11 @@ app.get("/api/analytics/locations", async (_req, res) => {
       region: loc.region,
       reviewedChecklist: loc.reviewedChecklist,
       totalRules: records.length,
-      checksRun: checksByMarket[loc.id] ?? 0,
+      incidentsCount: locIncidents.length,
+      upcomingCount: locUpcoming.length,
+      riskLevel,
+      incidents: locIncidents,
+      upcoming: locUpcoming,
       categories,
       standards,
       sources,

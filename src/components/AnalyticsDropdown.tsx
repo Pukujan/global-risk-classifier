@@ -1,56 +1,70 @@
+import { useState } from "react";
 import { Bar, BarChart, Cell, ResponsiveContainer, XAxis, YAxis } from "recharts";
-import { Activity, Globe, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, ExternalLink, Globe, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export interface TraceItem {
-  id: string;
-  traceId: string;
-  name: string;
-  startTime: string;
-  endTime: string;
-  durationMs: number;
-  model?: string;
-  provider?: string;
-  question?: string;
+export interface ComplianceAnalyticsData {
+  totals: {
+    activeRules: number;
+    incidents: number;
+    upcoming: number;
+    reviewedMarkets: number;
+  };
+  byRegion: Array<{
+    region: string;
+    rules: number;
+    upcoming: number;
+    incidents: number;
+  }>;
+  byCategory: Array<{ category: string; count: number }>;
+  incidents: Array<{
+    id: string;
+    title: string;
+    jurisdictionName: string;
+    date: string;
+    summary: string;
+    sourceTitle: string;
+    sourceUrl: string;
+  }>;
+  futureOutlook: Array<{
+    id: string;
+    title: string;
+    jurisdictionName: string;
+    timeline: string;
+    impact: string;
+    sourceTitle: string;
+    sourceUrl: string;
+  }>;
+  activeRulesList: Array<{
+    id: string;
+    code: string;
+    title: string;
+    jurisdictionName: string;
+    sourceTitle: string;
+    sourceUrl: string;
+  }>;
 }
 
-export interface AnalyticsDropdownData {
-  totalSessions: number;
-  totalResearchRuns: number;
-  byMarket?: Record<string, number>;
-}
+type AnalyticsTab = "overview" | "rules" | "incidents" | "forecast";
 
 export function AnalyticsDropdown({
-  analytics,
-  traces,
-  totalVertices,
+  data,
   onOpenFullGlobe,
-  onOpenOntology,
   onClose,
 }: {
-  analytics: AnalyticsDropdownData | null;
-  traces: TraceItem[];
-  totalVertices: number;
+  data: ComplianceAnalyticsData | null;
   onOpenFullGlobe: () => void;
-  onOpenOntology: () => void;
   onClose: () => void;
 }) {
-  const marketBars = Object.entries(analytics?.byMarket ?? {})
-    .filter(([k]) => !k.includes(","))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([code, count]) => ({
-      code: code.toUpperCase(),
-      count,
-    }));
+  const [tab, setTab] = useState<AnalyticsTab>("overview");
 
   return (
-    <div className="absolute right-0 top-12 w-[360px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
+    <div className="absolute right-0 top-12 w-[390px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
       <div className="px-4 py-3 border-b border-[#111110]/14 flex items-center justify-between gap-2 bg-[#FAF9F6]">
         <div className="flex items-center gap-2">
-          <Activity size={15} className="text-[#0B4F3A]" />
+          <ShieldCheck size={15} className="text-[#0B4F3A]" />
           <span className="text-sm font-semibold text-[#111110]">
-            Analytics &amp; Traces
+            Risk &amp; Compliance
           </span>
         </div>
         <button
@@ -63,124 +77,257 @@ export function AnalyticsDropdown({
         </button>
       </div>
 
-      <div className="p-4 grid gap-4 max-h-[75vh] overflow-y-auto">
-        {/* Key Numbers */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#FAF9F6] p-2.5 grid gap-0.5">
-            <span className="text-xs text-[#3D3C38]">Guides</span>
-            <strong className="text-lg font-semibold text-[#111110]">
-              {analytics?.totalSessions ?? 0}
-            </strong>
-          </div>
-          <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#FAF9F6] p-2.5 grid gap-0.5">
-            <span className="text-xs text-[#3D3C38]">Checks</span>
-            <strong className="text-lg font-semibold text-[#111110]">
-              {analytics?.totalResearchRuns ?? 0}
-            </strong>
-          </div>
-          <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#D7ECE2] p-2.5 grid gap-0.5">
-            <span className="text-xs text-[#083D2C]">Traces</span>
-            <strong className="text-lg font-semibold text-[#083D2C]">
-              {traces.length}
-            </strong>
-          </div>
-          <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#DBE9F5] p-2.5 grid gap-0.5">
-            <span className="text-xs text-[#103252]">Graph nodes</span>
-            <strong className="text-lg font-semibold text-[#103252]">
-              {totalVertices}
-            </strong>
-          </div>
-        </div>
+      {/* In-Place Tab Bar */}
+      <div className="px-3 py-2 border-b border-[#111110]/12 bg-[#FAF9F6] grid grid-cols-4 gap-1">
+        {(
+          [
+            ["overview", "Overview"],
+            ["rules", "Rules"],
+            ["incidents", "Incidents"],
+            ["forecast", "Forecast"],
+          ] as Array<[AnalyticsTab, string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`min-h-[34px] rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
+              tab === id
+                ? "bg-[#0B4F3A] text-[#FAF9F6]"
+                : "bg-[#FFFFFF] text-[#3D3C38] border border-[#111110]/14 hover:bg-[#F1EFE9] hover:text-[#111110]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-        {/* Top Markets Chart */}
-        {marketBars.length > 0 && (
-          <div className="grid gap-1.5">
-            <span className="text-xs font-semibold text-[#111110]">
-              Most checked places
-            </span>
-            <div className="h-32 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={marketBars} margin={{ top: 4, right: 6, left: -24, bottom: 0 }}>
-                  <XAxis
-                    dataKey="code"
-                    tick={{ fill: "#3D3C38", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#3D3C38", fontSize: 10 }}
-                    axisLine={false}
-                    tickLine={false}
-                    allowDecimals={false}
-                  />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                    {marketBars.map((entry, idx) => (
-                      <Cell
-                        key={entry.code}
-                        fill={idx === 0 ? "#0B4F3A" : "#3FA37A"}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+      <div className="p-4 grid gap-4 max-h-[72vh] overflow-y-auto">
+        {tab === "overview" && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#D7ECE2] p-2.5 grid gap-0.5">
+                <span className="text-xs text-[#083D2C]">Active rules</span>
+                <strong className="text-lg font-semibold text-[#083D2C]">
+                  {data?.totals.activeRules ?? 0}
+                </strong>
+              </div>
+              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#F8E3DF] p-2.5 grid gap-0.5">
+                <span className="text-xs text-[#7A2318]">Incidents</span>
+                <strong className="text-lg font-semibold text-[#7A2318]">
+                  {data?.totals.incidents ?? 0}
+                </strong>
+              </div>
+              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#F6E4C4] p-2.5 grid gap-0.5">
+                <span className="text-xs text-[#4F3205]">Upcoming</span>
+                <strong className="text-lg font-semibold text-[#4F3205]">
+                  {data?.totals.upcoming ?? 0}
+                </strong>
+              </div>
+              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#DBE9F5] p-2.5 grid gap-0.5">
+                <span className="text-xs text-[#103252]">Markets</span>
+                <strong className="text-lg font-semibold text-[#103252]">
+                  {data?.totals.reviewedMarkets ?? 0}
+                </strong>
+              </div>
             </div>
+
+            {data?.byRegion && (
+              <div className="grid gap-1.5">
+                <span className="text-xs font-semibold text-[#111110]">
+                  Active rules by region
+                </span>
+                <div className="h-32 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={data.byRegion}
+                      margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
+                    >
+                      <XAxis
+                        dataKey="region"
+                        tick={{ fill: "#3D3C38", fontSize: 10.5 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: "#3D3C38", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                        allowDecimals={false}
+                      />
+                      <Bar dataKey="rules" radius={[4, 4, 0, 0]}>
+                        {data.byRegion.map((entry, idx) => (
+                          <Cell
+                            key={entry.region}
+                            fill={
+                              idx === 0
+                                ? "#0B4F3A"
+                                : idx === 1
+                                ? "#235C8D"
+                                : idx === 2
+                                ? "#A86C14"
+                                : "#3FA37A"
+                            }
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            {data?.byCategory && (
+              <div className="grid gap-1.5">
+                <span className="text-xs font-semibold text-[#111110]">
+                  Rules by product
+                </span>
+                <div className="h-28 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={data.byCategory}
+                      margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
+                    >
+                      <XAxis
+                        dataKey="category"
+                        tick={{ fill: "#3D3C38", fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: "#3D3C38", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                        allowDecimals={false}
+                      />
+                      <Bar dataKey="count" radius={[4, 4, 0, 0]} fill="#0B4F3A" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "rules" && (
+          <div className="grid gap-2">
+            {(data?.activeRulesList ?? []).map((rule) => (
+              <div
+                key={rule.id}
+                className="rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-3 grid gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[#D7ECE2] text-[#083D2C]">
+                    {rule.code}
+                  </span>
+                  <span className="text-xs text-[#3D3C38] truncate">
+                    {rule.jurisdictionName}
+                  </span>
+                </div>
+                <strong className="text-xs font-semibold text-[#111110] leading-snug">
+                  {rule.title}
+                </strong>
+                <a
+                  href={rule.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2"
+                >
+                  <span>{rule.sourceTitle}</span>
+                  <ExternalLink size={11} />
+                </a>
+              </div>
+            ))}
           </div>
         )}
 
-        {/* Recent Live Traces */}
-        <div className="grid gap-1.5">
-          <span className="text-xs font-semibold text-[#111110]">
-            Recent traces
-          </span>
-          {traces.length === 0 ? (
-            <div className="rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] px-3 py-2.5 text-xs text-[#3D3C38]">
-              None yet
-            </div>
-          ) : (
-            <div className="grid gap-1.5">
-              {traces.slice(0, 5).map((tr) => (
-                <div
-                  key={tr.id || tr.traceId}
-                  className="rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] px-3 py-2 flex items-center justify-between gap-2"
-                >
-                  <span className="text-xs font-medium text-[#111110] truncate">
-                    {tr.question || tr.name}
+        {tab === "incidents" && (
+          <div className="grid gap-2.5">
+            {(data?.incidents ?? []).map((inc) => (
+              <div
+                key={inc.id}
+                className="rounded-[8px] border-[1.5px] border-[#7A2318]/25 bg-[#F8E3DF]/55 p-3 grid gap-1.5"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle
+                    size={15}
+                    className="text-[#7A2318] shrink-0 mt-0.5"
+                  />
+                  <strong className="text-xs font-semibold text-[#111110] leading-snug">
+                    {inc.title}
+                  </strong>
+                </div>
+                <p className="m-0 text-xs text-[#3D3C38] leading-relaxed">
+                  {inc.summary}
+                </p>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="font-mono-code text-[11px] text-[#7A2318]">
+                    {inc.date}
                   </span>
-                  <span className="font-mono-code text-[11px] font-medium text-[#083D2C] shrink-0">
-                    {tr.durationMs >= 1000
-                      ? `${(tr.durationMs / 1000).toFixed(1)}s`
-                      : `${tr.durationMs}ms`}
+                  <a
+                    href={inc.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2"
+                  >
+                    <span>{inc.sourceTitle}</span>
+                    <ExternalLink size={11} />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === "forecast" && (
+          <div className="grid gap-2.5">
+            {(data?.futureOutlook ?? []).map((item) => (
+              <div
+                key={item.id}
+                className="rounded-[8px] border-[1.5px] border-[#4F3205]/22 bg-[#F6E4C4]/45 p-3 grid gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4F3205]">
+                    <CalendarClock size={12} />
+                    <span>{item.timeline}</span>
+                  </span>
+                  <span className="text-[11px] text-[#3D3C38] truncate">
+                    {item.jurisdictionName}
                   </span>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                <strong className="text-xs font-semibold text-[#111110] leading-snug">
+                  {item.title}
+                </strong>
+                <p className="m-0 text-xs text-[#3D3C38] leading-relaxed">
+                  {item.impact}
+                </p>
+                <a
+                  href={item.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0B4F3A] underline underline-offset-2"
+                >
+                  <span>{item.sourceTitle}</span>
+                  <ExternalLink size={11} />
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
 
-        {/* Actions */}
-        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#111110]/12">
+        <div className="pt-2 border-t border-[#111110]/12">
           <Button
             type="button"
             variant="brand"
             size="sm"
+            className="w-full"
             onClick={() => {
               onClose();
               onOpenFullGlobe();
             }}
           >
             <Globe size={14} />
-            <span>Full globe</span>
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              onClose();
-              onOpenOntology();
-            }}
-          >
-            <span>Ontology</span>
+            <span>Open full-screen globe</span>
           </Button>
         </div>
       </div>

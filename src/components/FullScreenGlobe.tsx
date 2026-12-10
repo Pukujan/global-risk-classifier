@@ -21,7 +21,11 @@ export interface LocationAnalyticsItem {
   region: "americas" | "europe" | "middle_east" | "asia";
   reviewedChecklist: boolean;
   totalRules: number;
-  checksRun: number;
+  incidentsCount: number;
+  upcomingCount: number;
+  riskLevel: "High" | "Moderate" | "Low";
+  incidents: Array<{ title: string; date: string; sourceUrl: string }>;
+  upcoming: Array<{ title: string; timeline: string; sourceUrl: string }>;
   categories: {
     ebike: number;
     battery: number;
@@ -400,20 +404,38 @@ export function FullScreenGlobe({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-[8px] border border-[#111110]/15 bg-[#D7ECE2] px-3 py-2">
-                  <span className="text-xs text-[#083D2C] block">Rules</span>
-                  <strong className="text-lg font-semibold text-[#083D2C]">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-[8px] border border-[#111110]/15 bg-[#D7ECE2] px-2.5 py-2">
+                  <span className="text-[11px] text-[#083D2C] block">Rules</span>
+                  <strong className="text-base font-semibold text-[#083D2C]">
                     {selectedMetrics.totalRules}
                   </strong>
                 </div>
-                <div className="rounded-[8px] border border-[#111110]/15 bg-[#DBE9F5] px-3 py-2">
-                  <span className="text-xs text-[#103252] block">Checks</span>
-                  <strong className="text-lg font-semibold text-[#103252]">
-                    {selectedMetrics.checksRun}
+                <div className="rounded-[8px] border border-[#111110]/15 bg-[#F8E3DF] px-2.5 py-2">
+                  <span className="text-[11px] text-[#7A2318] block">Incidents</span>
+                  <strong className="text-base font-semibold text-[#7A2318]">
+                    {selectedMetrics.incidentsCount}
+                  </strong>
+                </div>
+                <div className="rounded-[8px] border border-[#111110]/15 bg-[#F6E4C4] px-2.5 py-2">
+                  <span className="text-[11px] text-[#4F3205] block">Upcoming</span>
+                  <strong className="text-base font-semibold text-[#4F3205]">
+                    {selectedMetrics.upcomingCount}
                   </strong>
                 </div>
               </div>
+
+              {selectedMetrics.upcoming.length > 0 && (
+                <div className="rounded-[8px] border border-[#4F3205]/20 bg-[#F6E4C4]/45 px-3 py-2 text-xs text-[#4F3205] font-medium">
+                  {selectedMetrics.upcoming[0].title} — {selectedMetrics.upcoming[0].timeline}
+                </div>
+              )}
+
+              {selectedMetrics.incidents.length > 0 && (
+                <div className="rounded-[8px] border border-[#7A2318]/25 bg-[#F8E3DF]/55 px-3 py-2 text-xs text-[#7A2318] font-medium">
+                  {selectedMetrics.incidents[0].title}
+                </div>
+              )}
 
               <div className="h-32 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
                 <ResponsiveContainer width="100%" height="100%">

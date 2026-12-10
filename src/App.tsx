@@ -23,8 +23,7 @@ import { RichAnswerText } from "./components/RichAnswerText.js";
 import { VisualBlockView } from "./components/VisualBlocks.js";
 import {
   AnalyticsDropdown,
-  type AnalyticsDropdownData,
-  type TraceItem,
+  type ComplianceAnalyticsData,
 } from "./components/AnalyticsDropdown.js";
 import {
   FullScreenGlobe,
@@ -221,18 +220,15 @@ export default function App() {
     enabled: sourcesModalOpen,
   });
 
-  const analyticsQuery = useQuery<AnalyticsSummaryData & AnalyticsDropdownData>({
+  const analyticsQuery = useQuery<AnalyticsSummaryData>({
     queryKey: ["analytics"],
     queryFn: async () => (await fetch("/api/analytics/summary")).json(),
-    enabled: sourcesModalOpen || analyticsDropdownOpen,
+    enabled: sourcesModalOpen,
   });
 
-  const tracesQuery = useQuery<{
-    traces: TraceItem[];
-    graphStats?: { totalVertices?: number };
-  }>({
-    queryKey: ["traces"],
-    queryFn: async () => (await fetch("/api/traces")).json(),
+  const complianceAnalyticsQuery = useQuery<ComplianceAnalyticsData>({
+    queryKey: ["compliance-analytics"],
+    queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
     enabled: analyticsDropdownOpen,
   });
 
@@ -663,14 +659,8 @@ export default function App() {
 
             {analyticsDropdownOpen && (
               <AnalyticsDropdown
-                analytics={analyticsQuery.data ?? null}
-                traces={tracesQuery.data?.traces ?? []}
-                totalVertices={tracesQuery.data?.graphStats?.totalVertices ?? 0}
+                data={complianceAnalyticsQuery.data ?? null}
                 onOpenFullGlobe={() => setFullGlobeOpen(true)}
-                onOpenOntology={() => {
-                  setSourcesTab("sources");
-                  setSourcesModalOpen(true);
-                }}
                 onClose={() => setAnalyticsDropdownOpen(false)}
               />
             )}
