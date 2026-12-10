@@ -762,15 +762,80 @@ export default function App() {
     window.setTimeout(() => setGestureCue(null), 2000);
   };
 
+  const inferProductFromSavedText = (
+    text: string,
+    salesChannel: ProductSpec["salesChannel"]
+  ): ProductSpec | null => {
+    const q = text.toLowerCase();
+    if (/\b(e-?bike|e-?bikes|electric bike|micromobility|scooter)\b/.test(q)) {
+      return null;
+    }
+    if (
+      /\b(gene\s*tech\w*|genomic\w*|biotech\w*|bio-?lab|crispr|laboratory|lab\s+supplies)\b/.test(
+        q
+      )
+    ) {
+      const name = /\bagricultur|\bfarm|\bseed|\bcrop/.test(q)
+        ? "Agri-Biotech & Gene Lab Systems"
+        : "Biotech & Gene Lab Equipment";
+      return {
+        id: `prod-custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name,
+        type: "custom",
+        isStandalone: true,
+        salesChannel,
+      };
+    }
+    if (
+      /\b(agricultur\w*|farm(?:ing)?|agritech|agri-?tech|precision\s+farm\w*|harvest\w*|crop)\b/.test(
+        q
+      )
+    ) {
+      const name = /\bdrone/.test(q)
+        ? "Agricultural Drones"
+        : /\birrigation\b/.test(q)
+        ? "Smart Irrigation Systems"
+        : /\bharvester|solar/.test(q)
+        ? "Solar-Electric Harvesters"
+        : "Agricultural Machinery";
+      return {
+        id: `prod-custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name,
+        type: "custom",
+        isStandalone: true,
+        salesChannel,
+      };
+    }
+    if (/\b(silicon|chip|chips|semiconductor|gpu|processor|wafer)\b/.test(q)) {
+      return {
+        id: "prod-semiconductor",
+        name: "AI / Compute Chip",
+        type: "semiconductor",
+        modelNumber: "CHIP-H200-ADV",
+        isStandalone: true,
+        salesChannel,
+      };
+    }
+    return null;
+  };
+
   const handleOpenSavedSession = async (s: ChatSession) => {
     setActiveSessionId(s.id);
+    setHubOverrides({});
+    const savedFacts = s.facts ?? DEFAULT_FACTS;
+    const initialSavedProduct = s.selectedProduct
+      ? s.selectedProduct
+      : buildProductSpec(STARTER_PRODUCTS[0], savedFacts.salesChannel);
+    const titleFallback =
+      initialSavedProduct.type === "ebike"
+        ? inferProductFromSavedText(s.title, savedFacts.salesChannel)
+        : null;
+
     send({
       type: "SET_PRODUCTS",
-      products: s.selectedProduct
-        ? [s.selectedProduct]
-        : [buildProductSpec(STARTER_PRODUCTS[0], DEFAULT_FACTS.salesChannel)],
+      products: [titleFallback ?? initialSavedProduct],
     });
-    send({ type: "SET_FACTS", facts: s.facts ?? DEFAULT_FACTS });
+    send({ type: "SET_FACTS", facts: savedFacts });
     send({
       type: "SET_ROUTE",
       stops: normalizeSavedLocations(s.selectedLocations),
@@ -783,6 +848,22 @@ export default function App() {
       .reverse()
       .find((m) => m.role === "assistant");
     const lastUser = [...textMsgs].reverse().find((m) => m.role === "user");
+
+    // If an older saved session still had starter E-bike saved while the user's question was about another product, sync it cleanly
+    if (
+      initialSavedProduct.type === "ebike" &&
+      !titleFallback &&
+      lastUser?.content
+    ) {
+      const msgFallback = inferProductFromSavedText(
+        lastUser.content,
+        savedFacts.salesChannel
+      );
+      if (msgFallback) {
+        send({ type: "SET_PRODUCTS", products: [msgFallback] });
+      }
+    }
+
     if (lastAssistant) {
       setFollowUps([
         {
@@ -964,6 +1045,9 @@ export default function App() {
           nextWorkspace ||
           nextVrRoom !== undefined
         ) {
+          if (nextProducts) {
+            setHubOverrides({});
+          }
           send({
             type: "APPLY_CHAT_ACTIONS",
             setStops: nextStops,
@@ -1008,12 +1092,32 @@ export default function App() {
         if (!dataStr) return;
         try {
           const payload = JSON.parse(dataStr);
-          if (evName === "meta" && Array.isArray(payload.roleStops)) {
-            setFollowUps((prev) =>
-              prev.map((t) =>
-                t.id === turnId ? { ...t, roleStops: payload.roleStops } : t
-              )
-            );
+          if (evName === "meta") {
+            if (Array.isArray(payload.roleStops)) {
+              setFollowUps((prev) =>
+                prev.map((t) =>
+                  t.id === turnId ? { ...t, roleStops: payload.roleStops } : t
+                )
+              );
+            }
+            const metaStops =
+              payload.stopsInferred && Array.isArray(payload.normalizedStops)
+                ? (payload.normalizedStops as RouteStop[])
+                : undefined;
+            const metaProducts =
+              payload.productsInferred && Array.isArray(payload.effectiveProducts)
+                ? (payload.effectiveProducts as ProductSpec[])
+                : undefined;
+            if (metaStops || metaProducts) {
+              if (metaProducts) {
+                setHubOverrides({});
+              }
+              send({
+                type: "APPLY_CHAT_ACTIONS",
+                setStops: metaStops,
+                setProducts: metaProducts,
+              });
+            }
           } else if (evName === "delta" && typeof payload.delta === "string") {
             streamedText += payload.delta;
             const snapshot = streamedText;

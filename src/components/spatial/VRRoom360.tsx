@@ -6,6 +6,8 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
   Activity,
   Box,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   FolderOpen,
   GitBranch,
@@ -97,7 +99,7 @@ const STATIONS: StationSpec[] = [
   {
     id: "projects",
     label: "Projects & Hubs · 180°",
-    shortLabel: "Projects 180°",
+    shortLabel: "Projects",
     yawDeg: 180,
     pitchDeg: 0,
     restRadius: 14.2,
@@ -130,7 +132,7 @@ const STATIONS: StationSpec[] = [
   {
     id: "analytics",
     label: "Analytics · Overhead ↑",
-    shortLabel: "Analytics Up",
+    shortLabel: "Analytics",
     yawDeg: 0,
     pitchDeg: 56,
     restRadius: 12.6,
@@ -800,6 +802,8 @@ export function VRRoom360({
   const [zoomedIn, setZoomedIn] = useState(false);
   const [traveledAway, setTraveledAway] = useState(false);
   const [hubTrayOpen, setHubTrayOpen] = useState(false);
+  const [stageRailOpen, setStageRailOpen] = useState(true);
+  const [hoveredStageId, setHoveredStageId] = useState<StationId | null>(null);
 
   const flightTargetRef = useRef<FlightCommand | null>(null);
   const targetFovRef = useRef<number>(68);
@@ -1204,6 +1208,246 @@ export function VRRoom360({
         </Canvas>
       </div>
 
+      {/* Left-Edge Stage Manager Angled 3D Preview Rail for Instant Screen Switching */}
+      {stageRailOpen ? (
+        <aside
+          data-vr-compass="true"
+          aria-label="Quick screen switcher"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed left-2.5 top-[66px] bottom-[82px] z-[65] hidden sm:flex flex-col justify-center pointer-events-none"
+        >
+          <div className="pointer-events-auto flex flex-col gap-2 max-h-full py-1 pr-2 overflow-y-auto no-scrollbar">
+            <div className="flex items-center justify-between pl-2.5 pr-1">
+              <span className="text-[10px] font-semibold tracking-wide text-[#7DD3FC]/85">
+                Screens
+              </span>
+              <button
+                type="button"
+                aria-label="Hide screen switcher"
+                onClick={() => setStageRailOpen(false)}
+                className="h-5 w-5 rounded-[6px] border border-[#94C5E8]/22 bg-[#06121C]/88 text-[#90A8BC] hover:text-[#EBF4FA] hover:border-[#00F59B]/50 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <ChevronLeft size={12} />
+              </button>
+            </div>
+
+            {STATIONS.map((st) => {
+              const isOpen = expandedStations.has(st.id);
+              const isFacing = facingStation === st.id;
+              const isHovered = hoveredStageId === st.id;
+              const badgeGrad =
+                st.id === "globe"
+                  ? "from-[#00F59B]/35 to-[#0B4B3A] border-[#00F59B]/65 text-[#00F59B]"
+                  : st.id === "blueprint"
+                  ? "from-[#38BDF8]/35 to-[#0C3554] border-[#38BDF8]/65 text-[#7DD3FC]"
+                  : st.id === "multichain"
+                  ? "from-[#10B981]/35 to-[#083B33] border-[#00F59B]/60 text-[#34D399]"
+                  : st.id === "graph"
+                  ? "from-[#60A5FA]/35 to-[#162C54] border-[#7DD3FC]/65 text-[#BAE6FD]"
+                  : st.id === "analytics"
+                  ? "from-[#F59E0B]/35 to-[#4A2B07] border-[#F59E0B]/65 text-[#FCD34D]"
+                  : st.id === "chat"
+                  ? "from-[#00F59B]/35 to-[#0A3D36] border-[#00F59B]/65 text-[#6EE7B7]"
+                  : "from-[#38BDF8]/32 to-[#132944] border-[#38BDF8]/60 text-[#93C5FD]";
+
+              return (
+                <div
+                  key={st.id}
+                  onMouseEnter={() => setHoveredStageId(st.id)}
+                  onMouseLeave={() =>
+                    setHoveredStageId((cur) => (cur === st.id ? null : cur))
+                  }
+                  style={{ perspective: "680px" }}
+                  className="relative pl-2.5 pb-1 group shrink-0"
+                >
+                  <button
+                    type="button"
+                    aria-label={`Jump to ${st.shortLabel}`}
+                    onClick={() => focusAndOpenStation(st.id, true)}
+                    style={{
+                      transform: isHovered
+                        ? "rotateY(6deg) translateX(6px) scale(1.05)"
+                        : isFacing
+                        ? "rotateY(12deg) translateX(4px) scale(1.02)"
+                        : "rotateY(22deg) rotateX(1deg)",
+                      transformOrigin: "left center",
+                    }}
+                    className={`w-[120px] h-[66px] rounded-[10px] border backdrop-blur-xl text-left flex flex-col overflow-hidden cursor-pointer transition-all duration-200 shadow-[0_14px_30px_rgba(0,0,0,0.72)] ${
+                      isFacing
+                        ? "border-[#00F59B]/80 bg-[#071824]/95 shadow-[0_12px_28px_rgba(0,245,155,0.22)]"
+                        : isOpen
+                        ? "border-[#38BDF8]/60 bg-[#071420]/92"
+                        : "border-[#94C5E8]/26 bg-[#06111B]/86 hover:border-[#00F59B]/65"
+                    }`}
+                  >
+                    {/* Mini Window Header Bar */}
+                    <div className="px-2 py-1 border-b border-white/10 bg-[#030A11]/85 flex items-center justify-between gap-1 shrink-0">
+                      <span className="text-[9.5px] font-semibold text-[#EBF4FA] truncate">
+                        {st.shortLabel}
+                      </span>
+                      {isOpen && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B] shrink-0 shadow-[0_0_6px_#00F59B]" />
+                      )}
+                    </div>
+
+                    {/* Live Miniature Preview Content */}
+                    <div className="flex-1 px-2 py-1 flex flex-col justify-center gap-0.5 overflow-hidden">
+                      {st.id === "globe" && (
+                        <>
+                          <svg viewBox="0 0 88 18" className="w-full h-4 block">
+                            <path
+                              d="M10,14 Q44,1 78,12"
+                              fill="none"
+                              stroke="#00F59B"
+                              strokeWidth="1.4"
+                              strokeDasharray="3 2"
+                            />
+                            <circle cx="10" cy="14" r="2.3" fill="#38BDF8" />
+                            <circle cx="78" cy="12" r="2.5" fill="#00F59B" />
+                          </svg>
+                          <div className="pl-4 font-mono-code text-[8.5px] font-semibold text-[#BAE6FD] truncate">
+                            {stats.routeLabel}
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "blueprint" && (
+                        <>
+                          <div className="flex items-center gap-1">
+                            <span className="h-2 w-6 rounded-[2px] border border-[#38BDF8]/70 bg-[#38BDF8]/20" />
+                            <span className="h-2.5 w-7 rounded-[2px] border border-[#00F59B]/75 bg-[#00F59B]/20" />
+                            <span className="h-2 w-5 rounded-[2px] border border-[#F59E0B]/65 bg-[#F59E0B]/20" />
+                          </div>
+                          <div className="pl-4 font-mono-code text-[8.5px] text-[#90A8BC] truncate">
+                            {stats.partCount} parts · {stats.productName}
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "multichain" && (
+                        <>
+                          <svg viewBox="0 0 88 20" className="w-full h-4 block">
+                            <line x1="16" y1="6" x2="44" y2="10" stroke="#F87171" strokeWidth="1" opacity="0.7" />
+                            <line x1="16" y1="15" x2="44" y2="10" stroke="#F59E0B" strokeWidth="1" opacity="0.7" />
+                            <line x1="44" y1="10" x2="74" y2="10" stroke="#00F59B" strokeWidth="1.2" />
+                            <rect x="6" y="3" width="14" height="5" rx="1.5" fill="#7F1D1D" stroke="#F87171" strokeWidth="0.7" />
+                            <rect x="6" y="12" width="14" height="5" rx="1.5" fill="#78350F" stroke="#F59E0B" strokeWidth="0.7" />
+                            <rect x="36" y="7" width="16" height="6" rx="1.5" fill="#0C3554" stroke="#38BDF8" strokeWidth="0.8" />
+                            <rect x="68" y="7" width="14" height="6" rx="1.5" fill="#064E3B" stroke="#00F59B" strokeWidth="0.8" />
+                          </svg>
+                          <div className="pl-4 font-mono-code text-[8.5px] text-[#6EE7B7] truncate">
+                            5-tier chain
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "graph" && (
+                        <>
+                          <svg viewBox="0 0 88 20" className="w-full h-4 block">
+                            <ellipse cx="44" cy="10" rx="28" ry="7.5" fill="none" stroke="#38BDF8" strokeWidth="0.8" opacity="0.45" />
+                            <ellipse cx="44" cy="10" rx="16" ry="4.5" fill="none" stroke="#00F59B" strokeWidth="0.8" opacity="0.65" />
+                            <circle cx="44" cy="10" r="3" fill="#00F59B" />
+                            <circle cx="19" cy="9" r="1.8" fill="#F87171" />
+                            <circle cx="67" cy="12" r="1.8" fill="#38BDF8" />
+                            <circle cx="54" cy="5" r="1.6" fill="#F59E0B" />
+                          </svg>
+                          <div className="pl-4 font-mono-code text-[8.5px] text-[#BAE6FD] truncate">
+                            {stats.nodeCount} nodes
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "analytics" && (
+                        <>
+                          <div className="flex items-end gap-1 h-4 pl-4">
+                            <span className="w-2.5 h-2 rounded-t bg-[#38BDF8]/75" />
+                            <span className="w-2.5 h-3.5 rounded-t bg-[#00F59B]/85" />
+                            <span className="w-2.5 h-2.5 rounded-t bg-[#F59E0B]/80" />
+                            <span className="w-2.5 h-4 rounded-t bg-[#F87171]/80" />
+                            <span className="w-2.5 h-3 rounded-t bg-[#38BDF8]/75" />
+                          </div>
+                          <div className="pl-4 font-mono-code text-[8.5px] text-[#FCD34D] truncate">
+                            {stats.activeRules} rules · {stats.liveRecalls} alerts
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "chat" && (
+                        <>
+                          <div className="grid gap-1">
+                            <div className="h-1.5 w-14 rounded-full bg-[#00F59B]/40 ml-auto" />
+                            <div className="h-1.5 w-14 rounded-full bg-[#94C5E8]/35 ml-4" />
+                          </div>
+                          <div className="pl-4 text-[8.5px] font-medium text-[#C2D6E6] truncate">
+                            {stats.productName}
+                          </div>
+                        </>
+                      )}
+
+                      {st.id === "projects" && (
+                        <>
+                          <div className="grid gap-1 pl-4">
+                            <div className="h-1.5 w-16 rounded bg-[#38BDF8]/35" />
+                            <div className="h-1.5 w-12 rounded bg-[#94C5E8]/28" />
+                          </div>
+                          <div className="pl-4 font-mono-code text-[8.5px] text-[#93C5FD] truncate">
+                            {liveData.sessions.length} saved
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  {/* Overlapping Bottom-Left App Icon Badge (macOS Stage Manager Style) */}
+                  <div
+                    className={`pointer-events-none absolute left-0.5 bottom-0 z-10 h-6 w-6 rounded-[7px] border bg-gradient-to-br backdrop-blur-md shadow-[0_6px_14px_rgba(0,0,0,0.8)] flex items-center justify-center transition-transform duration-200 ${badgeGrad} ${
+                      isHovered || isFacing ? "scale-110" : ""
+                    }`}
+                  >
+                    {st.id === "globe" && <Globe size={12} />}
+                    {st.id === "blueprint" && <Box size={12} />}
+                    {st.id === "multichain" && <GitBranch size={12} />}
+                    {st.id === "graph" && <Network size={12} />}
+                    {st.id === "analytics" && <Activity size={12} />}
+                    {st.id === "chat" && <MessageSquare size={12} />}
+                    {st.id === "projects" && <FolderOpen size={12} />}
+                  </div>
+
+                  {/* Quick Hover Close Button for Open Screens */}
+                  {isOpen && (
+                    <button
+                      type="button"
+                      aria-label={`Close ${st.shortLabel} from rail`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        collapseStation(st.id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 absolute right-0 -top-1 z-20 h-4 w-4 rounded-full border border-[#F87171]/60 bg-[#2B0C10]/95 text-[#FECACA] hover:bg-[#7F1D1D] flex items-center justify-center cursor-pointer transition-opacity shadow-md"
+                    >
+                      <X size={9} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+      ) : (
+        <button
+          type="button"
+          data-vr-compass="true"
+          aria-label="Show screen switcher"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setStageRailOpen(true)}
+          className="fixed left-2 top-1/2 -translate-y-1/2 z-[65] hidden sm:flex flex-col items-center gap-1.5 px-1.5 py-2.5 rounded-[10px] border border-[#94C5E8]/28 bg-[#06121C]/92 backdrop-blur-xl text-[#7DD3FC] hover:text-[#00F59B] hover:border-[#00F59B]/60 cursor-pointer shadow-[0_12px_30px_rgba(0,0,0,0.8)] transition-colors"
+        >
+          <ChevronRight size={13} />
+          <span className="text-[9px] font-semibold [writing-mode:vertical-rl] rotate-180 tracking-wider">
+            Screens
+          </span>
+        </button>
+      )}
+
       {/* Draggable Country Hub Strip Inside 360° VR (Drop Directly Onto Blueprint Parts, 2D Multi-Chain, or Globe) */}
       {hubTrayOpen && (
         <div
@@ -1247,32 +1491,32 @@ export function VRRoom360({
       {/* Bottom 360° VR Compass, Flight Depth, Draggable Hubs & Easy Close Controls */}
       <div
         data-vr-compass="true"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] border border-[#94C5E8]/26 bg-[#061018]/96 backdrop-blur-xl px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.88)]"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] w-max max-w-[96vw] rounded-[12px] border border-[#94C5E8]/26 bg-[#061018]/96 backdrop-blur-xl px-2.5 py-1.5 flex items-center gap-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.88)]"
       >
-        <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[#94C5E8]/20 shrink-0">
-          <Compass size={14} className="text-[#00F59B]" />
+        <div className="inline-flex items-center gap-1 pr-1.5 border-r border-[#94C5E8]/20 shrink-0">
+          <Compass size={13} className="text-[#00F59B]" />
           <span
             ref={headingElRef}
-            className="font-mono-code text-xs font-semibold text-[#EBF4FA] w-8 text-center"
+            className="font-mono-code text-[11px] font-semibold text-[#EBF4FA] w-8 text-center"
           >
             0°
           </span>
           <span
             ref={depthElRef}
-            className="font-mono-code text-[10px] text-[#7DD3FC] hidden md:inline w-10 text-right"
+            className="font-mono-code text-[10px] text-[#7DD3FC] hidden lg:inline w-9 text-right"
           >
             0.0m
           </span>
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           {STATIONS.map((st) => {
             const open = expandedStations.has(st.id);
             const active = facingStation === st.id;
             return (
               <div
                 key={st.id}
-                className={`rounded-[7px] text-[11px] font-semibold whitespace-nowrap transition-colors inline-flex items-center ${
+                className={`rounded-[7px] text-[10.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center shrink-0 ${
                   active
                     ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
                     : open
@@ -1289,7 +1533,7 @@ export function VRRoom360({
                       focusAndOpenStation(st.id, true);
                     }
                   }}
-                  className="px-2 py-1 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-1.5 py-1 inline-flex items-center gap-1 cursor-pointer"
                 >
                   {open && (
                     <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
@@ -1304,9 +1548,9 @@ export function VRRoom360({
                       e.stopPropagation();
                       collapseStation(st.id);
                     }}
-                    className="pr-1.5 pl-0.5 py-1 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
+                    className="pr-1 pl-0.5 py-1 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
                   >
-                    <X size={11} />
+                    <X size={10} />
                   </button>
                 )}
               </div>

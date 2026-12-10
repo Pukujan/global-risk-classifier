@@ -345,9 +345,10 @@ export function VRBlueprintHologram({
   const components = supplyChain?.components ?? [];
   const isLoadingBlueprint = loading && components.length === 0;
   const inferredIsEbike = /\b(e-?bike|ebike|bicycle|scooter)\b/i.test(productName);
-  const isSolarAgri = /\b(solar|harvester|combine|tractor|agri|farm|irrigation|sprayer)\b/i.test(
-    productName
-  );
+  const isSolarAgri =
+    /\b(solar|harvester|combine|tractor|agri|farm|irrigation|sprayer)\b/i.test(
+      productName
+    ) && !/\b(gene|biotech|lab|genomic|sequenc|diagnostic)\b/i.test(productName);
   const preset =
     supplyChain?.modelPreset ?? (inferredIsEbike ? "ebike" : "procedural");
 

@@ -1837,11 +1837,13 @@ app.post("/api/chat/stream", async (req, res) => {
       (s) => !JURISDICTION_ATLAS.find((j) => j.id === s.id)?.reviewedChecklist
     );
 
-  // Send immediate inferred context so the UI feels instant
+  // Send immediate inferred context so the UI updates product, route & all 3D stations right away!
   sendEvent("meta", {
     roleStops: preliminaryBaseline.roleStops,
     effectiveProducts,
     normalizedStops,
+    productsInferred,
+    stopsInferred,
   });
 
   let liveSnippets: ColdStartSnippet[] = [];
@@ -1923,21 +1925,49 @@ app.post("/api/chat/stream", async (req, res) => {
   let finalProducts = effectiveProducts;
   let finalProductsInferred = productsInferred;
 
-  if (parsedDirectives.directive.product && !finalProductsInferred) {
+  // Always promote LLM-extracted product or first A2UI concept when user asked about a non-ebike topic
+  const questionMentionsEbike = /\b(e-?bike|ebike|bicycle|micromobility|scooter)\b/i.test(
+    question
+  );
+  if (parsedDirectives.directive.product) {
     const cleanName = parsedDirectives.directive.product;
-    if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
-      finalProducts = [
-        {
-          id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-          name: cleanName,
-          type: "custom",
-          isStandalone: true,
-          salesChannel: facts.salesChannel,
-        },
-      ];
-      finalProductsInferred = true;
+    if (
+      !finalProductsInferred ||
+      (finalProducts[0]?.type === "ebike" && !questionMentionsEbike)
+    ) {
+      if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
+        finalProducts = [
+          {
+            id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            name: cleanName,
+            type: "custom",
+            isStandalone: true,
+            salesChannel: facts.salesChannel,
+          },
+        ];
+        finalProductsInferred = true;
+      }
     }
+  } else if (
+    !finalProductsInferred &&
+    !questionMentionsEbike &&
+    finalProducts[0]?.type === "ebike" &&
+    parsedDirectives.choices.length > 0 &&
+    parsedDirectives.choices[0].productName
+  ) {
+    const cleanName = parsedDirectives.choices[0].productName;
+    finalProducts = [
+      {
+        id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name: cleanName,
+        type: "custom",
+        isStandalone: true,
+        salesChannel: facts.salesChannel,
+      },
+    ];
+    finalProductsInferred = true;
   }
+
   if (
     parsedDirectives.directive.stops &&
     parsedDirectives.directive.stops.length >= 1 &&
@@ -2001,41 +2031,8 @@ app.post("/api/chat/stream", async (req, res) => {
     ok: Boolean(parsedDirectives.cleanText),
   });
 
-  if (sessionId) {
-    const now = new Date().toISOString();
-    await storage.addMessage({
-      id: `msg_${Date.now()}_u`,
-      sessionId,
-      role: "user",
-      kind: "text",
-      content: question,
-      createdAt: now,
-    });
-    await storage.addMessage({
-      id: `msg_${Date.now() + 1}_a`,
-      sessionId,
-      role: "assistant",
-      kind: "text",
-      content: answer,
-      createdAt: new Date().toISOString(),
-    });
-    const existingSession = await storage.getSession(sessionId);
-    if (existingSession) {
-      const genericTitle = /^(new guide|complete e-bike|untitled session)$/i.test(
-        existingSession.title.trim()
-      );
-      const cleanTitle =
-        question.length > 54 ? `${question.slice(0, 51).trim()}...` : question;
-      await storage.saveSession({
-        ...existingSession,
-        title: genericTitle ? cleanTitle : existingSession.title,
-        selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
-        selectedLocations: finalNormalizedStops.map((s) => s.id),
-        updatedAt: new Date().toISOString(),
-      });
-    }
-  }
-
+  // Flush the final complete payload to the client IMMEDIATELY before background OctoDB persistence
+  // so slow or flaky storage calls can NEVER block or drop product/route UI updates!
   sendEvent("complete", {
     answer,
     visual: finalBaseline.visual,
@@ -2054,6 +2051,47 @@ app.post("/api/chat/stream", async (req, res) => {
     uiActions,
   });
   res.end();
+
+  if (sessionId) {
+    void (async () => {
+      try {
+        const now = new Date().toISOString();
+        await storage.addMessage({
+          id: `msg_${Date.now()}_u`,
+          sessionId,
+          role: "user",
+          kind: "text",
+          content: question,
+          createdAt: now,
+        });
+        await storage.addMessage({
+          id: `msg_${Date.now() + 1}_a`,
+          sessionId,
+          role: "assistant",
+          kind: "text",
+          content: answer,
+          createdAt: new Date().toISOString(),
+        });
+        const existingSession = await storage.getSession(sessionId);
+        if (existingSession) {
+          const genericTitle = /^(new guide|complete e-bike|untitled session)$/i.test(
+            existingSession.title.trim()
+          );
+          const cleanTitle =
+            question.length > 54 ? `${question.slice(0, 51).trim()}...` : question;
+          await storage.saveSession({
+            ...existingSession,
+            title: genericTitle ? cleanTitle : existingSession.title,
+            selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
+            selectedLocations: finalNormalizedStops.map((s) => s.id),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Non-fatal background persistence failure
+      }
+    })();
+  }
 });
 
 app.post("/api/supply-chain/analyze", async (req, res) => {
@@ -2772,14 +2810,25 @@ app.get("/api/analytics/summary", async (_req, res) => {
   });
 });
 
-// Serve built frontend in production
+// Serve built frontend in production (never cache index.html so Refresh always loads the newest build!)
 const distDir = path.resolve(process.cwd(), "dist");
-app.use(express.static(distDir));
+app.use(
+  express.static(distDir, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    },
+  })
+);
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api")) {
     next();
     return;
   }
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.sendFile(path.join(distDir, "index.html"), (err) => {
     if (err) next();
   });

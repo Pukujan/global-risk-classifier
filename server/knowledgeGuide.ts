@@ -212,8 +212,29 @@ export function inferProductsFromQuestion(
 
   // Catch custom unseen products & industrial equipment cleanly so any user query works end-to-end
   if (
-    /\b(agricultur\w*|farm(?:ing)?|agritech|agri-?tech)\b/.test(q) &&
-    /\b(machinery|equipment|machines?|tractors?|harvesters?|drones?|irrigation|tech(?:nology)?|supply chain|tools?|systems?)\b/.test(
+    /\b(gene\s*tech\w*|genomic\w*|biotech\w*|bio-?lab|crispr|laboratory|lab\s+supplies)\b/.test(
+      q
+    )
+  ) {
+    const label = /\bagricultur|\bfarm|\bseed|\bcrop/.test(q)
+      ? "Agri-Biotech & Gene Lab Systems"
+      : "Biotech & Gene Lab Equipment";
+    return {
+      products: [
+        {
+          id: `prod-custom-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: label,
+          type: "custom",
+          isStandalone: true,
+          salesChannel,
+        },
+      ],
+      inferred: true,
+    };
+  }
+
+  if (
+    /\b(agricultur\w*|farm(?:ing)?|agritech|agri-?tech|precision\s+farm\w*|harvest\w*|crop)\b/.test(
       q
     )
   ) {
@@ -221,6 +242,10 @@ export function inferProductsFromQuestion(
       ? "Agricultural Drones"
       : /\birrigation\b/.test(q)
       ? "Smart Irrigation Systems"
+      : /\bharvester\b/.test(q)
+      ? "Solar-Electric Harvesters"
+      : /\bcold[- ]?chain|storage\b/.test(q)
+      ? "Agri Cold-Chain Systems"
       : "Agricultural Machinery";
     return {
       products: [
@@ -237,7 +262,7 @@ export function inferProductsFromQuestion(
   }
 
   const customMatch = q.match(
-    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation)\b/
+    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
   );
   if (customMatch) {
     const label = customMatch[1]
@@ -418,7 +443,7 @@ export function inferStopsFromQuestion(
     const targetId = found[0].id;
     const alreadyInFallback = fallbackStops.some((s) => s.id === targetId);
     const looksLikeNewRouteIntent =
-      /\b(start|launch|import|export|ship|bring|sell|supply chain|business|machinery|build|manufacture|source|to|into)\b/.test(
+      /\b(start|launch|import|export|ship|bring|sell|supply chain|business|machinery|build|manufacture|source|to|into|in|gaps?|boost|recommend|market|agricultur\w*|farm\w*|lab|biotech|tech\w*|product|opportunit\w*|innovat\w*|strategy)\b/.test(
         q
       );
     if (!alreadyInFallback && looksLikeNewRouteIntent) {

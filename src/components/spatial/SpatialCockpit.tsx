@@ -214,6 +214,15 @@ export function SpatialCockpit({
       }
     };
 
+    let cueTimer = 0;
+    const emitTransientCue = (msg: string | null) => {
+      window.clearTimeout(cueTimer);
+      onEmitCue(msg);
+      if (msg) {
+        cueTimer = window.setTimeout(() => onEmitCue(null), 2000);
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -227,19 +236,19 @@ export function SpatialCockpit({
       const mod = e.ctrlKey || e.metaKey;
       if (overviewOpen) {
         if (mod) {
-          onEmitCue("Scroll = Fly in/out · Drag = Pan 3D");
+          emitTransientCue("Scroll = Fly in/out · Drag = Pan 3D");
         } else if (e.shiftKey) {
-          onEmitCue("Pan 3D space");
+          emitTransientCue("Pan 3D space");
         }
         return;
       }
 
       if (mod && e.shiftKey) {
-        onEmitCue("Tilt 3D");
+        emitTransientCue("Tilt 3D");
       } else if (e.shiftKey && !mod) {
-        onEmitCue("Pan 3D");
+        emitTransientCue("Pan 3D");
       } else if (mod) {
-        onEmitCue(
+        emitTransientCue(
           workspace === "blueprint"
             ? "Explode / Swipe view"
             : workspace === "graph"
@@ -252,13 +261,13 @@ export function SpatialCockpit({
     const onKeyUp = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod && !e.shiftKey) {
-        onEmitCue(null);
+        emitTransientCue(null);
       } else if (overviewOpen) {
-        onEmitCue(mod ? "Scroll = Fly in/out · Drag = Pan 3D" : "Pan 3D space");
+        emitTransientCue(mod ? "Scroll = Fly in/out · Drag = Pan 3D" : "Pan 3D space");
       } else if (e.shiftKey && !mod) {
-        onEmitCue("Pan 3D");
+        emitTransientCue("Pan 3D");
       } else if (mod && !e.shiftKey) {
-        onEmitCue(
+        emitTransientCue(
           workspace === "blueprint"
             ? "Explode / Swipe view"
             : workspace === "graph"
@@ -268,17 +277,22 @@ export function SpatialCockpit({
       }
     };
 
-    const onBlur = () => onEmitCue(null);
+    const clearCue = () => emitTransientCue(null);
 
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
+    window.addEventListener("blur", clearCue);
+    window.addEventListener("pointerdown", clearCue);
+    document.addEventListener("visibilitychange", clearCue);
     return () => {
+      window.clearTimeout(cueTimer);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("blur", clearCue);
+      window.removeEventListener("pointerdown", clearCue);
+      document.removeEventListener("visibilitychange", clearCue);
     };
   }, [
     workspace,

@@ -495,6 +495,13 @@ export function VRBlueprintDashboard({
   const components = data.supplyChain?.components ?? [];
   const steps = data.supplyChain?.assemblySteps ?? [];
 
+  useEffect(() => {
+    if (components.length === 0) return;
+    if (!expandedPart || !components.some((c) => c.id === expandedPart)) {
+      setExpandedPart(components[0].id);
+    }
+  }, [components, expandedPart]);
+
   return (
     <div
       onWheel={(e) => {
@@ -760,7 +767,7 @@ export function VRGraphDashboard({
     >
       <DashboardHeader
         icon={<Network size={14} />}
-        title="3D Supply Network"
+        title={`3D Supply Network · ${data.productName}`}
         accentCls="text-[#7DD3FC]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
@@ -769,15 +776,32 @@ export function VRGraphDashboard({
         onDragMove={onDragMove}
       />
 
-      <div className="pb-2 shrink-0 grid gap-1.5">
-        <VROrbitalGraphVisual
-          productName={data.productName}
-          supplyChain={data.supplyChain}
-          hubOverrides={data.hubOverrides}
-          layer={layer}
-          selectedNodeId={selectedGraphNode?.id ?? null}
-          onSelectNode={setSelectedGraphNode}
-        />
+      {data.supplyChainLoading && comps.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
+          <div className="relative h-12 w-12 flex items-center justify-center">
+            <div className="absolute inset-0 rounded-full border-2 border-[#38BDF8]/25 border-t-[#00F59B] animate-spin" />
+            <div className="h-6 w-6 rounded-full border border-[#00F59B]/50 bg-[#00F59B]/10 animate-pulse" />
+          </div>
+          <div className="grid gap-1">
+            <span className="text-xs font-semibold text-[#EBF4FA]">
+              Building supply network for {data.productName}...
+            </span>
+            <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+              Mapping parts, raw materials &amp; global hubs
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="pb-2 shrink-0 grid gap-1.5">
+            <VROrbitalGraphVisual
+              productName={data.productName}
+              supplyChain={data.supplyChain}
+              hubOverrides={data.hubOverrides}
+              layer={layer}
+              selectedNodeId={selectedGraphNode?.id ?? null}
+              onSelectNode={setSelectedGraphNode}
+            />
         {selectedGraphNode && (
           <div className="rounded-[7px] border border-[#00F59B]/40 bg-[#081A24] px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -870,6 +894,8 @@ export function VRGraphDashboard({
             />
           ))}
       </div>
+        </>
+      )}
     </div>
   );
 }
