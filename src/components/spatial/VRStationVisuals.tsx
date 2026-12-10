@@ -328,6 +328,7 @@ export function VRGlobeRouteMap({
    ============================================================================ */
 export function VRBlueprintHologram({
   productName,
+  hasProduct = true,
   supplyChain,
   loading = false,
   hubOverrides,
@@ -335,6 +336,7 @@ export function VRBlueprintHologram({
   onSelectPart,
 }: {
   productName: string;
+  hasProduct?: boolean;
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
   hubOverrides: Record<string, ComponentHubOverride>;
@@ -355,7 +357,20 @@ export function VRBlueprintHologram({
   const activePart =
     components.find((c) => c.id === selectedPartId) ?? components[0] ?? null;
 
-  if (isLoadingBlueprint || components.length === 0) {
+  if (!hasProduct) {
+    return (
+      <div className="relative rounded-[9px] border border-[#94C5E8]/24 bg-[#030A11] overflow-hidden shrink-0 h-[176px] flex flex-col items-center justify-center gap-2 px-4 text-center">
+        <span className="text-xs font-semibold text-[#EBF4FA]">
+          No active product yet
+        </span>
+        <span className="text-[11px] text-[#90A8BC] max-w-[300px]">
+          Ask Research Chat about any product to generate its live 3D parts breakdown and sourcing hubs.
+        </span>
+      </div>
+    );
+  }
+
+  if (isLoadingBlueprint) {
     return (
       <div className="relative rounded-[9px] border border-[#38BDF8]/30 bg-[#030A11] overflow-hidden shrink-0 h-[196px] flex flex-col items-center justify-center gap-3 px-4 text-center">
         <div className="relative h-14 w-14 flex items-center justify-center">
@@ -364,12 +379,26 @@ export function VRBlueprintHologram({
         </div>
         <div className="grid gap-1">
           <span className="text-xs font-semibold text-[#EBF4FA]">
-            Loading blueprint for {productName}...
+            Loading live blueprint for {productName}...
           </span>
           <span className="font-mono-code text-[10px] text-[#7DD3FC]">
-            Mapping sub-assemblies, sourcing hubs &amp; tariffs
+            Generating real sub-assemblies, sourcing hubs &amp; tariffs
           </span>
         </div>
+      </div>
+    );
+  }
+
+  if (components.length === 0) {
+    return (
+      <div className="relative rounded-[9px] border border-[#F59E0B]/32 bg-[#030A11] overflow-hidden shrink-0 h-[176px] flex flex-col items-center justify-center gap-2 px-4 text-center">
+        <span className="text-xs font-semibold text-[#FDE68A]">
+          Live blueprint unavailable for {productName}
+        </span>
+        <span className="text-[11px] text-[#90A8BC] max-w-[320px]">
+          {supplyChain?.errorMessage ||
+            "Live supply-chain model could not be reached right now — no placeholder parts shown."}
+        </span>
       </div>
     );
   }

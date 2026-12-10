@@ -808,6 +808,31 @@ export function GraphWorkspace({
           className={graphViewMode === "3d" ? "w-full h-full" : "hidden"}
         />
 
+        {(!supplyChain || supplyChain.components.length === 0) && routeStops.length === 0 && (
+          <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-[2px] flex items-center justify-center z-20 px-4">
+            <div className="max-w-md rounded-[12px] spatial-glass border border-[#38BDF8]/30 p-5 text-center grid gap-3 justify-items-center">
+              <div className="text-sm font-semibold text-[#EBF4FA]">
+                No active supply network yet
+              </div>
+              <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
+                Ask Research Chat about any product or pick an Example in the top bar to map its real parts, raw materials, and manufacturing hubs.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  onAskAboutNode(
+                    "What are the agriculture gaps in India for machinery or gene lab supplies?"
+                  )
+                }
+                className="px-3.5 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare size={13} />
+                <span>Start with Research Chat</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {graphViewMode === "2d" && (
           <div className="absolute inset-0 pt-16 pb-14 px-3 lg:px-[132px]">
             <MultiChain2DGraph

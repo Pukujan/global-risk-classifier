@@ -59,6 +59,8 @@ export interface SupplyChainAnalysis {
   productCategory: string;
   modelPreset: "ebike" | "semiconductor" | "procedural";
   generatedLive: boolean;
+  unavailable?: boolean;
+  errorMessage?: string;
   upstreamRequired: boolean;
   components: ComponentOriginItem[];
   assemblySteps: AssemblyStepItem[];
@@ -473,11 +475,25 @@ export function analyzeSupplyChain(params: {
   stops: RouteStop[];
 }): SupplyChainAnalysis {
   const primary = params.products[0];
-  const key = (primary?.name ?? "").trim().toLowerCase();
+  if (!primary) {
+    return {
+      productCategory: "",
+      modelPreset: "procedural",
+      generatedLive: false,
+      unavailable: true,
+      errorMessage: "No product selected yet.",
+      upstreamRequired: false,
+      components: [],
+      assemblySteps: [],
+      hubComparisons: [],
+      recommendedSummary: "",
+    };
+  }
+  const key = primary.name.trim().toLowerCase();
   const cached = dynamicCache.get(key);
   if (cached) return cached;
 
-  if (primary?.type === "semiconductor") {
+  if (primary.type === "semiconductor") {
     return {
       productCategory: primary.name,
       modelPreset: "semiconductor",
@@ -491,141 +507,25 @@ export function analyzeSupplyChain(params: {
     };
   }
 
-  if (primary?.type === "custom") {
-    const label = primary.name;
+  if (primary.type === "custom") {
+    // NEVER fabricate fake lithium-battery or e-bike parts for custom products.
+    // Custom products MUST be generated live by analyzeSupplyChainDynamic().
     return {
-      productCategory: label,
+      productCategory: primary.name,
       modelPreset: "procedural",
       generatedLive: false,
+      unavailable: true,
+      errorMessage: `Live engineering supply-chain breakdown for ${primary.name} requires the live AI model.`,
       upstreamRequired: true,
-      components: [
-        {
-          id: "part-chassis",
-          component: `${label} Structural Chassis`,
-          shape: "frame",
-          shareNote: "Primary structural housing & mechanical frame",
-          whereToSource: "Taichung (Taiwan), Ho Chi Minh City (Vietnam), Monterrey (Mexico)",
-          primaryOriginId: "vn",
-          primaryOriginName: "Vietnam",
-          alternateOriginId: "mx",
-          alternateOriginName: "Taiwan / Mexico",
-          primaryTariffPct: 10,
-          alternateTariffPct: 4,
-          primaryTransitDays: 22,
-          alternateTransitDays: 6,
-          primaryCostTier: "Lower molding cost",
-          alternateCostTier: "+8% cost, faster US truck",
-          differenceSummary:
-            "Mexico trims U.S. transit from ~22 days to ~6 days and qualifies for ~4% USMCA duties, while Vietnam keeps tooling and labor costs lower.",
-          tariffNote: "Avoids China Section 301 when formed and finished in Vietnam or Mexico",
-          logisticsNote: "Standard containerized freight; 18–24 days ocean or 5–7 days land from Mexico",
-          rawMaterials: [
-            { name: "Carbon Composite / 6061 Aluminum", origin: "Taiwan / Japan", originId: "tw", riskLevel: "medium" },
-            { name: "Precision Molded Polymers & Seals", origin: "Vietnam / Taiwan", originId: "vn", riskLevel: "low" },
-          ],
-        },
-        {
-          id: "part-electronics",
-          component: "Main Control Board & Sensors",
-          shape: "plate",
-          shareNote: "Embedded compute, RF transceiver & sensor array",
-          whereToSource: "Hsinchu (Taiwan), Penang (Malaysia), Shenzhen (China)",
-          primaryOriginId: "tw",
-          primaryOriginName: "Taiwan",
-          alternateOriginId: "my",
-          alternateOriginName: "Malaysia / South Korea",
-          primaryTariffPct: 4,
-          alternateTariffPct: 3,
-          primaryTransitDays: 5,
-          alternateTransitDays: 6,
-          primaryCostTier: "Tight silicon ecosystem",
-          alternateCostTier: "-8% SMT assembly cost",
-          differenceSummary:
-            "Malaysia lowers board assembly overhead with similar low U.S. tariffs, while Taiwan keeps design engineering closer to silicon suppliers.",
-          tariffNote: "Low MFN duties from Taiwan/Malaysia; FCC & export screening applies",
-          logisticsNote: "Air freight recommended for high-value SMT boards (4–6 days)",
-          rawMaterials: [
-            { name: "Microcontrollers & RF Chips", origin: "Taiwan / South Korea", originId: "tw", riskLevel: "high" },
-            { name: "Multi-Layer PCB & Passives", origin: "Taiwan / Japan", originId: "jp", riskLevel: "medium" },
-          ],
-        },
-        {
-          id: "part-power",
-          component: "Power Pack & Actuation Module",
-          shape: "cylinder",
-          shareNote: "High-density power cells, BMS & drive actuators",
-          whereToSource: "Shenzhen (China), Cheonan (South Korea), Osaka (Japan)",
-          primaryOriginId: "kr",
-          primaryOriginName: "South Korea",
-          alternateOriginId: "jp",
-          alternateOriginName: "Japan / China",
-          primaryTariffPct: 4,
-          alternateTariffPct: 4,
-          primaryTransitDays: 18,
-          alternateTransitDays: 17,
-          primaryCostTier: "Balanced duty & cost",
-          alternateCostTier: "+5% Japan / -15% China",
-          differenceSummary:
-            "Korea and Japan both stay clear of China's ~25% battery tariff; China lowers ex-factory pack prices but adds steeper U.S. customs exposure.",
-          tariffNote: "Korea/Japan cells avoid ~25% China Section 301 battery tariffs",
-          logisticsNote: "UN 38.3 hazmat testing mandatory for lithium cells in transit",
-          rawMaterials: [
-            { name: "Lithium Cells & Cathode Material", origin: "South Korea / China", originId: "kr", riskLevel: "high" },
-            { name: "Neodymium Magnets & Copper Windings", origin: "China / Japan", originId: "cn", riskLevel: "high" },
-          ],
-        },
-      ],
-      assemblySteps: [
-        {
-          step: 1,
-          title: `Component fabrication & SMT board testing for ${label}`,
-          locationId: "tw",
-          locationName: "Taiwan / Malaysia",
-          partId: "part-electronics",
-          typicalLeadTime: "2–3 weeks",
-          detail: "Control boards, sensors, and power modules undergo functional test and firmware burn-in prior to kitting.",
-          keyChecks: [
-            "Automated optical inspection and in-circuit electrical testing",
-            "Firmware flashing and wireless/sensor calibration checks",
-          ],
-          whyThisHub: "Taiwan and Malaysia pair dense electronics suppliers with clean U.S. tariff treatment.",
-        },
-        {
-          step: 2,
-          title: "Structural housing & sub-assembly integration",
-          locationId: "vn",
-          locationName: "Vietnam / Mexico",
-          partId: "part-chassis",
-          typicalLeadTime: "1–2 weeks",
-          detail: "Mechanical chassis, actuators, and wiring harnesses are assembled and sealed to IP environmental ratings.",
-          keyChecks: [
-            "Mechanical fit, fastener torque, and vibration durability verification",
-            "Ingress protection (dust/water sealing) and thermal dissipation check",
-          ],
-          whyThisHub: "Vietnam and Mexico offer competitive enclosure tooling and sub-assembly outside China Section 301 duties.",
-        },
-        {
-          step: 3,
-          title: "Final QA, compliance labeling & export packing",
-          locationId: "vn",
-          locationName: "Vietnam / Mexico",
-          partId: "part-power",
-          typicalLeadTime: "5–7 days",
-          detail: "Finished units pass electrical safety, RF/FCC, and shipping safety sign-off before entering target markets.",
-          keyChecks: [
-            "End-of-line functional burn-in and safety certification marking check",
-            "Battery transport paperwork (UN 38.3) and destination customs packing",
-          ],
-          whyThisHub: "Finalizing assembly in Vietnam or Mexico keeps country-of-origin clean and trims shipping time into North America.",
-        },
-      ],
-      hubComparisons: EBIKE_HUBS,
-      recommendedSummary: `Source control electronics from Taiwan/Malaysia and power cells from Korea/Japan, with final assembly of ${label} in Vietnam or Mexico to minimize U.S. duties and transit time.`,
+      components: [],
+      assemblySteps: [],
+      hubComparisons: [],
+      recommendedSummary: "",
     };
   }
 
   return {
-    productCategory: primary?.name ?? "Complete E-bike",
+    productCategory: primary.name,
     modelPreset: "ebike",
     generatedLive: false,
     upstreamRequired: true,
@@ -857,12 +757,14 @@ export async function analyzeSupplyChainDynamic(params: {
         productCategory: primary.name,
         modelPreset: "procedural",
         generatedLive: true,
+        unavailable: false,
         upstreamRequired: true,
         components,
-        assemblySteps: assemblySteps.length > 0 ? assemblySteps : base.assemblySteps,
-        hubComparisons: hubComparisons.length > 0 ? hubComparisons : base.hubComparisons,
+        assemblySteps,
+        hubComparisons,
         recommendedSummary:
-          String(parsed.recommendedSummary ?? "").trim() || base.recommendedSummary,
+          String(parsed.recommendedSummary ?? "").trim() ||
+          `Live component sourcing and assembly breakdown for ${primary.name}.`,
       };
       dynamicCache.set(cacheKey, generated);
       return generated;

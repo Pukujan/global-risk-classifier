@@ -476,46 +476,118 @@ export function InlineRouteGlobeCard({
 
 export function ReadyPromptBar({
   primaryProductType,
+  productName,
+  hasRoute = false,
   busyQuery,
   onAskChip,
 }: {
-  primaryProductType: ProductSpec["type"];
+  primaryProductType: ProductSpec["type"] | null;
+  productName?: string | null;
+  hasRoute?: boolean;
   busyQuery?: boolean;
   onAskChip: (kind: "llm" | "upcoming", label: string) => void;
 }) {
+  // Blank / fresh guide state: strictly industry-neutral starter prompts (ZERO hardcoded e-bike/UL 2849!)
+  if (!primaryProductType) {
+    const starterChips = [
+      {
+        label: "Agri-biotech & gene lab in India",
+        prompt:
+          "What are the agriculture gaps in India and what supply chain works best for precision machinery or gene technology lab supplies?",
+      },
+      {
+        label: "AI compute chips · Taiwan → USA",
+        prompt:
+          "Compare sourcing silicon chips from Taiwan and assembling AI compute hardware for the U.S. market, including export controls and tariffs.",
+      },
+      {
+        label: "Solar harvesters · Vietnam → EU",
+        prompt:
+          "Break down the parts, tariffs, and regulations to assemble solar-electric agricultural harvesters in Vietnam and sell in Europe.",
+      },
+      {
+        label: "Compare global manufacturing hubs",
+        prompt:
+          "Compare Vietnam, Mexico, India, and Taiwan as manufacturing hubs for electronics and industrial equipment.",
+      },
+    ];
+
+    return (
+      <div className="grid gap-2.5 fade-slide-in">
+        <div className="text-xs text-[#90A8BC]">
+          Start a fresh research thread — ask about any product, supply chain, or country:
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {starterChips.map((chip, idx) => (
+            <button
+              key={chip.label}
+              type="button"
+              disabled={busyQuery}
+              onClick={() => onAskChip("llm", chip.prompt)}
+              className={`px-3 py-1.5 rounded-[8px] border text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45 ${
+                idx === 0
+                  ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24"
+                  : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#EBF4FA] hover:border-[#38BDF8]/60"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const isMobility =
+    primaryProductType === "ebike" ||
+    primaryProductType === "replacement_battery" ||
+    primaryProductType === "charger";
+  const shortProd = productName?.trim() || "my product";
+
   const explainLabel =
     primaryProductType === "semiconductor"
       ? "Explain export controls"
-      : "Explain UL 2849";
+      : isMobility
+      ? "Explain UL 2849"
+      : "Key standards & duties";
   const explainPrompt =
     primaryProductType === "semiconductor"
-      ? "Explain how semiconductor export controls work on my route in plain English"
-      : "Explain UL 2849 in plain English";
+      ? `Explain how semiconductor export controls work for ${shortProd} on my route in plain English`
+      : isMobility
+      ? "Explain UL 2849 in plain English"
+      : `Explain the key safety standards, customs certifications, and tariffs for ${shortProd} on my route`;
 
   return (
     <div className="flex flex-wrap items-center gap-2 fade-slide-in">
+      {hasRoute && (
+        <Button
+          type="button"
+          variant="brand"
+          size="sm"
+          disabled={busyQuery}
+          onClick={() =>
+            onAskChip(
+              "llm",
+              `Walk me through what rules apply for ${shortProd} at each stop on my route`
+            )
+          }
+        >
+          <span>Route rules</span>
+        </Button>
+      )}
       <Button
         type="button"
-        variant="brand"
+        variant={hasRoute ? "secondary" : "brand"}
         size="sm"
         disabled={busyQuery}
         onClick={() =>
           onAskChip(
             "llm",
-            "Walk me through what rules apply at each stop on my route"
+            `Compare manufacturing hubs and tariffs for ${shortProd}`
           )
         }
       >
-        <span>Route board</span>
-      </Button>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={busyQuery}
-        onClick={() => onAskChip("llm", "Compare my stops side by side")}
-      >
-        <span>Compare</span>
+        <span>Compare hubs</span>
       </Button>
       <Button
         type="button"
@@ -532,20 +604,25 @@ export function ReadyPromptBar({
         size="sm"
         disabled={busyQuery}
         onClick={() =>
-          onAskChip("llm", "What changes if I sell wholesale instead of online?")
+          onAskChip(
+            "llm",
+            `What changes if I sell ${shortProd} wholesale (B2B) instead of direct online?`
+          )
         }
       >
         <span>Online vs B2B</span>
       </Button>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={busyQuery}
-        onClick={() => onAskChip("upcoming", "Any upcoming laws?")}
-      >
-        <span>Upcoming</span>
-      </Button>
+      {hasRoute && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busyQuery}
+          onClick={() => onAskChip("upcoming", "Any upcoming laws?")}
+        >
+          <span>Upcoming</span>
+        </Button>
+      )}
     </div>
   );
 }

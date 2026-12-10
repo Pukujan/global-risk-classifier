@@ -58,6 +58,7 @@ export interface VRChatTurnPreview {
 
 export interface VRLiveDashboardData {
   productName: string;
+  hasProduct: boolean;
   routeLabel: string;
   routeStops: RouteStop[];
   byId: Map<string, JurisdictionSummary>;
@@ -170,6 +171,7 @@ function DashboardHeader({
   accentCls,
   autoScroll,
   onToggleAutoScroll,
+  headerExtra,
   onCollapse,
   onFullScreen,
   onDragMove,
@@ -179,6 +181,7 @@ function DashboardHeader({
   accentCls: string;
   autoScroll?: boolean;
   onToggleAutoScroll?: () => void;
+  headerExtra?: React.ReactNode;
   onCollapse: () => void;
   onFullScreen?: () => void;
   onDragMove?: VRHeaderDragHandler;
@@ -227,6 +230,7 @@ function DashboardHeader({
         <span className="truncate">{title}</span>
       </div>
       <div className="flex items-center gap-1 shrink-0">
+        {headerExtra}
         {onToggleAutoScroll && (
           <button
             type="button"
@@ -529,7 +533,7 @@ export function VRBlueprintDashboard({
     >
       <DashboardHeader
         icon={<Box size={14} />}
-        title={`Blueprint · ${data.productName}`}
+        title={data.hasProduct ? `Blueprint · ${data.productName}` : "Blueprint · New guide"}
         accentCls="text-[#38BDF8]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
@@ -541,6 +545,7 @@ export function VRBlueprintDashboard({
       <div className="pb-2 shrink-0">
         <VRBlueprintHologram
           productName={data.productName}
+          hasProduct={data.hasProduct}
           supplyChain={data.supplyChain}
           loading={Boolean(data.supplyChainLoading)}
           hubOverrides={data.hubOverrides}
@@ -582,7 +587,20 @@ export function VRBlueprintDashboard({
         {...autoBind}
         className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
       >
-        {(data.supplyChainLoading || (tab === "parts" ? components.length === 0 : steps.length === 0)) ? (
+        {!data.hasProduct ? (
+          <div className="rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B]/75 px-3 py-5 text-center grid gap-2 justify-items-center">
+            <span className="text-xs text-[#90A8BC]">
+              Ask Research Chat about any product to populate live parts and assembly steps.
+            </span>
+            <button
+              type="button"
+              onClick={() => callbacks.onFocusStation("chat")}
+              className="px-3 py-1 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] text-[11px] font-semibold cursor-pointer hover:bg-[#00F59B]/24"
+            >
+              Open Research Chat
+            </button>
+          </div>
+        ) : data.supplyChainLoading && components.length === 0 ? (
           <div className="rounded-[9px] border border-[#38BDF8]/24 bg-[#04080B]/75 p-3 grid gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-[#7DD3FC]">
               <span className="h-2 w-2 rounded-full bg-[#00F59B] animate-ping" />
@@ -767,7 +785,7 @@ export function VRGraphDashboard({
     >
       <DashboardHeader
         icon={<Network size={14} />}
-        title={`3D Supply Network · ${data.productName}`}
+        title={data.hasProduct ? `3D Supply Network · ${data.productName}` : "3D Supply Network"}
         accentCls="text-[#7DD3FC]"
         autoScroll={autoScroll}
         onToggleAutoScroll={() => setAutoScroll((v) => !v)}
@@ -776,7 +794,23 @@ export function VRGraphDashboard({
         onDragMove={onDragMove}
       />
 
-      {data.supplyChainLoading && comps.length === 0 ? (
+      {!data.hasProduct ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-2.5 px-4 text-center">
+          <span className="text-xs font-semibold text-[#EBF4FA]">
+            No active supply network yet
+          </span>
+          <span className="text-[11px] text-[#90A8BC] max-w-[300px]">
+            Start in Research Chat with any product or market to build its real parts and hub network.
+          </span>
+          <button
+            type="button"
+            onClick={() => callbacks.onFocusStation("chat")}
+            className="px-3 py-1 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] text-[11px] font-semibold cursor-pointer hover:bg-[#00F59B]/24"
+          >
+            Open Research Chat
+          </button>
+        </div>
+      ) : data.supplyChainLoading && comps.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
           <div className="relative h-12 w-12 flex items-center justify-center">
             <div className="absolute inset-0 rounded-full border-2 border-[#38BDF8]/25 border-t-[#00F59B] animate-spin" />
@@ -1127,10 +1161,25 @@ export function VRChatDashboard({
     >
       <DashboardHeader
         icon={<MessageSquare size={14} />}
-        title={`Research Chat · ${data.productName}`}
+        title={data.hasProduct ? `Research Chat · ${data.productName}` : "Research Chat · New guide"}
         accentCls="text-[#00F59B]"
         autoScroll={autoFollow}
         onToggleAutoScroll={() => setAutoFollow((v) => !v)}
+        headerExtra={
+          <button
+            type="button"
+            aria-label="New research chat"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              callbacks.onStartNewGuide();
+            }}
+            className="px-2 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            <Plus size={10} />
+            <span>New</span>
+          </button>
+        }
         onFullScreen={() => callbacks.onEnterFocusPanel("chat")}
         onCollapse={onCollapse}
         onDragMove={onDragMove}
@@ -1143,13 +1192,13 @@ export function VRChatDashboard({
         {data.followUps.length === 0 ? (
           <div className="rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/70 p-3 grid gap-2">
             <span className="text-xs font-semibold text-[#EBF4FA]">
-              Prompts
+              Start researching any product or market
             </span>
             <div className="flex flex-wrap gap-1.5">
               {[
-                "Compare manufacturing hubs for my product",
-                "Explain rules across my active route",
-                "Recommend innovative agricultural machinery for India",
+                "What are the agriculture gaps in India for machinery or gene lab supplies?",
+                "Compare sourcing Taiwan silicon chips & hardware for the USA",
+                "Solar-electric agricultural harvesters: Vietnam assembly for EU",
               ].map((q) => (
                 <button
                   key={q}
@@ -1371,28 +1420,46 @@ export function VRMultiChainDashboard({
     >
       <DashboardHeader
         icon={<GitBranch size={14} />}
-        title={`2D Multi-Chain Flow · ${data.productName}`}
+        title={data.hasProduct ? `2D Multi-Chain Flow · ${data.productName}` : "2D Multi-Chain Flow"}
         accentCls="text-[#00F59B]"
         onFullScreen={() => callbacks.onEnterFullScreen("graph", "2d")}
         onCollapse={onCollapse}
         onDragMove={onDragMove}
       />
       <div className="flex-1 min-h-0">
-        <MultiChain2DGraph
-          supplyChain={data.supplyChain}
-          routeStops={data.routeStops}
-          byId={data.byId}
-          metricsById={data.metricsById}
-          hubOverrides={data.hubOverrides}
-          compact
-          onLocateOrigin={() => callbacks.onFocusStation("globe")}
-          onSelectNodeAsk={(q) => {
-            callbacks.onFocusStation("chat");
-            callbacks.onAskQuestion(q);
-          }}
-          onOverridePartHub={callbacks.onOverridePartHub}
-          onDropHubOnRoute={callbacks.onAddHubWithRole}
-        />
+        {!data.hasProduct ? (
+          <div className="h-full flex flex-col items-center justify-center gap-2.5 px-4 text-center rounded-[9px] border border-[#94C5E8]/20 bg-[#04080B]/75">
+            <span className="text-xs font-semibold text-[#EBF4FA]">
+              No active supply chain yet
+            </span>
+            <span className="text-[11px] text-[#90A8BC] max-w-[300px]">
+              Ask Research Chat about any product and destination to map its full 5-tier multi-chain flow.
+            </span>
+            <button
+              type="button"
+              onClick={() => callbacks.onFocusStation("chat")}
+              className="px-3 py-1 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] text-[11px] font-semibold cursor-pointer hover:bg-[#00F59B]/24"
+            >
+              Open Research Chat
+            </button>
+          </div>
+        ) : (
+          <MultiChain2DGraph
+            supplyChain={data.supplyChain}
+            routeStops={data.routeStops}
+            byId={data.byId}
+            metricsById={data.metricsById}
+            hubOverrides={data.hubOverrides}
+            compact
+            onLocateOrigin={() => callbacks.onFocusStation("globe")}
+            onSelectNodeAsk={(q) => {
+              callbacks.onFocusStation("chat");
+              callbacks.onAskQuestion(q);
+            }}
+            onOverridePartHub={callbacks.onOverridePartHub}
+            onDropHubOnRoute={callbacks.onAddHubWithRole}
+          />
+        )}
       </div>
     </div>
   );

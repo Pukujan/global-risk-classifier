@@ -262,7 +262,7 @@ export function inferProductsFromQuestion(
   }
 
   const customMatch = q.match(
-    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
+    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|cold[- ]?chain vaccine freezers?|vaccine freezers?|desalination units?|marine desalination|surgical robotics?|surgical robots?|coffee roasters?|thermal cyclers?|sequencing reagents?|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
   );
   if (customMatch) {
     const label = customMatch[1]
@@ -478,8 +478,12 @@ export function inferStopsFromQuestion(
   return { stops: fallbackStops, inferred: false };
 }
 
-export function normalizeRouteStops(raw: unknown): RouteStop[] {
+export function normalizeRouteStops(
+  raw: unknown,
+  options?: { allowEmpty?: boolean }
+): RouteStop[] {
   if (!Array.isArray(raw) || raw.length === 0) {
+    if (options?.allowEmpty) return [];
     return [
       { id: "cn", role: "origin" },
       { id: "nyc", role: "sell" },
@@ -509,7 +513,8 @@ export function normalizeRouteStops(raw: unknown): RouteStop[] {
       if (id) out.push({ id, role });
     }
   });
-  return out.length > 0 ? out : [{ id: "nyc", role: "sell" }];
+  if (out.length > 0) return out;
+  return options?.allowEmpty ? [] : [{ id: "nyc", role: "sell" }];
 }
 
 function isBatteryOrMobility(products: ProductSpec[]): boolean {

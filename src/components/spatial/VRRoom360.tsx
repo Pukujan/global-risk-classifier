@@ -1306,7 +1306,7 @@ export function VRRoom360({
                             <circle cx="78" cy="12" r="2.5" fill="#00F59B" />
                           </svg>
                           <div className="pl-4 font-mono-code text-[8.5px] font-semibold text-[#BAE6FD] truncate">
-                            {stats.routeLabel}
+                            {stats.stopCount > 0 ? stats.routeLabel : "No route yet"}
                           </div>
                         </>
                       )}
@@ -1319,7 +1319,9 @@ export function VRRoom360({
                             <span className="h-2 w-5 rounded-[2px] border border-[#F59E0B]/65 bg-[#F59E0B]/20" />
                           </div>
                           <div className="pl-4 font-mono-code text-[8.5px] text-[#90A8BC] truncate">
-                            {stats.partCount} parts · {stats.productName}
+                            {liveData.hasProduct
+                              ? `${stats.partCount} parts · ${stats.productName}`
+                              : "No product yet"}
                           </div>
                         </>
                       )}

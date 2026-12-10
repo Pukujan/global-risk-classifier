@@ -6,7 +6,12 @@ import {
 import { SEED_REGULATORY_RECORDS } from "../../server/seedPipeline.js";
 import { validateAgainstLivingOntology } from "../../ontology/validator.js";
 import { storage } from "../../server/storage.js";
-import { octoClient } from "../../server/octoClient.js";
+import { octoClient, getOctoConfig } from "../../server/octoClient.js";
+import {
+  inferProductsFromQuestion,
+  inferStopsFromQuestion,
+} from "../../server/knowledgeGuide.js";
+import { analyzeSupplyChainDynamic } from "../../server/supplyChainEngine.js";
 import type { CertificateRecord, ClarifyingFacts, ProductSpec } from "../../server/types.js";
 
 const HOLDOUT_FACTS: ClarifyingFacts = {
@@ -214,4 +219,104 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
       });
     }
   });
+
+  it("H7: Unseen CRISPR gene sequencing reagents & thermal cyclers in India never falls back to E-bike or NYC", () => {
+    const q = "I want to supply CRISPR thermal cyclers and gene lab equipment in India";
+    const prod = inferProductsFromQuestion(q, []);
+    const route = inferStopsFromQuestion(q, []);
+
+    expect(prod.inferred).toBe(true);
+    expect(prod.products[0].type).toBe("custom");
+    expect(prod.products[0].name).not.toMatch(/e-?bike/i);
+    expect(route.inferred).toBe(true);
+    expect(route.stops.some((s) => s.id === "in")).toBe(true);
+    expect(route.stops.some((s) => s.id === "nyc")).toBe(false);
+  });
+
+  it("H8: Unseen marine desalination units for UAE infers custom product & UAE destination cleanly", () => {
+    const q = "Best supply chain to manufacture marine desalination units for the UAE";
+    const prod = inferProductsFromQuestion(q, []);
+    const route = inferStopsFromQuestion(q, []);
+
+    expect(prod.inferred).toBe(true);
+    expect(prod.products[0].type).toBe("custom");
+    expect(prod.products[0].name.toLowerCase()).toContain("desalination");
+    expect(route.inferred).toBe(true);
+    expect(route.stops.some((s) => s.id === "ae")).toBe(true);
+  });
+
+  it("H9: Unseen surgical robotics in Germany infers custom product & Germany market cleanly", () => {
+    const q = "What rules and tariffs apply to building surgical robotics for Germany?";
+    const prod = inferProductsFromQuestion(q, []);
+    const route = inferStopsFromQuestion(q, []);
+
+    expect(prod.inferred).toBe(true);
+    expect(prod.products[0].type).toBe("custom");
+    expect(prod.products[0].name.toLowerCase()).toContain("surgical");
+    expect(route.inferred).toBe(true);
+    expect(route.stops.some((s) => s.id === "de")).toBe(true);
+  });
+
+  it("H10: Unseen industrial coffee roasters in Mexico infers custom product & Mexico market cleanly", () => {
+    const q = "Can we assemble industrial coffee roasters in Mexico for export?";
+    const prod = inferProductsFromQuestion(q, []);
+    const route = inferStopsFromQuestion(q, []);
+
+    expect(prod.inferred).toBe(true);
+    expect(prod.products[0].type).toBe("custom");
+    expect(prod.products[0].name.toLowerCase()).toContain("coffee roaster");
+    expect(route.inferred).toBe(true);
+    expect(route.stops.some((s) => s.id === "mx")).toBe(true);
+  });
+
+  it("H11: Live supply-chain generation for Agri-Biotech & Gene Lab Systems produces real domain parts (zero fake lithium battery parts)", async () => {
+    const cfg = getOctoConfig();
+    if (!cfg.vaultItemMistral) return;
+
+    const result = await analyzeSupplyChainDynamic({
+      products: [
+        {
+          id: "prod-holdout-agri-gene",
+          name: "Agri-Biotech & Gene Lab Systems",
+          type: "custom",
+          isStandalone: true,
+          salesChannel: "b2b",
+        },
+      ],
+      stops: [
+        { id: "cn", role: "origin" },
+        { id: "in", role: "sell" },
+      ],
+      callLlm: async (messages) => {
+        const lease = await octoClient.leaseVaultKey(cfg.vaultItemMistral!);
+        if (!lease?.rawSecret) return "";
+        const resp = await fetch(`${cfg.baseUrl}/api/vault/proxy`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${lease.rawSecret}`,
+            "Content-Type": "application/json",
+            "x-octo-target": "https://api.mistral.ai/v1/chat/completions",
+          },
+          body: JSON.stringify({
+            model: "mistral-small-latest",
+            messages,
+            temperature: 0.2,
+            max_tokens: 3200,
+            response_format: { type: "json_object" },
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!resp.ok) return "";
+        const json = (await resp.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        return json.choices?.[0]?.message?.content?.trim() ?? "";
+      },
+    });
+
+    expect(result.generatedLive).toBe(true);
+    expect(result.unavailable).toBe(false);
+    expect(result.components.length).toBeGreaterThanOrEqual(2);
+    expect(result.components.some((c) => /Lithium-Ion Battery Pack|Power Pack & Actuation/i.test(c.component))).toBe(false);
+  }, 25000);
 });

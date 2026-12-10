@@ -896,8 +896,45 @@ export function BlueprintWorkspace({
 
         {loading && (
           <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-sm flex items-center justify-center z-20">
-            <div className="rounded-[10px] spatial-glass px-4 py-3 text-xs font-semibold text-[#00F59B]">
-              Generating blueprint...
+            <div className="rounded-[10px] spatial-glass px-4 py-3 text-xs font-semibold text-[#00F59B] flex items-center gap-2.5">
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-[#00F59B]/30 border-t-[#00F59B] animate-spin" />
+              <span>Generating live blueprint &amp; parts...</span>
+            </div>
+          </div>
+        )}
+
+        {!loading && (!supplyChain || supplyChain.components.length === 0) && (
+          <div className="absolute inset-0 bg-[#04080B]/65 backdrop-blur-[2px] flex items-center justify-center z-20 px-4">
+            <div className="max-w-md rounded-[12px] spatial-glass border border-[#38BDF8]/30 p-5 text-center grid gap-3 justify-items-center">
+              <div className="text-sm font-semibold text-[#EBF4FA]">
+                {supplyChain?.unavailable
+                  ? `Live blueprint unavailable for ${supplyChain.productCategory}`
+                  : "No active product yet"}
+              </div>
+              <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
+                {supplyChain?.unavailable
+                  ? supplyChain.errorMessage ||
+                    "The live supply-chain model could not be reached right now — no placeholder parts are shown."
+                  : "Ask Research Chat about any product (or pick an Example in the top bar) to generate its real 3D parts breakdown, raw materials, and sourcing hubs."}
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  onAskAboutPart(
+                    supplyChain?.productCategory
+                      ? `Break down the physical parts, raw materials, and sourcing hubs for ${supplyChain.productCategory}`
+                      : "What are the agriculture gaps in India for machinery or gene lab supplies?"
+                  )
+                }
+                className="px-3.5 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare size={13} />
+                <span>
+                  {supplyChain?.unavailable
+                    ? "Research in Chat"
+                    : "Start with Research Chat"}
+                </span>
+              </button>
             </div>
           </div>
         )}

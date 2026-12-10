@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useMachine } from "@xstate/react";
+import {
+  pathToSpatialView,
+  spatialViewToPath,
+  type AppRoutePath,
+} from "./router.js";
 import {
   Activity,
   ArrowUp,
@@ -243,11 +249,7 @@ const WORKSPACE_TABS: Array<{
 
 function normalizeSavedLocations(locs: string[]): RouteStop[] {
   if (!locs || locs.length === 0) {
-    return [
-      { id: "cn", role: "origin" },
-      { id: "sg", role: "transit" },
-      { id: "nyc", role: "sell" },
-    ];
+    return [];
   }
   if (locs.length === 1) return [{ id: locs[0], role: "sell" }];
   return dedupeStops(
@@ -350,17 +352,24 @@ function normalizeAlternativesResponse(
 
 export default function App() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const urlSessionId = useRouterState({
+    select: (s) => (s.location.search as { session?: string })?.session ?? null,
+  });
+  const { workspace, overviewOpen } = pathToSpatialView(pathname);
+
   const [machineState, send] = useMachine(appMachine);
   const {
-    workspace,
-    overviewOpen,
     activePanel,
     panelSide,
     mobileEdge,
     chatFullscreen,
     overlay,
+    activeSessionId,
     selectedProducts,
     routeStops,
+    hubOverrides,
     previewStops,
     focusLocationId,
     selectedLocationId,
@@ -369,12 +378,46 @@ export default function App() {
     walkIndex,
     walkPlaying,
     walkMuted,
+    requestSeq,
   } = machineState.context;
+
+  const goToWorkspace = (ws: SpatialWorkspace) => {
+    setVrFocusRequest(null);
+    send({ type: "SWITCH_WORKSPACE", workspace: ws });
+    void navigate({
+      to: spatialViewToPath(ws, false),
+      search: (prev) => prev,
+    });
+  };
+
+  const setVrOverview = (open: boolean) => {
+    if (!open) setVrFocusRequest(null);
+    send({ type: "SET_OVERVIEW", open });
+    void navigate({
+      to: open ? "/vr" : spatialViewToPath(workspace, false),
+      search: (prev) => prev,
+    });
+  };
+
+  const locateOnGlobe = (locationId: string) => {
+    send({ type: "LOCATE_ON_GLOBE", locationId });
+    if (pathname !== "/") {
+      void navigate({ to: "/", search: (prev) => prev });
+    }
+  };
+
+  const syncUrlSession = (sid: string | null) => {
+    const targetPath = spatialViewToPath(workspace, overviewOpen) as AppRoutePath;
+    void navigate({
+      to: targetPath,
+      search: sid ? { session: sid } : {},
+      replace: true,
+    });
+  };
 
   const [isCompact, setIsCompact] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
   const [locationQuestion, setLocationQuestion] = useState("");
   const [askInput, setAskInput] = useState("");
@@ -393,9 +436,6 @@ export default function App() {
   const [expandedLocRuleId, setExpandedLocRuleId] = useState<string | null>(
     null
   );
-  const [hubOverrides, setHubOverrides] = useState<
-    Record<string, ComponentHubOverride>
-  >({});
   const [activeDragHub, setActiveDragHub] = useState<SpatialHubPreset | null>(
     null
   );
@@ -419,6 +459,9 @@ export default function App() {
 
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeStreamAbortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(requestSeq);
+  requestSeqRef.current = requestSeq;
   const outsideDownRef = useRef<{
     x: number;
     y: number;
@@ -427,6 +470,7 @@ export default function App() {
   const activePanelRef = useRef(activePanel);
   activePanelRef.current = activePanel;
   const lastPanelOpenAtRef = useRef<number>(0);
+  const hydratedUrlSessionRef = useRef<string | null>(null);
 
   const sourcesModalOpen = overlay === "ontology";
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
@@ -469,13 +513,16 @@ export default function App() {
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
   });
 
-  const supplyChainQuery = useQuery<SupplyChainAnalysis>({
+  const supplyChainQuery = useQuery<SupplyChainAnalysis | null>({
     queryKey: [
       "supply-chain",
+      activeSessionId ?? "unsaved",
       selectedProducts.map((p) => `${p.type}:${p.name}`).join(","),
       routeStops.map((s) => `${s.id}:${s.role}`).join(","),
     ],
+    enabled: selectedProducts.length > 0,
     queryFn: async () => {
+      if (selectedProducts.length === 0) return null;
       const res = await fetch("/api/supply-chain/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -485,7 +532,11 @@ export default function App() {
           facts,
         }),
       });
-      return res.json();
+      const json = (await res.json()) as
+        | (SupplyChainAnalysis & { empty?: boolean })
+        | { empty?: boolean; supplyChain?: null };
+      if (!json || ("empty" in json && json.empty)) return null;
+      return json as SupplyChainAnalysis;
     },
   });
 
@@ -511,7 +562,8 @@ export default function App() {
       return (await res.json()) as { session: ChatSession };
     },
     onSuccess: (data) => {
-      setActiveSessionId(data.session.id);
+      send({ type: "SET_SESSION_ID", sessionId: data.session.id });
+      syncUrlSession(data.session.id);
       queryClient.invalidateQueries({ queryKey: ["sessions"] });
     },
   });
@@ -519,6 +571,19 @@ export default function App() {
   const atlas = locationsQuery.data?.atlas ?? [];
   const sessions = sessionsQuery.data?.sessions ?? [];
   const locationMetrics = locationMetricsQuery.data?.locations ?? [];
+
+  // Hydrate `?session=<id>` from URL once on initial load / browser refresh
+  useEffect(() => {
+    if (!urlSessionId || hydratedUrlSessionRef.current === urlSessionId) return;
+    if (activeSessionId === urlSessionId) {
+      hydratedUrlSessionRef.current = urlSessionId;
+      return;
+    }
+    const found = sessions.find((s) => s.id === urlSessionId);
+    if (!found) return;
+    hydratedUrlSessionRef.current = urlSessionId;
+    void handleOpenSavedSession(found);
+  }, [urlSessionId, sessions, activeSessionId]);
 
   const selectableAtlas = useMemo(
     () => atlas.filter((j) => !["nys", "us", "eu"].includes(j.id)),
@@ -530,19 +595,23 @@ export default function App() {
     [locationMetrics]
   );
 
-  // Keyboard shortcuts: Esc unwinds layers, 1-4 switch Virtual Desktops
+  // Keyboard shortcuts: Esc unwinds layers, 1-4 switch multi-page routes
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (overviewOpen) {
+          setVrOverview(false);
+          return;
+        }
         if (!sourcesModalOpen) send({ type: "ESC" });
         return;
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "1") send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
-      if (e.key === "2") send({ type: "SWITCH_WORKSPACE", workspace: "blueprint" });
-      if (e.key === "3") send({ type: "SWITCH_WORKSPACE", workspace: "graph" });
-      if (e.key === "4") send({ type: "SWITCH_WORKSPACE", workspace: "analytics" });
+      if (e.key === "1") goToWorkspace("globe");
+      if (e.key === "2") goToWorkspace("blueprint");
+      if (e.key === "3") goToWorkspace("graph");
+      if (e.key === "4") goToWorkspace("analytics");
       if (e.key === "g" || e.key === "G") {
         gyro.setEnabled((v) => !v);
       }
@@ -625,20 +694,13 @@ export default function App() {
     if (walkActive) send({ type: "STOP_WALK" });
   }, [routeKey, productsKey]);
 
-  useEffect(() => {
-    setHubOverrides({});
-  }, [productsKey]);
-
-  const effectiveProducts = useMemo(
-    () =>
-      selectedProducts.length > 0
-        ? selectedProducts
-        : [buildProductSpec(STARTER_PRODUCTS[0], facts.salesChannel)],
-    [selectedProducts, facts.salesChannel]
-  );
+  // Single source of truth: NEVER inject fake starter E-bike when selectedProducts is empty
+  const effectiveProducts = selectedProducts;
+  const hasProduct = selectedProducts.length > 0;
+  const activeProductName = selectedProducts[0]?.name ?? null;
 
   const routeTriggerLabel = useMemo(() => {
-    if (routeStops.length === 0) return "Route";
+    if (routeStops.length === 0) return "No route";
     return routeStops
       .map((s) => byId.get(s.id)?.code ?? s.id.toUpperCase())
       .join(" → ");
@@ -744,13 +806,16 @@ export default function App() {
   };
 
   const handleStartNewGuide = () => {
-    setActiveSessionId(null);
+    activeStreamAbortRef.current?.abort();
+    activeStreamAbortRef.current = null;
+    setBusyQuery(false);
     setFollowUps([]);
     setWalkStops([]);
-    setHubOverrides({});
     send({ type: "RESET_GUIDE" });
-    if (!overviewOpen) {
-      send({ type: "OPEN_CHAT", fullscreen: false });
+    syncUrlSession(null);
+    if (overviewOpen) {
+      requestVrStation("chat");
+    } else {
       window.setTimeout(() => {
         const el =
           document.getElementById("panel-ask-input") ??
@@ -820,26 +885,31 @@ export default function App() {
   };
 
   const handleOpenSavedSession = async (s: ChatSession) => {
-    setActiveSessionId(s.id);
-    setHubOverrides({});
+    activeStreamAbortRef.current?.abort();
+    activeStreamAbortRef.current = null;
+    setBusyQuery(false);
+
     const savedFacts = s.facts ?? DEFAULT_FACTS;
-    const initialSavedProduct = s.selectedProduct
-      ? s.selectedProduct
-      : buildProductSpec(STARTER_PRODUCTS[0], savedFacts.salesChannel);
+    const initialSavedProduct = s.selectedProduct ?? null;
     const titleFallback =
-      initialSavedProduct.type === "ebike"
+      !initialSavedProduct || initialSavedProduct.type === "ebike"
         ? inferProductFromSavedText(s.title, savedFacts.salesChannel)
         : null;
+    const initialProducts = titleFallback
+      ? [titleFallback]
+      : initialSavedProduct
+      ? [initialSavedProduct]
+      : [];
 
     send({
-      type: "SET_PRODUCTS",
-      products: [titleFallback ?? initialSavedProduct],
-    });
-    send({ type: "SET_FACTS", facts: savedFacts });
-    send({
-      type: "SET_ROUTE",
+      type: "OPEN_SESSION",
+      sessionId: s.id,
+      products: initialProducts,
       stops: normalizeSavedLocations(s.selectedLocations),
+      facts: savedFacts,
+      openChat: true,
     });
+    syncUrlSession(s.id);
 
     const r = await fetch(`/api/sessions/${s.id}`);
     const data = (await r.json()) as { messages?: ChatMessage[] };
@@ -849,9 +919,9 @@ export default function App() {
       .find((m) => m.role === "assistant");
     const lastUser = [...textMsgs].reverse().find((m) => m.role === "user");
 
-    // If an older saved session still had starter E-bike saved while the user's question was about another product, sync it cleanly
+    // If an older saved session still had starter E-bike or empty saved product while the user's question was about another product, sync it cleanly
     if (
-      initialSavedProduct.type === "ebike" &&
+      (!initialSavedProduct || initialSavedProduct.type === "ebike") &&
       !titleFallback &&
       lastUser?.content
     ) {
@@ -877,15 +947,13 @@ export default function App() {
       send({ type: "OPEN_CHAT" });
     } else {
       setFollowUps([]);
-      send({ type: "CLOSE_PANEL" });
     }
   };
 
   const handleDeleteSession = async (sessionId: string) => {
     await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
     if (activeSessionId === sessionId) {
-      setActiveSessionId(null);
-      setFollowUps([]);
+      handleStartNewGuide();
     }
     queryClient.invalidateQueries({ queryKey: ["sessions"] });
   };
@@ -924,6 +992,12 @@ export default function App() {
     overrideProducts?: ProductSpec[]
   ) => {
     if (busyQuery) return;
+    activeStreamAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeStreamAbortRef.current = controller;
+    const mySeq = requestSeqRef.current + 1;
+    send({ type: "START_RESEARCH" });
+
     setBusyQuery(true);
     lastPanelOpenAtRef.current = Date.now();
     if (overviewOpen) {
@@ -938,6 +1012,7 @@ export default function App() {
 
       if (kind === "upcoming") {
         const reports = await fetchAssessments(targetStops, activeProds);
+        if (controller.signal.aborted) return;
         setFollowUps((prev) => [
           ...prev.map((turn) => ({ ...turn, folded: true })),
           {
@@ -948,11 +1023,13 @@ export default function App() {
             folded: false,
           },
         ]);
+        send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
         scrollChatToBottom();
         return;
       }
 
       const sid = await ensureSessionId();
+      if (controller.signal.aborted) return;
       const cachedReports =
         [...followUps].reverse().find((t) => t.reports?.length)?.reports ?? [];
       const historyPayload = followUps.flatMap((t) => {
@@ -980,6 +1057,7 @@ export default function App() {
       const res = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           sessionId: sid,
           question: userText,
@@ -1024,6 +1102,7 @@ export default function App() {
           openVrRoom?: boolean;
         };
       }) => {
+        if (controller.signal.aborted) return;
         const nextStops =
           json.uiActions?.setStops ??
           (json.stopsInferred && json.normalizedStops
@@ -1045,18 +1124,25 @@ export default function App() {
           nextWorkspace ||
           nextVrRoom !== undefined
         ) {
-          if (nextProducts) {
-            setHubOverrides({});
-          }
           send({
             type: "APPLY_CHAT_ACTIONS",
+            requestSeq: mySeq,
             setStops: nextStops,
             setProducts: nextProducts,
             focusLocationId: nextFocus,
             switchWorkspace: nextWorkspace,
             openVrRoom: nextVrRoom,
           });
+          if (nextVrRoom === true) {
+            void navigate({ to: "/vr", search: (prev) => prev });
+          } else if (nextWorkspace) {
+            void navigate({
+              to: spatialViewToPath(nextWorkspace, false),
+              search: (prev) => prev,
+            });
+          }
         }
+        send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
         queryClient.invalidateQueries({ queryKey: ["sessions"] });
 
         setFollowUps((prev) =>
@@ -1082,6 +1168,7 @@ export default function App() {
       };
 
       const processEventBlock = (block: string) => {
+        if (controller.signal.aborted) return;
         const lines = block.split("\n");
         let evName = "message";
         let dataStr = "";
@@ -1109,11 +1196,9 @@ export default function App() {
                 ? (payload.effectiveProducts as ProductSpec[])
                 : undefined;
             if (metaStops || metaProducts) {
-              if (metaProducts) {
-                setHubOverrides({});
-              }
               send({
                 type: "APPLY_CHAT_ACTIONS",
+                requestSeq: mySeq,
                 setStops: metaStops,
                 setProducts: metaProducts,
               });
@@ -1137,7 +1222,7 @@ export default function App() {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || controller.signal.aborted) break;
         sseBuffer += decoder.decode(value, { stream: true });
         const parts = sseBuffer.split("\n\n");
         sseBuffer = parts.pop() ?? "";
@@ -1145,13 +1230,25 @@ export default function App() {
           if (part.trim()) processEventBlock(part);
         }
       }
-      if (sseBuffer.trim()) processEventBlock(sseBuffer);
+      if (!controller.signal.aborted && sseBuffer.trim()) {
+        processEventBlock(sseBuffer);
+      }
 
-      setFollowUps((prev) =>
-        prev.map((t) => (t.id === turnId && t.streaming ? { ...t, streaming: false } : t))
-      );
+      if (!controller.signal.aborted) {
+        send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
+        setFollowUps((prev) =>
+          prev.map((t) => (t.id === turnId && t.streaming ? { ...t, streaming: false } : t))
+        );
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
+      }
     } finally {
-      setBusyQuery(false);
+      if (activeStreamAbortRef.current === controller) {
+        activeStreamAbortRef.current = null;
+        setBusyQuery(false);
+      }
     }
   };
 
@@ -1216,10 +1313,10 @@ export default function App() {
   };
 
   const handleStartWalk = async () => {
-    if (walkLoading) return;
+    if (walkLoading || routeStops.length === 0) return;
     setWalkLoading(true);
     // Immediately switch to the 3D Globe so you watch the route prepare and fly stop-by-stop
-    send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
+    goToWorkspace("globe");
     send({ type: "CLOSE_PANEL" });
     send({ type: "FOCUS_LOCATION", locationId: routeStops[0]?.id ?? null });
     try {
@@ -1302,7 +1399,7 @@ export default function App() {
     await handleAsk("llm", `${selectedLoc.name.split(",")[0]}: ${q}`);
   };
 
-  const primaryType = effectiveProducts[0]?.type ?? "ebike";
+  const primaryType = effectiveProducts[0]?.type ?? null;
   const inRoute = selectedLoc
     ? routeStops.some((s) => s.id === selectedLoc.id)
     : false;
@@ -1312,7 +1409,7 @@ export default function App() {
 
   const handleOverridePartHub = (partId: string, hubId: string) => {
     const ov = buildHubOverride(hubId);
-    setHubOverrides((prev) => ({ ...prev, [partId]: ov }));
+    send({ type: "OVERRIDE_PART_HUB", partId, override: ov });
   };
 
   const handleDropHubOnRoute = (hubId: string, role: RouteStopRole) => {
@@ -1331,21 +1428,22 @@ export default function App() {
   };
 
   const cockpitStats = useMemo(() => {
-    const comps = supplyChainQuery.data?.components ?? [];
+    const comps = hasProduct ? supplyChainQuery.data?.components ?? [] : [];
     const matCount = comps.reduce(
       (sum, c) => sum + Math.min(2, c.rawMaterials.length),
       0
     );
     const latest = followUps[followUps.length - 1];
     return {
-      productName:
-        supplyChainQuery.data?.productCategory ??
-        effectiveProducts[0]?.name ??
-        "Product",
+      productName: hasProduct
+        ? supplyChainQuery.data?.productCategory || activeProductName || "Product"
+        : "New guide",
       routeLabel: routeTriggerLabel,
       stopCount: routeStops.length,
       partCount: comps.length,
-      nodeCount: 1 + comps.length + matCount + routeStops.length,
+      nodeCount: hasProduct
+        ? 1 + comps.length + matCount + routeStops.length
+        : routeStops.length,
       activeRules: complianceAnalyticsQuery.data?.totals.activeRules ?? 0,
       liveRecalls: complianceAnalyticsQuery.data?.totals.incidents ?? 0,
       upcomingCount: complianceAnalyticsQuery.data?.totals.upcoming ?? 0,
@@ -1353,8 +1451,9 @@ export default function App() {
         latest?.userText || "Ask about any product, materials, or trade route",
     };
   }, [
+    hasProduct,
+    activeProductName,
     supplyChainQuery.data,
-    effectiveProducts,
     routeTriggerLabel,
     routeStops.length,
     complianceAnalyticsQuery.data,
@@ -1367,12 +1466,14 @@ export default function App() {
   const vrLiveData: VRLiveDashboardData = useMemo(
     () => ({
       productName: cockpitStats.productName,
+      hasProduct,
       routeLabel: routeTriggerLabel,
       routeStops,
       byId,
       metricsById,
-      supplyChain: supplyChainQuery.data ?? null,
-      supplyChainLoading: supplyChainQuery.isLoading || supplyChainQuery.isFetching,
+      supplyChain: hasProduct ? supplyChainQuery.data ?? null : null,
+      supplyChainLoading:
+        hasProduct && (supplyChainQuery.isLoading || supplyChainQuery.isFetching),
       hubOverrides,
       analytics: complianceAnalyticsQuery.data ?? null,
       sessions,
@@ -1389,6 +1490,7 @@ export default function App() {
     }),
     [
       cockpitStats.productName,
+      hasProduct,
       routeTriggerLabel,
       routeStops,
       byId,
@@ -1413,10 +1515,10 @@ export default function App() {
           seq: (prev?.seq ?? 0) + 1,
         }));
       }
-      send({ type: "SWITCH_WORKSPACE", workspace: ws });
+      goToWorkspace(ws);
     },
     onEnterFocusPanel: (panel) => {
-      send({ type: "SET_OVERVIEW", open: false });
+      setVrOverview(false);
       if (panel === "chat") {
         send({ type: "OPEN_CHAT", fullscreen: true });
       } else {
@@ -1496,14 +1598,9 @@ export default function App() {
       stats={cockpitStats}
       vrLiveData={vrLiveData}
       vrCallbacks={vrCallbacks}
-      onSwitchWorkspace={(ws) =>
-        send({ type: "SWITCH_WORKSPACE", workspace: ws })
-      }
+      onSwitchWorkspace={(ws) => goToWorkspace(ws)}
       onOpenChat={() => send({ type: "OPEN_CHAT" })}
-      onSetOverview={(open) => {
-        if (!open) setVrFocusRequest(null);
-        send({ type: "SET_OVERVIEW", open });
-      }}
+      onSetOverview={(open) => setVrOverview(open)}
       onEmitCue={setGestureCue}
       stage={
         <>
@@ -1533,8 +1630,8 @@ export default function App() {
 
           {workspace === "blueprint" && (
             <BlueprintWorkspace
-              supplyChain={supplyChainQuery.data ?? null}
-              loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
+              supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
+              loading={hasProduct && supplyChainQuery.isFetching && !supplyChainQuery.data}
               isCompact={isCompact}
               paused={overviewOpen || chatFullscreen}
               gyroRef={gyro.gyroRef}
@@ -1544,9 +1641,7 @@ export default function App() {
               onOverridePartHub={handleOverridePartHub}
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
               externalPanelSide={panelSide}
-              onLocateOrigin={(id) =>
-                send({ type: "LOCATE_ON_GLOBE", locationId: id })
-              }
+              onLocateOrigin={(id) => locateOnGlobe(id)}
               onPreviewAlternateOrigin={(altOriginId) => {
                 const nonOriginStops = routeStops.filter(
                   (s) => s.role !== "origin" && s.id !== altOriginId
@@ -1558,6 +1653,9 @@ export default function App() {
                     : [{ id: "nyc", role: "sell" as const }]),
                 ];
                 send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
+                if (pathname !== "/") {
+                  void navigate({ to: "/", search: (prev) => prev });
+                }
               }}
               onAskAboutPart={(q) => handleAsk("llm", q)}
             />
@@ -1565,7 +1663,7 @@ export default function App() {
 
           {workspace === "graph" && (
             <GraphWorkspace
-              supplyChain={supplyChainQuery.data ?? null}
+              supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               routeStops={routeStops}
               previewStops={previewStops}
               byId={byId}
@@ -1581,9 +1679,7 @@ export default function App() {
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
               externalPanelSide={panelSide}
               preferredViewMode={graphViewRequest}
-              onLocateOrigin={(id) =>
-                send({ type: "LOCATE_ON_GLOBE", locationId: id })
-              }
+              onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskAboutNode={(q) => handleAsk("llm", q)}
             />
           )}
@@ -1591,11 +1687,9 @@ export default function App() {
           {workspace === "analytics" && (
             <AnalyticsWorkspace
               analytics={complianceAnalyticsQuery.data ?? null}
-              supplyChain={supplyChainQuery.data ?? null}
+              supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               locations={locationMetrics}
-              onLocateOrigin={(id) =>
-                send({ type: "LOCATE_ON_GLOBE", locationId: id })
-              }
+              onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskRule={(q) => handleAsk("llm", q)}
             />
           )}
@@ -1687,7 +1781,7 @@ export default function App() {
               type="button"
               aria-expanded={overlay === "route"}
               onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors min-w-0 max-w-[130px] lg:max-w-[180px] overflow-hidden ${
+              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 min-w-[82px] max-w-[160px] lg:max-w-[190px] overflow-hidden ${
                 overlay === "route"
                   ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
                   : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
@@ -1717,7 +1811,7 @@ export default function App() {
                     if (overviewOpen) {
                       requestVrStation(tab.id);
                     } else {
-                      send({ type: "SWITCH_WORKSPACE", workspace: tab.id });
+                      goToWorkspace(tab.id);
                     }
                   }}
                   className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
@@ -1736,7 +1830,7 @@ export default function App() {
               type="button"
               aria-label="3D VR Room Overview"
               aria-pressed={overviewOpen}
-              onClick={() => send({ type: "TOGGLE_OVERVIEW" })}
+              onClick={() => setVrOverview(!overviewOpen)}
               className={`h-8 px-2 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                 overviewOpen
                   ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/55"
@@ -1964,11 +2058,26 @@ export default function App() {
          ===================================================================== */}
       {!overviewOpen && activePanel === "chat" && (
         <SpatialPanelHost
-          title={`Research Chat — ${effectiveProducts[0]?.name ?? "Guide"}`}
+          title={
+            hasProduct
+              ? `Research Chat — ${activeProductName}`
+              : "Research Chat — New guide"
+          }
           icon={<MessageSquare size={15} />}
           placement={panelPlacement}
           fullscreen={chatFullscreen}
           canFullscreen
+          headerExtra={
+            <button
+              type="button"
+              aria-label="New research chat"
+              onClick={handleStartNewGuide}
+              className="h-8 px-2.5 rounded-[8px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Plus size={13} />
+              <span>New</span>
+            </button>
+          }
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
@@ -1989,6 +2098,8 @@ export default function App() {
               {followUps.length === 0 && !busyQuery && (
                 <ReadyPromptBar
                   primaryProductType={primaryType}
+                  productName={activeProductName}
+                  hasRoute={routeStops.length > 0}
                   busyQuery={busyQuery}
                   onAskChip={(kind, label) => handleAsk(kind, label)}
                 />
@@ -3056,7 +3167,7 @@ export default function App() {
                 analytics={analyticsQuery.data ?? null}
                 atlas={atlas}
                 onOpenGlobe={() => {
-                  send({ type: "SWITCH_WORKSPACE", workspace: "globe" });
+                  goToWorkspace("globe");
                   send({ type: "CLOSE_OVERLAY" });
                 }}
                 onStartNewChat={() => handleStartNewGuide()}

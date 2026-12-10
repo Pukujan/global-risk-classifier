@@ -128,9 +128,16 @@ function normalizeFactsInput(raw: unknown): ClarifyingFacts {
   };
 }
 
-function normalizeProductsInput(raw: unknown, salesChannel: ClarifyingFacts["salesChannel"]): ProductSpec[] {
+function normalizeProductsInput(
+  raw: unknown,
+  salesChannel: ClarifyingFacts["salesChannel"],
+  options?: { allowEmpty?: boolean }
+): ProductSpec[] {
   if (Array.isArray(raw) && raw.length > 0) {
     return raw as ProductSpec[];
+  }
+  if (options?.allowEmpty) {
+    return [];
   }
   return [
     {
@@ -1401,6 +1408,9 @@ async function ensureAssessedReports(params: {
   facts: ClarifyingFacts;
   cachedReports?: MarketAssessmentReport[];
 }): Promise<MarketAssessmentReport[]> {
+  if (params.stops.length === 0 || params.products.length === 0) {
+    return [];
+  }
   const effectiveIds = params.stops.map((s) => s.id);
   let reports = params.cachedReports ?? [];
   const coveredIds = new Set(reports.map((r) => r.jurisdictionId));
@@ -1656,9 +1666,11 @@ app.post("/api/chat/ask", async (req, res) => {
         })
       : baseline;
   const finalSupplyChain =
-    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
-      ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
-      : supplyChain;
+    finalProducts.length > 0
+      ? finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+        ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
+        : supplyChain
+      : null;
 
   const traceEndMs = Date.now();
   void octoClient.recordOtelSpan({
@@ -1783,7 +1795,7 @@ app.post("/api/chat/stream", async (req, res) => {
   const traceStartMs = Date.now();
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
-  const baseStops = normalizeRouteStops(req.body?.routeStops);
+  const baseStops = normalizeRouteStops(req.body?.routeStops, { allowEmpty: true });
   const { stops: normalizedStops, inferred: stopsInferred } =
     inferStopsFromQuestion(question, baseStops);
   const facts = normalizeFactsInput(req.body?.facts);
@@ -1811,7 +1823,9 @@ app.post("/api/chat/stream", async (req, res) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
-  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel, {
+    allowEmpty: true,
+  });
   const { products: effectiveProducts, inferred: productsInferred } =
     inferProductsFromQuestion(question, baseProducts, facts.salesChannel);
 
@@ -1868,10 +1882,13 @@ app.post("/api/chat/stream", async (req, res) => {
     : preliminaryBaseline;
 
   const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
-  const supplyChain = analyzeSupplyChain({
-    products: effectiveProducts,
-    stops: normalizedStops,
-  });
+  const supplyChain =
+    effectiveProducts.length > 0
+      ? analyzeSupplyChain({
+          products: effectiveProducts,
+          stops: normalizedStops,
+        })
+      : null;
 
   const overrideSummary = spatialState.hubOverrides
     ? Object.entries(spatialState.hubOverrides)
@@ -1881,12 +1898,14 @@ app.post("/api/chat/stream", async (req, res) => {
 
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
-    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.map((p) => p.name).join(", ")}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
+    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — infer directly from the user's question"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
     "",
     "Route stops and roles:",
-    routeRoleContext,
+    routeRoleContext || "None yet — infer countries/hubs directly from the user's question.",
     "",
-    `Upstream supply summary: ${supplyChain.recommendedSummary}`,
+    supplyChain?.recommendedSummary
+      ? `Upstream supply summary: ${supplyChain.recommendedSummary}`
+      : "",
     liveWebUsed
       ? `Live web snippets:\n${liveSnippets.map((s, i) => `${i + 1}. ${s.title} (${s.url}) — ${s.snippet}`).join("\n")}`
       : "",
@@ -1951,7 +1970,7 @@ app.post("/api/chat/stream", async (req, res) => {
   } else if (
     !finalProductsInferred &&
     !questionMentionsEbike &&
-    finalProducts[0]?.type === "ebike" &&
+    (finalProducts.length === 0 || finalProducts[0]?.type === "ebike") &&
     parsedDirectives.choices.length > 0 &&
     parsedDirectives.choices[0].productName
   ) {
@@ -1993,9 +2012,11 @@ app.post("/api/chat/stream", async (req, res) => {
         })
       : baseline;
   const finalSupplyChain =
-    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
-      ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
-      : supplyChain;
+    finalProducts.length > 0
+      ? finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+        ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
+        : supplyChain
+      : null;
 
   const uiActions: {
     setStops?: RouteStop[];
@@ -2096,55 +2117,87 @@ app.post("/api/chat/stream", async (req, res) => {
 
 app.post("/api/supply-chain/analyze", async (req, res) => {
   const facts = normalizeFactsInput(req.body?.facts);
-  const products = normalizeProductsInput(req.body?.products, facts.salesChannel);
-  const stops = normalizeRouteStops(req.body?.routeStops);
+  const products = normalizeProductsInput(req.body?.products, facts.salesChannel, {
+    allowEmpty: true,
+  });
+  const stops = normalizeRouteStops(req.body?.routeStops, { allowEmpty: true });
+
+  // Strict no-fake-data invariant: empty product list returns empty, never starter E-bike.
+  if (products.length === 0) {
+    res.json({ empty: true, supplyChain: null });
+    return;
+  }
+
   const result = await analyzeSupplyChainDynamic({
     products,
     stops,
     callLlm: async (messages) => {
       const cfg = getOctoConfig();
-      // Try fast primary InferHub model once, then immediately use Mistral so live Blueprint generation stays snappy
-      if (cfg.vaultItemInferHub) {
-        try {
-          const r = await octoClient.callViaVaultProxy<{
-            choices?: Array<{ message?: { content?: string } }>;
-          }>({
-            itemId: cfg.vaultItemInferHub,
-            targetUrl: "https://api.inferhub.dev/v1/chat/completions",
-            body: {
-              model: cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
-              messages,
-              temperature: 0.2,
-              max_tokens: 1200,
-            },
-            timeoutMs: 3500,
-          });
-          const content = r.data?.choices?.[0]?.message?.content?.trim();
-          if (r.ok && content) return content;
-        } catch {
-          // Fall through immediately to Mistral
-        }
-      }
+      const proxyUrl = `${cfg.baseUrl}/api/vault/proxy`;
+
+      // Primary reliable fast live JSON generator: Mistral via 15-day Vault working pass
       if (cfg.vaultItemMistral) {
         try {
-          const r = await octoClient.callViaVaultProxy<{
-            choices?: Array<{ message?: { content?: string } }>;
-          }>({
-            itemId: cfg.vaultItemMistral,
-            targetUrl: "https://api.mistral.ai/v1/chat/completions",
-            body: {
-              model: "mistral-small-latest",
-              messages,
-              temperature: 0.2,
-              max_tokens: 1800,
-              response_format: { type: "json_object" },
-            },
-            timeoutMs: 18000,
-          });
-          const content = r.data?.choices?.[0]?.message?.content?.trim();
-          if (r.ok && content) return content;
+          const lease = await octoClient.leaseVaultKey(cfg.vaultItemMistral);
+          if (lease?.rawSecret) {
+            const resp = await fetch(proxyUrl, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${lease.rawSecret}`,
+                "Content-Type": "application/json",
+                "x-octo-target": "https://api.mistral.ai/v1/chat/completions",
+              },
+              body: JSON.stringify({
+                model: "mistral-small-latest",
+                messages,
+                temperature: 0.2,
+                max_tokens: 3200,
+                response_format: { type: "json_object" },
+              }),
+              signal: AbortSignal.timeout(20000),
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                choices?: Array<{ message?: { content?: string } }>;
+              };
+              const content = json.choices?.[0]?.message?.content?.trim();
+              if (content) return content;
+            }
+          }
         } catch {
-          // Use custom fallback
+          // Fall through to secondary InferHub model
+        }
+      }
+
+      if (cfg.vaultItemInferHub) {
+        try {
+          const lease = await octoClient.leaseVaultKey(cfg.vaultItemInferHub);
+          if (lease?.rawSecret) {
+            const resp = await fetch(proxyUrl, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${lease.rawSecret}`,
+                "Content-Type": "application/json",
+                "x-octo-target": "https://api.inferhub.dev/v1/chat/completions",
+              },
+              body: JSON.stringify({
+                model: cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
+                messages,
+                temperature: 0.2,
+                max_tokens: 1600,
+              }),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (resp.ok) {
+              const json = (await resp.json()) as {
+                choices?: Array<{ message?: { content?: string } }>;
+              };
+              const content = json.choices?.[0]?.message?.content?.trim();
+              if (content) return content;
+            }
+          }
+        } catch {
+          // Return empty so caller reports honest unavailable state (never fake parts)
         }
       }
       return "";

@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { createActor } from "xstate";
 import {
   evaluateSingleJurisdiction,
   runMarketAssessment,
 } from "../server/researchEngine.js";
 import { SEED_REGULATORY_RECORDS } from "../server/seedPipeline.js";
+import {
+  inferProductsFromQuestion,
+  inferStopsFromQuestion,
+  normalizeRouteStops,
+} from "../server/knowledgeGuide.js";
+import { analyzeSupplyChain } from "../server/supplyChainEngine.js";
+import { appMachine } from "../src/state/appMachine.js";
 import {
   getOntologyRawYaml,
   validateAgainstLivingOntology,
@@ -291,5 +299,107 @@ describe("Metamorphic Validation Suite (M1–M8)", () => {
     expect(nyc.activeChecks.some((c) => c.requiredStandardCode === "UL 2271")).toBe(
       true
     );
+  });
+
+  it("M9: History/order independence — asking about India agri-biotech yields identical product & route regardless of prior session state", () => {
+    const query =
+      "of agriculture in india, what are the gaps there and what can i boost with my own supply chain? im thinking of machinery or gene technology lab and supplies";
+
+    const fromBlankProd = inferProductsFromQuestion(query, [], "online");
+    const fromEbikeProd = inferProductsFromQuestion(
+      query,
+      [{ id: "prod-ebike", name: "Complete E-bike", type: "ebike", isStandalone: false }],
+      "online"
+    );
+    const fromChipProd = inferProductsFromQuestion(
+      query,
+      [{ id: "prod-semiconductor", name: "AI / Compute Chip", type: "semiconductor", isStandalone: true }],
+      "b2b"
+    );
+
+    expect(fromBlankProd.inferred).toBe(true);
+    expect(fromBlankProd.products[0].name).toBe(fromEbikeProd.products[0].name);
+    expect(fromBlankProd.products[0].name).toBe(fromChipProd.products[0].name);
+    expect(fromBlankProd.products[0].type).toBe("custom");
+
+    const fromBlankRoute = inferStopsFromQuestion(query, []);
+    const fromNycRoute = inferStopsFromQuestion(query, [
+      { id: "cn", role: "origin" },
+      { id: "sg", role: "transit" },
+      { id: "nyc", role: "sell" },
+    ]);
+    expect(fromBlankRoute.inferred).toBe(true);
+    expect(fromBlankRoute.stops).toEqual(fromNycRoute.stops);
+    expect(fromBlankRoute.stops.some((s) => s.id === "in")).toBe(true);
+    expect(fromBlankRoute.stops.some((s) => s.id === "nyc")).toBe(false);
+  });
+
+  it("M10: Absorbing idempotency — RESET_GUIDE once == RESET_GUIDE twice == fresh blank boot", () => {
+    const fresh = createActor(appMachine).start();
+    const dirty = createActor(appMachine).start();
+
+    dirty.send({
+      type: "OPEN_SESSION",
+      sessionId: "sess-old",
+      products: [{ id: "prod-ebike", name: "Complete E-bike", type: "ebike", isStandalone: false }],
+      stops: [
+        { id: "cn", role: "origin" },
+        { id: "sg", role: "transit" },
+        { id: "nyc", role: "sell" },
+      ],
+    });
+    dirty.send({ type: "RESET_GUIDE", openChat: false });
+    const afterOnce = dirty.getSnapshot();
+    dirty.send({ type: "RESET_GUIDE", openChat: false });
+    const afterTwice = dirty.getSnapshot();
+
+    expect(afterOnce.value).toBe("blank");
+    expect(afterTwice.value).toBe("blank");
+    expect(afterOnce.context.selectedProducts).toEqual(fresh.getSnapshot().context.selectedProducts);
+    expect(afterTwice.context.selectedProducts).toEqual([]);
+    expect(afterTwice.context.routeStops).toEqual([]);
+    expect(afterTwice.context.hubOverrides).toEqual({});
+    expect(afterTwice.context.activeSessionId).toBeNull();
+
+    fresh.stop();
+    dirty.stop();
+  });
+
+  it("M11: Zero-fake-data invariant — empty inputs & unseen custom products never fabricate E-bike or lithium battery parts", () => {
+    expect(normalizeRouteStops([], { allowEmpty: true })).toEqual([]);
+
+    const emptyChain = analyzeSupplyChain({ products: [], stops: [] });
+    expect(emptyChain.components).toEqual([]);
+    expect(emptyChain.unavailable).toBe(true);
+
+    const customChain = analyzeSupplyChain({
+      products: [
+        {
+          id: "prod-custom-gene",
+          name: "Agri-Biotech & Gene Lab Systems",
+          type: "custom",
+          isStandalone: true,
+        },
+      ],
+      stops: [
+        { id: "cn", role: "origin" },
+        { id: "in", role: "sell" },
+      ],
+    });
+    expect(customChain.components).toEqual([]);
+    expect(customChain.unavailable).toBe(true);
+    expect(JSON.stringify(customChain)).not.toMatch(/Lithium|UL 2849|Complete E-bike/i);
+  });
+
+  it("M12: Case & punctuation permutation invariance for custom product & country extraction", () => {
+    const q1 = "What are the gaps in India for gene technology lab supplies?";
+    const q2 = "GENE TECHNOLOGY LAB SUPPLIES — what are the gaps in INDIA!!";
+    const p1 = inferProductsFromQuestion(q1, []);
+    const p2 = inferProductsFromQuestion(q2, []);
+    const r1 = inferStopsFromQuestion(q1, []);
+    const r2 = inferStopsFromQuestion(q2, []);
+
+    expect(p1.products[0].name).toBe(p2.products[0].name);
+    expect(r1.stops).toEqual(r2.stops);
   });
 });
