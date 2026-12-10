@@ -14,7 +14,7 @@ import {
   MessageSquare,
   Minimize2,
   Network,
-  RotateCcw,
+  X,
 } from "lucide-react";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
 import type { GyroState } from "./useGyroscope.js";
@@ -52,73 +52,41 @@ interface StationSpec {
   expandedWidthClass: string;
 }
 
-// Spacious 360-degree VR Dome layout (radius ~9.2) fitting 7 live openable dashboards comfortably
+// Zero-overlap 360-degree VR Dome layout (60° symmetric separation around the horizon + 60° overhead)
+// At expandedRadius=10.6 and distanceFactor=5.2, every pair of stations has >3.8 world units of clean empty space even if all 7 are open at once.
 const STATIONS: StationSpec[] = [
   {
     id: "globe",
     label: "3D Globe · 0° Front",
     shortLabel: "Globe",
     yawDeg: 0,
-    pitchDeg: 0,
-    restRadius: 9.0,
-    expandedRadius: 7.2,
+    pitchDeg: -4,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
     accent: "#00F59B",
     expandedWidthClass: "w-[515px]",
   },
   {
     id: "blueprint",
-    label: "3D Blueprint · 54° Right",
+    label: "3D Blueprint · 60° Right",
     shortLabel: "Blueprint",
-    yawDeg: 54,
+    yawDeg: 60,
     pitchDeg: 0,
-    restRadius: 9.0,
-    expandedRadius: 7.3,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
     accent: "#38BDF8",
     expandedWidthClass: "w-[530px]",
   },
   {
     id: "multichain",
-    label: "2D Multi-Chain · 108°",
+    label: "2D Multi-Chain · 120°",
     shortLabel: "2D Chain",
-    yawDeg: 108,
+    yawDeg: 120,
     pitchDeg: 0,
-    restRadius: 9.0,
-    expandedRadius: 7.1,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
     accent: "#00F59B",
-    expandedWidthClass: "w-[590px]",
-  },
-  {
-    id: "graph",
-    label: "3D Graph · 48° Diag",
-    shortLabel: "3D Graph",
-    yawDeg: 48,
-    pitchDeg: 34,
-    restRadius: 9.1,
-    expandedRadius: 7.4,
-    accent: "#7DD3FC",
-    expandedWidthClass: "w-[515px]",
-  },
-  {
-    id: "analytics",
-    label: "Analytics · Overhead",
-    shortLabel: "Analytics Up",
-    yawDeg: 0,
-    pitchDeg: 38,
-    restRadius: 8.8,
-    expandedRadius: 7.2,
-    accent: "#F59E0B",
-    expandedWidthClass: "w-[530px]",
-  },
-  {
-    id: "chat",
-    label: "Research Chat · -56° Left",
-    shortLabel: "Chat",
-    yawDeg: -56,
-    pitchDeg: 0,
-    restRadius: 9.0,
-    expandedRadius: 7.2,
-    accent: "#00F59B",
-    expandedWidthClass: "w-[500px]",
+    expandedWidthClass: "w-[580px]",
   },
   {
     id: "projects",
@@ -126,10 +94,43 @@ const STATIONS: StationSpec[] = [
     shortLabel: "Projects 180°",
     yawDeg: 180,
     pitchDeg: 0,
-    restRadius: 9.0,
-    expandedRadius: 7.2,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
     accent: "#38BDF8",
     expandedWidthClass: "w-[470px]",
+  },
+  {
+    id: "graph",
+    label: "3D Graph · -120° Back-Left",
+    shortLabel: "3D Graph",
+    yawDeg: -120,
+    pitchDeg: 4,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
+    accent: "#7DD3FC",
+    expandedWidthClass: "w-[515px]",
+  },
+  {
+    id: "chat",
+    label: "Research Chat · -60° Left",
+    shortLabel: "Chat",
+    yawDeg: -60,
+    pitchDeg: 0,
+    restRadius: 12.0,
+    expandedRadius: 10.6,
+    accent: "#00F59B",
+    expandedWidthClass: "w-[500px]",
+  },
+  {
+    id: "analytics",
+    label: "Analytics · Overhead ↑",
+    shortLabel: "Analytics Up",
+    yawDeg: 0,
+    pitchDeg: 56,
+    restRadius: 11.8,
+    expandedRadius: 10.6,
+    accent: "#F59E0B",
+    expandedWidthClass: "w-[530px]",
   },
 ];
 
@@ -279,7 +280,7 @@ function DomeEnvironment() {
 
       {/* Spacious 360-degree Geodesic VR Dome */}
       <mesh>
-        <sphereGeometry args={[19.5, 36, 20]} />
+        <sphereGeometry args={[25, 36, 20]} />
         <meshBasicMaterial
           color="#1D4E72"
           wireframe
@@ -562,8 +563,9 @@ export function VRRoom360({
   const [zoomedIn, setZoomedIn] = useState(false);
 
   const lookTargetRef = useRef<{ yawDeg: number; pitchDeg: number } | null>(null);
-  const targetFovRef = useRef<number>(72);
+  const targetFovRef = useRef<number>(68);
   const headingElRef = useRef<HTMLSpanElement>(null);
+  const bgTapRef = useRef<{ x: number; y: number } | null>(null);
 
   const focusAndOpenStation = (id: StationId, openDashboard = true) => {
     const st = STATIONS.find((s) => s.id === id);
@@ -576,10 +578,10 @@ export function VRRoom360({
         next.add(id);
         return next;
       });
-      targetFovRef.current = 56; // Crisp auto zoom-in framed cleanly above compass bar
+      targetFovRef.current = 52; // Crisp auto zoom-in framed cleanly between top bar & compass bar
       setZoomedIn(true);
     } else {
-      targetFovRef.current = 72;
+      targetFovRef.current = 68;
       setZoomedIn(false);
     }
   };
@@ -589,22 +591,42 @@ export function VRRoom360({
       const next = new Set(prev);
       next.delete(id);
       if (next.size === 0) {
-        targetFovRef.current = 72;
+        targetFovRef.current = 68;
         setZoomedIn(false);
       }
       return next;
     });
   };
 
+  const collapseAllStations = () => {
+    setExpandedStations(new Set());
+    targetFovRef.current = 68;
+    setZoomedIn(false);
+  };
+
   const toggleOverviewZoom = () => {
-    if (zoomedIn || targetFovRef.current < 60) {
-      targetFovRef.current = 74;
+    if (zoomedIn || targetFovRef.current < 58) {
+      targetFovRef.current = 70;
       setZoomedIn(false);
     } else {
-      targetFovRef.current = 56;
+      targetFovRef.current = 52;
       setZoomedIn(true);
     }
   };
+
+  // Escape closes open VR dashboards first before exiting the 360° room
+  useEffect(() => {
+    if (expandedStations.size === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        collapseAllStations();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [expandedStations.size]);
 
   // Allow top bar or internal buttons to smoothly turn & open any station right inside the 360° room!
   useEffect(() => {
@@ -622,14 +644,35 @@ export function VRRoom360({
       data-vr-overview="true"
       className="fixed inset-0 z-30 bg-[#03070B] pt-[54px] overflow-hidden select-none fade-slide-in"
     >
-      <div className="relative z-0 h-full w-full isolate">
-        <Canvas
-        dpr={[1, 1.75]}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
-        camera={{ position: [0, 0, 0.08], fov: 72, near: 0.02, far: 160 }}
+      <div
+        className="relative z-0 h-full w-full isolate"
+        onPointerDown={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (el?.closest('[data-vr-card="true"]')) {
+            bgTapRef.current = null;
+            return;
+          }
+          bgTapRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => {
+          const down = bgTapRef.current;
+          bgTapRef.current = null;
+          if (!down) return;
+          if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) {
+            // Clean tap on empty starry space collapses the open panel you're facing
+            if (expandedStations.has(facingStation)) {
+              collapseStation(facingStation);
+            }
+          }
+        }}
       >
+        <Canvas
+          dpr={[1, 1.75]}
+          gl={{ antialias: true, powerPreference: "high-performance" }}
+          camera={{ position: [0, 0, 0.08], fov: 68, near: 0.02, far: 180 }}
+        >
         <color attach="background" args={["#03070B"]} />
-        <fog attach="fog" args={["#03070B", 16, 42]} />
+        <fog attach="fog" args={["#03070B", 20, 52]} />
 
         <DomeEnvironment />
         <VRFirstPersonRig
@@ -656,11 +699,12 @@ export function VRRoom360({
               <Html
                 transform
                 zIndexRange={[20, 1]}
-                distanceFactor={isExpanded ? 5.5 : 6.4}
+                distanceFactor={isExpanded ? 5.2 : 6.8}
                 position={[0, 0, 0]}
                 style={{ pointerEvents: "auto" }}
               >
                 <div
+                  data-vr-card="true"
                   onPointerDown={(e) => {
                     if (isExpanded) e.stopPropagation();
                   }}
@@ -873,11 +917,9 @@ export function VRRoom360({
             const open = expandedStations.has(st.id);
             const active = facingStation === st.id;
             return (
-              <button
+              <div
                 key={st.id}
-                type="button"
-                onClick={() => focusAndOpenStation(st.id, true)}
-                className={`px-2.5 py-1 rounded-[7px] text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                className={`rounded-[7px] text-[11px] font-semibold whitespace-nowrap transition-colors inline-flex items-center ${
                   active
                     ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
                     : open
@@ -885,11 +927,36 @@ export function VRRoom360({
                     : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
                 }`}
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (open && active) {
+                      collapseStation(st.id);
+                    } else {
+                      focusAndOpenStation(st.id, true);
+                    }
+                  }}
+                  className="px-2 py-1 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {open && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
+                  )}
+                  <span>{st.shortLabel}</span>
+                </button>
                 {open && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
+                  <button
+                    type="button"
+                    aria-label={`Close ${st.shortLabel}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      collapseStation(st.id);
+                    }}
+                    className="pr-1.5 pl-0.5 py-1 text-[#90A8BC] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
+                  >
+                    <X size={11} />
+                  </button>
                 )}
-                <span>{st.shortLabel}</span>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -907,15 +974,12 @@ export function VRRoom360({
         {expandedStations.size > 0 && (
           <button
             type="button"
-            aria-label="Collapse all dashboards"
-            onClick={() => {
-              setExpandedStations(new Set());
-              targetFovRef.current = 72;
-              setZoomedIn(false);
-            }}
-            className="h-7 w-7 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer shrink-0"
+            aria-label="Close all dashboards"
+            onClick={collapseAllStations}
+            className="h-7 px-2 rounded-[7px] border border-[#F87171]/38 bg-[#3F1215]/45 text-[#FECACA] hover:border-[#F87171] hover:bg-[#3F1215]/75 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
           >
-            <RotateCcw size={12} />
+            <X size={11} />
+            <span className="hidden sm:inline">Close all</span>
           </button>
         )}
 

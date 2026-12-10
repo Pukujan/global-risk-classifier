@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import type {
   ChatSession,
@@ -210,11 +211,16 @@ function DashboardHeader({
         )}
         <button
           type="button"
-          aria-label={`Collapse ${title}`}
-          onClick={onCollapse}
-          className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
+          aria-label={`Close ${title}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCollapse();
+          }}
+          className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/28 bg-[#0D1924]/90 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/60 hover:bg-[#3F1215]/60 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
         >
-          <Minimize2 size={11} />
+          <X size={11} />
+          <span>Close</span>
         </button>
       </div>
     </div>
