@@ -210,13 +210,40 @@ export function inferProductsFromQuestion(
     return { products: inferred, inferred: true };
   }
 
-  // Catch custom unseen products cleanly so any user query works end-to-end
+  // Catch custom unseen products & industrial equipment cleanly so any user query works end-to-end
+  if (
+    /\b(agricultur\w*|farm(?:ing)?|agritech|agri-?tech)\b/.test(q) &&
+    /\b(machinery|equipment|machines?|tractors?|harvesters?|drones?|irrigation|tech(?:nology)?|supply chain|tools?|systems?)\b/.test(
+      q
+    )
+  ) {
+    const label = /\bdrone/.test(q)
+      ? "Agricultural Drones"
+      : /\birrigation\b/.test(q)
+      ? "Smart Irrigation Systems"
+      : "Agricultural Machinery";
+    return {
+      products: [
+        {
+          id: `prod-custom-${label.toLowerCase().replace(/\s+/g, "-")}`,
+          name: label,
+          type: "custom",
+          isStandalone: true,
+          salesChannel,
+        },
+      ],
+      inferred: true,
+    };
+  }
+
   const customMatch = q.match(
-    /\b(drones?|robotics?|robots?|solar panels?|solar inverters?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?)\b/
+    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation)\b/
   );
   if (customMatch) {
-    const label =
-      customMatch[1].charAt(0).toUpperCase() + customMatch[1].slice(1);
+    const label = customMatch[1]
+      .split(/\s+/)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
     return {
       products: [
         {
@@ -231,9 +258,9 @@ export function inferProductsFromQuestion(
     };
   }
 
-  // Catch phrasing like "build/make/sell <custom product> in ..."
+  // Catch phrasing like "build/make/sell/bring/export <custom product> in/to ..."
   const verbPhrase = q.match(
-    /\b(?:build|make|manufacture|assemble|sell|ship|import|source)\s+(?:a\s+|an\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 -]{2,28}?)\s+(?:from|in|to|into|across|for)\b/
+    /\b(?:build|make|manufacture|assemble|sell|ship|import|export|source|bring|supply)\s+(?:a\s+|an\s+|my\s+|our\s+|advanced\s+|affordable\s+|modern\s+)?([a-z0-9][a-z0-9 -]{2,32}?)\s+(?:from|in|to|into|across|for)\b/
   );
   if (verbPhrase) {
     const candidate = verbPhrase[1].trim();
@@ -385,6 +412,42 @@ export function inferStopsFromQuestion(
       })),
       inferred: true,
     };
+  }
+
+  if (found.length === 1) {
+    const targetId = found[0].id;
+    const alreadyInFallback = fallbackStops.some((s) => s.id === targetId);
+    const looksLikeNewRouteIntent =
+      /\b(start|launch|import|export|ship|bring|sell|supply chain|business|machinery|build|manufacture|source|to|into)\b/.test(
+        q
+      );
+    if (!alreadyInFallback && looksLikeNewRouteIntent) {
+      const originCue = new RegExp(
+        `\\b(from|made in|manufactured in|sourced from|export(?:ing)? from)\\s+[a-z\\s]{0,18}${q.slice(found[0].pos, found[0].pos + 4)}`
+      ).test(q);
+      if (originCue) {
+        const existingSells = fallbackStops.filter(
+          (s) => s.role === "sell" && s.id !== targetId
+        );
+        return {
+          stops: [
+            { id: targetId, role: "origin" },
+            ...(existingSells.length > 0
+              ? existingSells
+              : [{ id: targetId === "nyc" ? "de" : "nyc", role: "sell" as const }]),
+          ],
+          inferred: true,
+        };
+      }
+      const defaultOrigin = targetId === "cn" ? "jp" : "cn";
+      return {
+        stops: [
+          { id: defaultOrigin, role: "origin" },
+          { id: targetId, role: "sell" },
+        ],
+        inferred: true,
+      };
+    }
   }
 
   return { stops: fallbackStops, inferred: false };

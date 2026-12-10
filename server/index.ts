@@ -168,6 +168,8 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   return null;
 }
 
+let inferhubCooldownUntilMs = 0;
+
 async function callChatModelChain(params: {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   temperature?: number;
@@ -175,41 +177,42 @@ async function callChatModelChain(params: {
   inferhubTimeoutMs?: number;
 }): Promise<{ content: string; modelUsed: string; provider: string }> {
   const cfg = getOctoConfig();
-  const chainStartMs = Date.now();
-  const maxChainMs = 22000;
   const inferhubModels = Array.from(
     new Set([
       cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
       "cb/glm-5.3-flash",
-      "cb/minimax-m3.1-flash",
-      "cb/deepseek-v4.1-flash",
-      "alicn/deepseek-v4.1-flash",
-      "az/DeepSeek-V4.1-Flash",
     ])
   );
 
-  for (const candidateModel of inferhubModels) {
-    if (Date.now() - chainStartMs > maxChainMs) break;
-    try {
-      const r = await octoClient.callViaVaultProxy<{
-        choices?: Array<{ message?: { content?: string } }>;
-      }>({
-        itemId: cfg.vaultItemInferHub,
-        targetUrl: "https://api.inferhub.dev/v1/chat/completions",
-        body: {
-          model: candidateModel,
-          messages: params.messages,
-          temperature: params.temperature ?? 0.3,
-          max_tokens: params.maxTokens ?? 900,
-        },
-        timeoutMs: params.inferhubTimeoutMs ?? 6000,
-      });
-      const content = r.data?.choices?.[0]?.message?.content?.trim();
-      if (r.ok && content) {
-        return { content, modelUsed: candidateModel, provider: "inferhub-vault" };
+  // Try fast InferHub models unless in cooldown after recent failure/timeout
+  if (cfg.vaultItemInferHub && Date.now() >= inferhubCooldownUntilMs) {
+    let allFailed = true;
+    for (const candidateModel of inferhubModels) {
+      try {
+        const r = await octoClient.callViaVaultProxy<{
+          choices?: Array<{ message?: { content?: string } }>;
+        }>({
+          itemId: cfg.vaultItemInferHub,
+          targetUrl: "https://api.inferhub.dev/v1/chat/completions",
+          body: {
+            model: candidateModel,
+            messages: params.messages,
+            temperature: params.temperature ?? 0.3,
+            max_tokens: params.maxTokens ?? 1000,
+          },
+          timeoutMs: params.inferhubTimeoutMs ?? 3500,
+        });
+        const content = r.data?.choices?.[0]?.message?.content?.trim();
+        if (r.ok && content) {
+          allFailed = false;
+          return { content, modelUsed: candidateModel, provider: "inferhub-vault" };
+        }
+      } catch {
+        // Try next model
       }
-    } catch {
-      // Try next model in chain
+    }
+    if (allFailed) {
+      inferhubCooldownUntilMs = Date.now() + 3 * 60_000;
     }
   }
 
@@ -224,9 +227,9 @@ async function callChatModelChain(params: {
           model: "mistral-small-latest",
           messages: params.messages,
           temperature: params.temperature ?? 0.3,
-          max_tokens: params.maxTokens ?? 900,
+          max_tokens: params.maxTokens ?? 1100,
         },
-        timeoutMs: 9000,
+        timeoutMs: 22000,
       });
       const content = r.data?.choices?.[0]?.message?.content?.trim();
       if (r.ok && content) {
@@ -1475,8 +1478,10 @@ app.post("/api/chat/ask", async (req, res) => {
     "3. Pure knowledge only: NEVER check or ask whether the user already has certificates or licenses, NEVER say 'No verified certificate attached', '0 of X checks verified', or 'Blocking item', and NEVER add unsolicited 'Next steps' or action advice unless the user explicitly asks what to do next.",
     "4. Respect each stop's role strictly: 'Made here' only involves export controls and international shipping safety (not domestic store-shelf laws like China CCC unless they sell locally); 'Transit' only involves bonded transit or strategic-goods transshipment (not local retail rules); 'Sell here' involves local import and retail rules (and if a place isn't reviewed in our database yet, say so honestly while sharing helpful general context).",
     "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
-    "6. If the user asks where to assemble, manufacture, or optimize cost/tariffs, compare concrete, realistic manufacturing hubs (such as Vietnam, Mexico, Malaysia, Taiwan, or China) and explain the tariff, export-control, and logistics trade-offs plainly.",
+    "6. If the user asks where to assemble, manufacture, or optimize cost/tariffs, compare concrete, realistic manufacturing hubs (such as Vietnam, Mexico, Malaysia, Taiwan, India, Japan, or China) and explain the tariff, export-control, and logistics trade-offs plainly.",
     "7. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
+    "8. CRITICAL: Always answer the user's ACTUAL question first. If the user is asking about a new product, industry, or destination country (such as agricultural machinery to India, robotics, solar equipment, etc.) rather than the previously selected product or route, focus 100% on their actual question — NEVER talk about e-bikes or old stops they did not ask about.",
+    "9. If the user's question introduces a different product or country than the active setup, append ONE final metadata line at the very bottom (never mentioned in prose) using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role>]]",
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -1494,12 +1499,92 @@ app.post("/api/chat/ask", async (req, res) => {
   const llmRes = await callChatModelChain({
     messages: llmMessages,
     temperature: 0.3,
-    maxTokens: 900,
+    maxTokens: 1100,
   });
 
-  const answer = llmRes.content || baseline.prose;
+  // Parse and strip optional [[UI_CONTEXT: ...]] directive returned by the live AI
+  let finalNormalizedStops = normalizedStops;
+  let finalStopsInferred = stopsInferred;
+  let finalProducts = effectiveProducts;
+  let finalProductsInferred = productsInferred;
+  let rawAnswer = llmRes.content;
+
+  if (rawAnswer) {
+    const ctxMatch = rawAnswer.match(/\[\[UI_CONTEXT:\s*([^\]]+)\]\]/i);
+    if (ctxMatch) {
+      rawAnswer = rawAnswer.replace(ctxMatch[0], "").trim();
+      const body = ctxMatch[1];
+      const prodPart = body.match(/product\s*=\s*([^|\]]+)/i)?.[1]?.trim();
+      const stopsPart = body.match(/stops\s*=\s*([^|\]]+)/i)?.[1]?.trim();
+
+      if (prodPart && prodPart.length >= 2 && prodPart.length <= 60 && !finalProductsInferred) {
+        const cleanName = prodPart.replace(/^["']|["']$/g, "").trim();
+        if (cleanName && cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
+          finalProducts = [
+            {
+              id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+              name: cleanName,
+              type: "custom",
+              isStandalone: true,
+              salesChannel: facts.salesChannel,
+            },
+          ];
+          finalProductsInferred = true;
+        }
+      }
+
+      if (stopsPart && !finalStopsInferred) {
+        const validAtlasIds = new Set(JURISDICTION_ATLAS.map((j) => j.id));
+        const parsedStops: RouteStop[] = [];
+        for (const token of stopsPart.split(",")) {
+          const [rawId, rawRole] = token.trim().split(":");
+          const id = (rawId ?? "").trim().toLowerCase();
+          if (!validAtlasIds.has(id) || parsedStops.some((s) => s.id === id)) continue;
+          const role: RouteStopRole =
+            rawRole === "origin" || rawRole === "transit" || rawRole === "sell"
+              ? rawRole
+              : parsedStops.length === 0
+              ? "origin"
+              : "sell";
+          parsedStops.push({ id, role });
+        }
+        if (parsedStops.length >= 1) {
+          finalNormalizedStops = parsedStops;
+          finalStopsInferred = true;
+        }
+      }
+    }
+  }
+
+  // Never dump an unrelated E-bike template if live AI was temporarily unavailable on an unrelated topic
+  const questionMentionsActive =
+    finalProductsInferred ||
+    /\b(e-?bike|battery|batteries|charger|chip|semiconductor|ul\s*2849|ul\s*2271|ccc|un\s*38\.3|route|stops)\b/i.test(
+      question
+    );
+  const answer =
+    rawAnswer ||
+    (questionMentionsActive
+      ? baseline.prose
+      : "### Live research assistant is temporarily busy\n\nI couldn't reach the live research model just now to answer your question properly. Please try sending your question again in a moment.");
   const modelUsed = llmRes.modelUsed;
   const provider = llmRes.provider;
+
+  const finalBaseline =
+    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+      ? buildVisualKnowledgeResponse({
+          question,
+          products: finalProducts,
+          stops: finalNormalizedStops,
+          reports,
+          facts,
+          liveSnippets,
+        })
+      : baseline;
+  const finalSupplyChain =
+    finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred
+      ? analyzeSupplyChain({ products: finalProducts, stops: finalNormalizedStops })
+      : supplyChain;
 
   const traceEndMs = Date.now();
   void octoClient.recordOtelSpan({
@@ -1511,8 +1596,8 @@ app.post("/api/chat/ask", async (req, res) => {
       "llm.model_name": modelUsed,
       "grc.provider": provider,
       "grc.live_web_used": String(liveWebUsed),
-      "grc.stops": normalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
-      "grc.products": effectiveProducts.map((p) => p.name).join(","),
+      "grc.stops": finalNormalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
+      "grc.products": finalProducts.map((p) => p.name).join(","),
       "input.value": question,
       "output.value": answer.slice(0, 900),
     },
@@ -1547,20 +1632,20 @@ app.post("/api/chat/ask", async (req, res) => {
       await storage.saveSession({
         ...existingSession,
         title: genericTitle ? cleanTitle : existingSession.title,
-        selectedProduct: effectiveProducts[0] ?? existingSession.selectedProduct,
-        selectedLocations: normalizedStops.map((s) => s.id),
+        selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
+        selectedLocations: finalNormalizedStops.map((s) => s.id),
         updatedAt: new Date().toISOString(),
       });
     }
   }
 
   let focusLocationId: string | null | undefined = undefined;
-  if (stopsInferred) {
+  if (finalStopsInferred) {
     focusLocationId =
-      normalizedStops.length === 1 ? normalizedStops[0].id : null;
+      finalNormalizedStops.length === 1 ? finalNormalizedStops[0].id : null;
   } else {
     const qLower = question.toLowerCase();
-    const mentionedInRoute = normalizedStops.filter((s) => {
+    const mentionedInRoute = finalNormalizedStops.filter((s) => {
       const loc = JURISDICTION_ATLAS.find((j) => j.id === s.id);
       if (!loc) return false;
       const shortName = loc.name.split(",")[0].toLowerCase();
@@ -1580,11 +1665,11 @@ app.post("/api/chat/ask", async (req, res) => {
     setProducts?: ProductSpec[];
     focusLocationId?: string | null;
   } = {};
-  if (stopsInferred) {
-    uiActions.setStops = normalizedStops;
+  if (finalStopsInferred) {
+    uiActions.setStops = finalNormalizedStops;
   }
-  if (productsInferred) {
-    uiActions.setProducts = effectiveProducts;
+  if (finalProductsInferred) {
+    uiActions.setProducts = finalProducts;
   }
   if (focusLocationId !== undefined) {
     uiActions.focusLocationId = focusLocationId;
@@ -1592,18 +1677,18 @@ app.post("/api/chat/ask", async (req, res) => {
 
   res.json({
     answer,
-    visual: baseline.visual,
-    roleStops: baseline.roleStops,
+    visual: finalBaseline.visual,
+    roleStops: finalBaseline.roleStops,
     modelUsed,
     provider,
     liveWebUsed,
-    sources: baseline.sources.slice(0, 6),
+    sources: finalBaseline.sources.slice(0, 6),
     reports,
-    normalizedStops,
-    stopsInferred,
-    productsInferred,
-    effectiveProducts,
-    supplyChain,
+    normalizedStops: finalNormalizedStops,
+    stopsInferred: finalStopsInferred,
+    productsInferred: finalProductsInferred,
+    effectiveProducts: finalProducts,
+    supplyChain: finalSupplyChain,
     uiActions,
   });
 });
