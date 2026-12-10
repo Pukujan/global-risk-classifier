@@ -1285,7 +1285,10 @@ export function GlobeCanvas({
       </div>
 
       {/* Bottom-Right Dark Spatial Controls */}
-      <div className="fixed right-3.5 bottom-4 z-30 flex flex-col gap-1.5">
+      <div
+        data-globe-controls="true"
+        className="fixed right-3.5 bottom-4 z-30 flex flex-col gap-1.5"
+      >
         {viewMode === "3d" && (
           <button
             type="button"

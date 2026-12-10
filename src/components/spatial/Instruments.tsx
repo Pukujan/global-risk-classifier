@@ -247,14 +247,23 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   const vertical = placement === "top" || placement === "bottom";
 
   return (
-    <aside
-      aria-label={title}
-      className={
-        fullscreen
-          ? "fixed inset-3 z-50 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden fade-slide-in"
-          : `fixed z-40 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
-      }
-    >
+    <>
+      {fullscreen && (
+        <div
+          aria-hidden="true"
+          onClick={onClose}
+          className="fixed inset-0 z-40 bg-[#04080B]/70 backdrop-blur-sm"
+        />
+      )}
+      <aside
+        data-spatial-panel="true"
+        aria-label={title}
+        className={
+          fullscreen
+            ? "fixed inset-3 sm:inset-6 z-50 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden fade-slide-in"
+            : `fixed z-40 rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
+        }
+      >
       <header className="px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/90 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 text-[#00F59B] flex items-center justify-center shrink-0">
@@ -295,14 +304,16 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
-            className="h-8 w-8 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] hover:border-[#38BDF8]/40 flex items-center justify-center cursor-pointer transition-colors"
+            className="h-8 px-2 rounded-[8px] border border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/55 hover:bg-[#3F1215]/60 flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors"
           >
             <X size={14} />
+            <span className="hidden sm:inline">Close</span>
           </button>
         </div>
       </header>
 
       <div className="flex-1 flex flex-col overflow-hidden">{children}</div>
     </aside>
+    </>
   );
 });

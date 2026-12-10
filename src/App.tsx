@@ -375,6 +375,14 @@ export default function App() {
 
   const topBarRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const outsideDownRef = useRef<{
+    x: number;
+    y: number;
+    panel: typeof activePanel;
+  } | null>(null);
+  const activePanelRef = useRef(activePanel);
+  activePanelRef.current = activePanel;
+  const lastPanelOpenAtRef = useRef<number>(0);
 
   const sourcesModalOpen = overlay === "ontology";
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
@@ -501,13 +509,60 @@ export default function App() {
       }
     };
 
+    const onDocPointerDown = (e: PointerEvent) => {
+      if (activePanel === "none" || chatFullscreen || sourcesModalOpen) {
+        outsideDownRef.current = null;
+        return;
+      }
+      const el = e.target as HTMLElement | null;
+      if (!el) return;
+      if (
+        el.closest('[data-spatial-panel="true"]') ||
+        el.closest('[role="dialog"]') ||
+        el.closest('[data-globe-controls="true"]') ||
+        (topBarRef.current && topBarRef.current.contains(el))
+      ) {
+        outsideDownRef.current = null;
+        return;
+      }
+      outsideDownRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panel: activePanel,
+      };
+    };
+
+    const onDocPointerUp = (e: PointerEvent) => {
+      const down = outsideDownRef.current;
+      outsideDownRef.current = null;
+      if (!down) return;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) {
+        // User dragged to orbit the 3D globe/blueprint/graph — keep panel open
+        return;
+      }
+      window.setTimeout(() => {
+        // Keep open if a click just triggered a location select, Explain, or panel switch
+        if (
+          Date.now() - lastPanelOpenAtRef.current < 250 ||
+          activePanelRef.current !== down.panel
+        ) {
+          return;
+        }
+        send({ type: "CLOSE_PANEL" });
+      }, 30);
+    };
+
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("pointerdown", onDocPointerDown);
+    document.addEventListener("pointerup", onDocPointerUp);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("pointerdown", onDocPointerDown);
+      document.removeEventListener("pointerup", onDocPointerUp);
     };
-  }, [overlay, sourcesModalOpen, send]);
+  }, [overlay, sourcesModalOpen, activePanel, chatFullscreen, send]);
 
   const routeKey = routeStops.map((s) => `${s.id}:${s.role}`).join("|");
   const productsKey = selectedProducts
@@ -720,6 +775,7 @@ export default function App() {
   ) => {
     if (busyQuery) return;
     setBusyQuery(true);
+    lastPanelOpenAtRef.current = Date.now();
     send({ type: "OPEN_CHAT" });
 
     try {
@@ -995,9 +1051,10 @@ export default function App() {
           metricsById={metricsById}
           shift={globeShift}
           paused={chatFullscreen || (isCompact && activePanel !== "none")}
-          onSelectLocation={(loc) =>
-            send({ type: "SELECT_LOCATION", locationId: loc.id })
-          }
+          onSelectLocation={(loc) => {
+            lastPanelOpenAtRef.current = Date.now();
+            send({ type: "SELECT_LOCATION", locationId: loc.id });
+          }}
         />
       )}
 
