@@ -351,7 +351,7 @@ export default function App() {
   } = machineState.context;
 
   const [isCompact, setIsCompact] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth < 768 : false
+    typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
@@ -394,7 +394,7 @@ export default function App() {
       : "left";
 
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)");
+    const mq = window.matchMedia("(max-width: 959px)");
     const update = () => setIsCompact(mq.matches);
     update();
     mq.addEventListener("change", update);
@@ -1149,7 +1149,7 @@ export default function App() {
               }`}
             >
               <Sparkles size={14} className="text-[#00F59B]" />
-              <span className="hidden md:inline">Examples</span>
+              <span className="hidden lg:inline">Examples</span>
               <ChevronDown size={13} />
             </button>
 
@@ -1157,13 +1157,13 @@ export default function App() {
               type="button"
               aria-expanded={overlay === "route"}
               onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors max-w-[180px] ${
+              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1.5 cursor-pointer transition-colors min-w-0 max-w-[130px] lg:max-w-[180px] overflow-hidden ${
                 overlay === "route"
                   ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
                   : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
               }`}
             >
-              <span className="truncate font-mono-code text-[11px]">
+              <span className="truncate font-mono-code text-[11px] min-w-0">
                 {routeTriggerLabel}
               </span>
               <ChevronDown size={13} className="shrink-0" />
@@ -1173,7 +1173,7 @@ export default function App() {
           {/* Center: Windows-style Virtual Desktop Switcher */}
           <nav
             aria-label="Virtual workspaces"
-            className="flex items-center gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-1"
+            className="flex items-center gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-1 shrink-0"
           >
             {WORKSPACE_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -1186,7 +1186,7 @@ export default function App() {
                   onClick={() =>
                     send({ type: "SWITCH_WORKSPACE", workspace: tab.id })
                   }
-                  className={`h-8 px-2.5 sm:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
                       : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
@@ -1204,21 +1204,21 @@ export default function App() {
             <button
               type="button"
               onClick={() => send({ type: "TOGGLE_PANEL", panel: "chat" })}
-              className={`h-9 px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`h-9 px-2.5 lg:px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 activePanel === "chat"
                   ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
                   : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#00F59B]/45"
               }`}
             >
               <MessageSquare size={14} />
-              <span className="hidden md:inline">Chat</span>
+              <span className="hidden lg:inline">Chat</span>
             </button>
 
             <button
               type="button"
               disabled={walkLoading}
               onClick={handleStartWalk}
-              className="h-9 px-2.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 text-xs font-semibold hidden md:flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="h-9 px-2.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 text-xs font-semibold hidden lg:flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Play size={13} className="text-[#38BDF8]" />
               <span>{walkLoading ? "Loading" : "Walk"}</span>

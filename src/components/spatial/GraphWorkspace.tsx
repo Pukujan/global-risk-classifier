@@ -503,14 +503,18 @@ export function GraphWorkspace({
     !isCompact &&
     ((inspectorOpen && inspectorSide === "right") ||
       (externalPanelOpen && externalPanelSide === "right"));
+  const pushCompactBottom = isCompact && inspectorOpen && mobileEdge === "bottom";
+  const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
   return (
     <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
       {/* Full-Screen Clickable 3D Node Constellation — Smoothly Pushes Aside When Inspector Opens */}
       <div
-        className={`relative h-full bg-[#050C14] overflow-hidden transition-[margin] duration-300 ease-out ${
-          pushLeft ? "lg:ml-[496px]" : ""
-        } ${pushRight ? "lg:mr-[496px]" : ""}`}
+        className={`relative h-full bg-[#050C14] overflow-hidden transition-all duration-300 ease-out ${
+          pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
+        } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
+          pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
+        } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
         <div ref={mountRef} className="w-full h-full" />
 

@@ -666,14 +666,18 @@ export function BlueprintWorkspace({
     !isCompact &&
     ((inspectorOpen && inspectorSide === "right") ||
       (externalPanelOpen && externalPanelSide === "right"));
+  const pushCompactBottom = isCompact && inspectorOpen && mobileEdge === "bottom";
+  const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
   return (
     <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
       {/* Full-Screen 3D Blueprint Stage — Smoothly Pushes Aside When Floating Panel Opens */}
       <div
-        className={`relative h-full bg-[#06111B] overflow-hidden transition-[margin] duration-300 ease-out ${
-          pushLeft ? "lg:ml-[496px]" : ""
-        } ${pushRight ? "lg:mr-[496px]" : ""}`}
+        className={`relative h-full bg-[#06111B] overflow-hidden transition-all duration-300 ease-out ${
+          pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
+        } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
+          pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
+        } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
         <svg
           className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
