@@ -1,0 +1,1114 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowUp,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FolderOpen,
+  GitBranch,
+  Globe,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Network,
+  Pause,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import type {
+  ChatSession,
+  JurisdictionSummary,
+  RouteStop,
+  RouteStopRole,
+} from "../../../server/types.js";
+import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
+import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
+import type { A2UIChoiceCard } from "../../../server/tanstackAiStream.js";
+import { RichAnswerText } from "../RichAnswerText.js";
+import { A2UIChoiceDeck } from "./A2UICards.js";
+import {
+  DRAGGABLE_HUBS,
+  type ComponentHubOverride,
+} from "./hubCatalog.js";
+import { MeterBar, MetricGauge } from "./Instruments.js";
+import { MultiChain2DGraph } from "./MultiChain2DGraph.js";
+import type { SpatialWorkspace } from "../../state/appMachine.js";
+
+export interface VRChatTurnPreview {
+  id: string;
+  userText: string;
+  answer?: string;
+  streaming?: boolean;
+  choices?: A2UIChoiceCard[];
+  sources?: Array<{ title: string; url: string }>;
+}
+
+export interface VRLiveDashboardData {
+  productName: string;
+  routeLabel: string;
+  routeStops: RouteStop[];
+  byId: Map<string, JurisdictionSummary>;
+  metricsById: Map<string, LocationAnalyticsItem>;
+  supplyChain: SupplyChainAnalysis | null;
+  hubOverrides: Record<string, ComponentHubOverride>;
+  analytics: ComplianceAnalyticsData | null;
+  sessions: ChatSession[];
+  activeSessionId: string | null;
+  followUps: VRChatTurnPreview[];
+  busyQuery: boolean;
+}
+
+export interface VRLiveDashboardCallbacks {
+  onEnterFullScreen: (ws: SpatialWorkspace) => void;
+  onAskQuestion: (question: string) => void;
+  onLoadChoiceInBlueprint: (choice: A2UIChoiceCard) => void;
+  onDeepDiveChoice: (choice: A2UIChoiceCard) => void;
+  onCycleStopRole: (index: number) => void;
+  onRemoveStop: (index: number) => void;
+  onAddHubWithRole: (hubId: string, role: RouteStopRole) => void;
+  onOverridePartHub: (partId: string, hubId: string) => void;
+  onOpenSession: (sessionId: string) => void;
+  onDeleteSession: (sessionId: string) => void;
+  onStartNewGuide: () => void;
+  onFocusStation: (stationId: "globe" | "blueprint" | "multichain" | "graph" | "analytics" | "chat" | "projects") => void;
+}
+
+const ROLE_PILL: Record<RouteStopRole, { label: string; cls: string }> = {
+  origin: {
+    label: "Made",
+    cls: "border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD]",
+  },
+  transit: {
+    label: "Transit",
+    cls: "border-[#F59E0B]/45 bg-[#3B2609] text-[#FDE68A]",
+  },
+  sell: {
+    label: "Sell",
+    cls: "border-[#00F59B]/45 bg-[#0B3328] text-[#A7F3D0]",
+  },
+};
+
+/**
+ * Smooth hands-free auto-scroll hook for any scrollable VR dashboard body.
+ * Automatically pauses the instant the user hovers or touches the scroll area.
+ */
+function useAutoScroll(
+  containerRef: React.RefObject<HTMLDivElement>,
+  enabled: boolean,
+  speedPxPerSec = 26
+) {
+  const pausedByHoverRef = useRef(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let raf = 0;
+    let last = performance.now();
+    let carry = 0;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.08, (now - last) / 1000);
+      last = now;
+      const el = containerRef.current;
+      if (el && !pausedByHoverRef.current && !document.hidden) {
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        if (maxScroll > 6) {
+          carry += speedPxPerSec * dt;
+          if (carry >= 1) {
+            const px = Math.floor(carry);
+            carry -= px;
+            if (el.scrollTop + px >= maxScroll - 1) {
+              el.scrollTop = 0;
+            } else {
+              el.scrollTop += px;
+            }
+          }
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [containerRef, enabled, speedPxPerSec]);
+
+  return {
+    onMouseEnter: () => {
+      pausedByHoverRef.current = true;
+    },
+    onMouseLeave: () => {
+      pausedByHoverRef.current = false;
+    },
+    onPointerDown: () => {
+      pausedByHoverRef.current = true;
+    },
+  };
+}
+
+function DashboardHeader({
+  icon,
+  title,
+  accentCls,
+  autoScroll,
+  onToggleAutoScroll,
+  onCollapse,
+  onFullScreen,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  accentCls: string;
+  autoScroll?: boolean;
+  onToggleAutoScroll?: () => void;
+  onCollapse: () => void;
+  onFullScreen?: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#94C5E8]/16 shrink-0">
+      <div className={`inline-flex items-center gap-1.5 text-xs font-semibold min-w-0 ${accentCls}`}>
+        {icon}
+        <span className="truncate">{title}</span>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        {onToggleAutoScroll && (
+          <button
+            type="button"
+            aria-pressed={autoScroll}
+            onClick={onToggleAutoScroll}
+            className={`px-2 py-1 rounded-[6px] border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+              autoScroll
+                ? "border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B]"
+                : "border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA]"
+            }`}
+          >
+            {autoScroll ? <Pause size={10} /> : <Play size={10} />}
+            <span>Auto</span>
+          </button>
+        )}
+        {onFullScreen && (
+          <button
+            type="button"
+            aria-label={`Full screen ${title}`}
+            onClick={onFullScreen}
+            className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/50 flex items-center justify-center cursor-pointer"
+          >
+            <Maximize2 size={11} />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={`Collapse ${title}`}
+          onClick={onCollapse}
+          className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
+        >
+          <Minimize2 size={11} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   1. GLOBE STATION DASHBOARD (0° Front)
+   ============================================================================ */
+export function VRGlobeDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [selectedStopId, setSelectedStopId] = useState<string | null>(
+    data.routeStops[0]?.id ?? null
+  );
+  const autoBind = useAutoScroll(scrollRef, autoScroll, 22);
+
+  const activeMetrics = selectedStopId
+    ? data.metricsById.get(selectedStopId) ?? null
+    : null;
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[390px] text-left"
+    >
+      <DashboardHeader
+        icon={<Globe size={14} />}
+        title={`Globe Route · ${data.routeLabel}`}
+        accentCls="text-[#00F59B]"
+        autoScroll={autoScroll}
+        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFullScreen("globe")}
+        onCollapse={onCollapse}
+      />
+
+      <div
+        ref={scrollRef}
+        {...autoBind}
+        className="flex-1 overflow-y-auto pr-1 grid gap-2.5 content-start"
+      >
+        <div className="grid gap-1.5">
+          {data.routeStops.map((stop, idx) => {
+            const loc = data.byId.get(stop.id);
+            const metrics = data.metricsById.get(stop.id);
+            const shortName = loc?.name.split(",")[0] ?? stop.id.toUpperCase();
+            const selected = selectedStopId === stop.id;
+            return (
+              <div
+                key={`${stop.id}-${idx}`}
+                className={`rounded-[8px] border px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+                  selected
+                    ? "border-[#00F59B]/55 bg-[#00F59B]/10"
+                    : "border-[#94C5E8]/18 bg-[#04080B]/70 hover:border-[#38BDF8]/45"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedStopId(stop.id)}
+                  className="min-w-0 text-left flex-1 cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                    {shortName}
+                  </div>
+                  <div className="font-mono-code text-[10px] text-[#90A8BC]">
+                    {metrics?.totalRules ?? 0} rules · {metrics?.incidentsCount ?? 0} alerts
+                  </div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => callbacks.onCycleStopRole(idx)}
+                    className={`px-2 py-0.5 rounded-[5px] border text-[10px] font-semibold cursor-pointer ${ROLE_PILL[stop.role].cls}`}
+                  >
+                    {ROLE_PILL[stop.role].label}
+                  </button>
+                  {data.routeStops.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${shortName}`}
+                      onClick={() => callbacks.onRemoveStop(idx)}
+                      className="h-6 w-6 rounded-[5px] border border-[#94C5E8]/18 text-[#90A8BC] hover:text-[#FECACA] flex items-center justify-center cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {activeMetrics && (
+          <div className="rounded-[9px] border border-[#38BDF8]/28 bg-[#081522]/85 p-2.5 grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#EBF4FA]">
+                {activeMetrics.name.split(",")[0]} rules
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  callbacks.onFocusStation("chat");
+                  callbacks.onAskQuestion(
+                    `Explain key rules for ${data.productName} in ${activeMetrics.name.split(",")[0]}`
+                  );
+                }}
+                className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
+              >
+                Ask Chat
+              </button>
+            </div>
+            {(activeMetrics.rules ?? []).length === 0 ? (
+              <div className="text-[11px] text-[#90A8BC]">
+                Unreviewed market — ask Chat for live research
+              </div>
+            ) : (
+              (activeMetrics.rules ?? []).slice(0, 4).map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-[7px] border border-[#94C5E8]/14 bg-[#04080B]/70 px-2.5 py-1.5 grid gap-0.5"
+                >
+                  <div className="text-[11px] font-semibold text-[#EBF4FA] leading-snug">
+                    {r.title}
+                  </div>
+                  <div className="text-[10px] text-[#90A8BC] line-clamp-2">
+                    {r.summary}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        <div className="grid gap-1.5 pt-1">
+          <span className="text-[10px] font-semibold text-[#7DD3FC]">
+            Quick add stop
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {DRAGGABLE_HUBS.slice(0, 6).map((hub) => (
+              <button
+                key={hub.id}
+                type="button"
+                onClick={() => callbacks.onAddHubWithRole(hub.id, "sell")}
+                className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/20 bg-[#04080B]/75 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer"
+              >
+                + {hub.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   2. BLUEPRINT STATION DASHBOARD (64° Right)
+   ============================================================================ */
+export function VRBlueprintDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [tab, setTab] = useState<"parts" | "assembly">("parts");
+  const [expandedPart, setExpandedPart] = useState<string | null>(
+    data.supplyChain?.components[0]?.id ?? null
+  );
+  const autoBind = useAutoScroll(scrollRef, autoScroll, 24);
+
+  const components = data.supplyChain?.components ?? [];
+  const steps = data.supplyChain?.assemblySteps ?? [];
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[400px] text-left"
+    >
+      <DashboardHeader
+        icon={<Box size={14} />}
+        title={`Blueprint · ${data.productName}`}
+        accentCls="text-[#38BDF8]"
+        autoScroll={autoScroll}
+        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFullScreen("blueprint")}
+        onCollapse={onCollapse}
+      />
+
+      <div className="flex items-center gap-1.5 pb-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setTab("parts")}
+          className={`flex-1 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer ${
+            tab === "parts"
+              ? "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B]"
+              : "border-[#94C5E8]/18 bg-[#04080B]/70 text-[#90A8BC]"
+          }`}
+        >
+          Parts ({components.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("assembly")}
+          className={`flex-1 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer ${
+            tab === "assembly"
+              ? "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B]"
+              : "border-[#94C5E8]/18 bg-[#04080B]/70 text-[#90A8BC]"
+          }`}
+        >
+          Assembly ({steps.length})
+        </button>
+      </div>
+
+      <div
+        ref={scrollRef}
+        {...autoBind}
+        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+      >
+        {tab === "parts"
+          ? components.map((comp) => {
+              const ov = data.hubOverrides[comp.id];
+              const isOpen = expandedPart === comp.id;
+              const tariff = ov ? ov.tariffPct : comp.primaryTariffPct ?? 12;
+              const originLabel = ov ? ov.hubName : comp.primaryOriginName;
+              const transit = ov ? ov.transitDays : comp.primaryTransitDays ?? 22;
+
+              return (
+                <div
+                  key={comp.id}
+                  className={`rounded-[9px] border transition-colors ${
+                    isOpen
+                      ? "border-[#00F59B]/55 bg-[#081A24]"
+                      : "border-[#94C5E8]/18 bg-[#04080B]/75"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedPart((prev) => (prev === comp.id ? null : comp.id))
+                    }
+                    className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                        {comp.component}
+                      </div>
+                      <div className="font-mono-code text-[10px] text-[#7DD3FC] flex items-center gap-2">
+                        <span>{originLabel}</span>
+                        <span>~{tariff}%</span>
+                        <span>~{transit}d</span>
+                      </div>
+                    </div>
+                    {isOpen ? (
+                      <ChevronDown size={13} className="text-[#00F59B] shrink-0" />
+                    ) : (
+                      <ChevronRight size={13} className="text-[#90A8BC] shrink-0" />
+                    )}
+                  </button>
+
+                  {isOpen && (
+                    <div className="px-3 pb-2.5 pt-1.5 border-t border-[#94C5E8]/12 grid gap-2">
+                      <div className="text-[11px] text-[#C2D6E6] leading-relaxed">
+                        {ov ? ov.note : comp.whereToSource}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {DRAGGABLE_HUBS.slice(0, 5).map((h) => (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() => callbacks.onOverridePartHub(comp.id, h.id)}
+                            className={`px-2 py-0.5 rounded-[5px] border text-[10px] font-semibold cursor-pointer ${
+                              ov?.hubId === h.id
+                                ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
+                                : "border-[#94C5E8]/20 bg-[#04080B]/80 text-[#C2D6E6] hover:border-[#38BDF8]"
+                            }`}
+                          >
+                            {h.name} ~{h.tariffPct}%
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          callbacks.onFocusStation("chat");
+                          callbacks.onAskQuestion(
+                            `Compare sourcing ${comp.component} for ${data.productName} across hubs and tariffs`
+                          );
+                        }}
+                        className="w-fit px-2 py-1 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
+                      >
+                        Compare in Chat
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          : steps.map((st) => (
+              <div
+                key={st.step}
+                className="rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-2.5 grid gap-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-code text-[10px] font-semibold text-[#00F59B]">
+                    Step {st.step}
+                  </span>
+                  <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+                    {st.locationName}
+                  </span>
+                </div>
+                <div className="text-xs font-semibold text-[#EBF4FA]">
+                  {st.title}
+                </div>
+                <div className="text-[11px] text-[#90A8BC] leading-relaxed">
+                  {st.detail}
+                </div>
+              </div>
+            ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   3. 3D GRAPH STATION DASHBOARD (46° Diagonal)
+   ============================================================================ */
+export function VRGraphDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [layer, setLayer] = useState<"all" | "parts" | "materials" | "hubs">("all");
+  const autoBind = useAutoScroll(scrollRef, autoScroll, 24);
+
+  const comps = data.supplyChain?.components ?? [];
+  const hubs = data.supplyChain?.hubComparisons ?? [];
+  const materials = comps.flatMap((c) =>
+    c.rawMaterials.map((m) => ({
+      id: `${c.id}-${m.name}`,
+      name: m.name,
+      origin: m.origin,
+      risk: m.riskLevel === "high" ? 86 : m.riskLevel === "medium" ? 55 : 25,
+    }))
+  );
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[380px] text-left"
+    >
+      <DashboardHeader
+        icon={<Network size={14} />}
+        title="3D Supply Network"
+        accentCls="text-[#7DD3FC]"
+        autoScroll={autoScroll}
+        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFullScreen("graph")}
+        onCollapse={onCollapse}
+      />
+
+      <div className="flex items-center gap-1 pb-2 shrink-0">
+        {(["all", "parts", "materials", "hubs"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setLayer(k)}
+            className={`px-2 py-0.5 rounded-[5px] text-[10px] font-semibold capitalize cursor-pointer ${
+              layer === k
+                ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                : "text-[#90A8BC] border border-transparent hover:text-[#EBF4FA]"
+            }`}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
+
+      <div
+        ref={scrollRef}
+        {...autoBind}
+        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+      >
+        {(layer === "all" || layer === "hubs") &&
+          hubs.slice(0, 5).map((h) => (
+            <MeterBar
+              key={h.jurisdictionId}
+              label={`${h.name} · ~${h.estimatedTariffPct}% tariff`}
+              value={h.overallScore}
+              detail={`${h.overallScore}/100`}
+              tone={h.overallScore >= 80 ? "accent" : "cyan"}
+              onClick={() => {
+                callbacks.onFocusStation("chat");
+                callbacks.onAskQuestion(
+                  `Compare ${h.name} as a manufacturing or assembly hub for ${data.productName}`
+                );
+              }}
+            />
+          ))}
+
+        {(layer === "all" || layer === "parts") &&
+          comps.map((c) => {
+            const ov = data.hubOverrides[c.id];
+            const tariff = ov ? ov.tariffPct : c.primaryTariffPct ?? 12;
+            return (
+              <MeterBar
+                key={c.id}
+                label={c.component}
+                value={Math.max(25, 100 - tariff * 2)}
+                detail={`${ov ? ov.hubName : c.primaryOriginName} ~${tariff}%`}
+                tone="cyan"
+                onClick={() => callbacks.onFocusStation("blueprint")}
+              />
+            );
+          })}
+
+        {(layer === "all" || layer === "materials") &&
+          materials.slice(0, 8).map((m) => (
+            <MeterBar
+              key={m.id}
+              label={m.name}
+              value={m.risk}
+              detail={m.origin}
+              tone={m.risk >= 75 ? "danger" : m.risk >= 50 ? "warn" : "accent"}
+            />
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   4. ANALYTICS STATION DASHBOARD (Overhead ↑)
+   ============================================================================ */
+export function VRAnalyticsDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [tab, setTab] = useState<"rules" | "incidents" | "upcoming">("rules");
+  const autoBind = useAutoScroll(scrollRef, autoScroll, 22);
+
+  const a = data.analytics;
+  const activeRules = a?.activeRulesList ?? [];
+  const incidents = a?.incidents ?? [];
+  const upcoming = a?.futureOutlook ?? [];
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[400px] text-left"
+    >
+      <DashboardHeader
+        icon={<Activity size={14} />}
+        title="Analytics & Regulatory Outlook"
+        accentCls="text-[#FDE68A]"
+        autoScroll={autoScroll}
+        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onFullScreen={() => callbacks.onEnterFullScreen("analytics")}
+        onCollapse={onCollapse}
+      />
+
+      <div className="grid grid-cols-3 gap-1.5 pb-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => setTab("rules")}
+          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+            tab === "rules"
+              ? "border-[#00F59B]/60 bg-[#00F59B]/12"
+              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+          }`}
+        >
+          <MetricGauge
+            value={a?.totals.activeRules ?? 0}
+            max={Math.max(30, a?.totals.activeRules ?? 0)}
+            label="Rules"
+            tone="accent"
+            size={62}
+            thickness={5}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("incidents")}
+          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+            tab === "incidents"
+              ? "border-[#F87171]/60 bg-[#3F1215]/45"
+              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+          }`}
+        >
+          <MetricGauge
+            value={a?.totals.incidents ?? 0}
+            max={Math.max(6, a?.totals.incidents ?? 0)}
+            label="Recalls"
+            tone="danger"
+            size={62}
+            thickness={5}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("upcoming")}
+          className={`rounded-[8px] border py-1.5 flex flex-col items-center cursor-pointer ${
+            tab === "upcoming"
+              ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
+              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+          }`}
+        >
+          <MetricGauge
+            value={a?.totals.upcoming ?? 0}
+            max={Math.max(8, a?.totals.upcoming ?? 0)}
+            label="Upcoming"
+            tone="warn"
+            size={62}
+            thickness={5}
+          />
+        </button>
+      </div>
+
+      <div
+        ref={scrollRef}
+        {...autoBind}
+        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+      >
+        {tab === "rules" &&
+          activeRules.slice(0, 14).map((r) => (
+            <div
+              key={r.id}
+              className="rounded-[8px] border border-[#94C5E8]/16 bg-[#04080B]/75 p-2.5 grid gap-1"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#EBF4FA] leading-snug">
+                  {r.title}
+                </span>
+                <span className="font-mono-code text-[10px] text-[#00F59B] shrink-0">
+                  {r.code}
+                </span>
+              </div>
+              <div className="font-mono-code text-[10px] text-[#90A8BC]">
+                {r.jurisdictionName}
+                {r.effectiveDate ? ` · ${r.effectiveDate}` : ""}
+              </div>
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    callbacks.onFocusStation("chat");
+                    callbacks.onAskQuestion(`Explain ${r.title} (${r.jurisdictionName}) in plain English`);
+                  }}
+                  className="text-[10px] font-semibold text-[#00F59B] hover:underline cursor-pointer"
+                >
+                  Explain
+                </button>
+                {r.sourceUrl && (
+                  <a
+                    href={r.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-0.5 text-[10px] text-[#7DD3FC] hover:underline"
+                  >
+                    <span>Source</span>
+                    <ExternalLink size={9} />
+                  </a>
+                )}
+              </div>
+            </div>
+          ))}
+
+        {tab === "incidents" &&
+          incidents.map((inc) => (
+            <div
+              key={inc.id}
+              className="rounded-[8px] border border-[#F87171]/30 bg-[#3F1215]/45 p-2.5 grid gap-1"
+            >
+              <div className="text-[11px] font-semibold text-[#FECACA] leading-snug">
+                {inc.title}
+              </div>
+              <div className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+                {inc.jurisdictionName} · {inc.date}
+              </div>
+              <div className="text-[10px] text-[#FEE2E2]/85 line-clamp-2">
+                {inc.summary}
+              </div>
+            </div>
+          ))}
+
+        {tab === "upcoming" &&
+          upcoming.map((u) => (
+            <div
+              key={u.id}
+              className="rounded-[8px] border border-[#F59E0B]/30 bg-[#3B2609]/45 p-2.5 grid gap-1"
+            >
+              <div className="text-[11px] font-semibold text-[#FDE68A] leading-snug">
+                {u.title}
+              </div>
+              <div className="font-mono-code text-[10px] text-[#FCD34D]/80">
+                {u.jurisdictionName} · {u.timeline}
+              </div>
+              <div className="text-[10px] text-[#FEF3C7]/85 line-clamp-2">
+                {u.impact}
+              </div>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   5. RESEARCH CHAT STATION DASHBOARD (-64° Left — Live Streaming + Auto-Scroll)
+   ============================================================================ */
+export function VRChatDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [input, setInput] = useState("");
+  const [autoFollow, setAutoFollow] = useState(true);
+
+  const latestTurn = data.followUps[data.followUps.length - 1];
+
+  // Auto-scroll smoothly as live TanStack AI tokens arrive
+  useEffect(() => {
+    if (!autoFollow || !scrollRef.current) return;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [autoFollow, data.followUps.length, latestTurn?.answer, latestTurn?.choices?.length]);
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[420px] text-left"
+    >
+      <DashboardHeader
+        icon={<MessageSquare size={14} />}
+        title={`Research Chat · ${data.productName}`}
+        accentCls="text-[#00F59B]"
+        autoScroll={autoFollow}
+        onToggleAutoScroll={() => setAutoFollow((v) => !v)}
+        onCollapse={onCollapse}
+      />
+
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto pr-1 grid gap-3 content-start"
+      >
+        {data.followUps.length === 0 ? (
+          <div className="rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/70 p-3 grid gap-2">
+            <span className="text-xs font-semibold text-[#EBF4FA]">
+              Prompts
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Compare manufacturing hubs for my product",
+                "Explain rules across my active route",
+                "Recommend innovative agricultural machinery for India",
+              ].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => callbacks.onAskQuestion(q)}
+                  className="px-2.5 py-1 rounded-[7px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[#BAE6FD] hover:border-[#00F59B] text-[11px] font-medium text-left cursor-pointer"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          data.followUps.slice(-4).map((turn) => (
+            <div key={turn.id} className="grid gap-2">
+              <div className="flex justify-end">
+                <div className="max-w-[88%] rounded-[8px] border border-[#00F59B]/35 bg-[#00F59B]/12 px-2.5 py-1.5 text-xs text-[#EBF4FA]">
+                  {turn.userText}
+                </div>
+              </div>
+              {turn.answer && (
+                <div className="text-xs">
+                  <RichAnswerText text={turn.answer} sources={turn.sources} />
+                </div>
+              )}
+              {turn.choices && turn.choices.length > 0 && (
+                <A2UIChoiceDeck
+                  choices={turn.choices}
+                  onLoadInBlueprint={(choice) => {
+                    callbacks.onLoadChoiceInBlueprint(choice);
+                    callbacks.onFocusStation("blueprint");
+                  }}
+                  onDeepDive={(choice) => callbacks.onDeepDiveChoice(choice)}
+                />
+              )}
+            </div>
+          ))
+        )}
+
+        {data.busyQuery && !latestTurn?.answer && (
+          <div className="text-xs text-[#00F59B]">Streaming live research...</div>
+        )}
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const q = input.trim();
+          if (!q || data.busyQuery) return;
+          setInput("");
+          callbacks.onAskQuestion(q);
+        }}
+        className="mt-2 pt-2 border-t border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0"
+      >
+        <div className="relative flex-1 min-w-0 rounded-[8px] border border-[#94C5E8]/24 bg-[#04080B]/90">
+          <input
+            id="vr-chat-expanded-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder=" "
+            aria-label="Ask in 360 VR chat"
+            className="peer w-full h-8 bg-transparent px-2.5 text-xs text-[#EBF4FA] outline-none"
+          />
+          <label
+            htmlFor="vr-chat-expanded-input"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
+          >
+            Ask anything
+          </label>
+        </div>
+        <button
+          type="submit"
+          disabled={!input.trim() || data.busyQuery}
+          aria-label="Send"
+          className="h-8 w-8 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/18 text-[#00F59B] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+        >
+          <ArrowUp size={14} />
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/* ============================================================================
+   6. PROJECTS & HUBS STATION DASHBOARD (180° Behind — Scrollable Saved Chats)
+   ============================================================================ */
+export function VRProjectsDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const autoBind = useAutoScroll(scrollRef, autoScroll, 22);
+
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[400px] text-left"
+    >
+      <DashboardHeader
+        icon={<FolderOpen size={14} />}
+        title={`Projects & Hubs (${data.sessions.length})`}
+        accentCls="text-[#7DD3FC]"
+        autoScroll={autoScroll}
+        onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+        onCollapse={onCollapse}
+      />
+
+      <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
+        <button
+          type="button"
+          onClick={callbacks.onStartNewGuide}
+          className="px-2.5 py-1 rounded-[7px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Plus size={12} />
+          <span>New guide</span>
+        </button>
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {DRAGGABLE_HUBS.slice(0, 4).map((hub) => (
+            <button
+              key={hub.id}
+              type="button"
+              onClick={() => callbacks.onAddHubWithRole(hub.id, "origin")}
+              className="px-2 py-0.5 rounded-[5px] border border-[#94C5E8]/22 bg-[#04080B]/80 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] whitespace-nowrap cursor-pointer"
+            >
+              + {hub.code}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        {...autoBind}
+        className="flex-1 overflow-y-auto pr-1 grid gap-1.5 content-start"
+      >
+        {data.sessions.map((sess) => {
+          const active = sess.id === data.activeSessionId;
+          return (
+            <div
+              key={sess.id}
+              className={`rounded-[8px] border px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+                active
+                  ? "border-[#00F59B]/55 bg-[#00F59B]/12"
+                  : "border-[#94C5E8]/16 bg-[#04080B]/75 hover:border-[#38BDF8]/45"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  callbacks.onOpenSession(sess.id);
+                  callbacks.onFocusStation("chat");
+                }}
+                className="min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                  {sess.title}
+                </div>
+                <div className="font-mono-code text-[10px] text-[#90A8BC]">
+                  {sess.selectedLocations.join(" → ").toUpperCase() || "Saved guide"}
+                </div>
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${sess.title}`}
+                onClick={() => callbacks.onDeleteSession(sess.id)}
+                className="h-6 w-6 rounded-[5px] border border-[#94C5E8]/16 text-[#90A8BC] hover:text-[#FECACA] hover:border-[#F87171]/45 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   7. 2D MULTI-CHAIN FLOW GRAPH DASHBOARD (108° Rear-Right — Huge Multi-Chains)
+   ============================================================================ */
+export function VRMultiChainDashboard({
+  data,
+  callbacks,
+  onCollapse,
+}: {
+  data: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
+  onCollapse: () => void;
+}) {
+  return (
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="flex flex-col h-[410px] text-left"
+    >
+      <DashboardHeader
+        icon={<GitBranch size={14} />}
+        title={`2D Multi-Chain Flow · ${data.productName}`}
+        accentCls="text-[#00F59B]"
+        onFullScreen={() => callbacks.onEnterFullScreen("graph")}
+        onCollapse={onCollapse}
+      />
+      <div className="flex-1 min-h-0">
+        <MultiChain2DGraph
+          supplyChain={data.supplyChain}
+          routeStops={data.routeStops}
+          byId={data.byId}
+          metricsById={data.metricsById}
+          hubOverrides={data.hubOverrides}
+          compact
+          onLocateOrigin={() => callbacks.onFocusStation("globe")}
+          onSelectNodeAsk={(q) => {
+            callbacks.onFocusStation("chat");
+            callbacks.onAskQuestion(q);
+          }}
+        />
+      </div>
+    </div>
+  );
+}

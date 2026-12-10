@@ -13,7 +13,11 @@ import {
 } from "lucide-react";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
 import type { GyroState } from "./useGyroscope.js";
-import { VRRoom360 } from "./VRRoom360.js";
+import { VRRoom360, type StationId } from "./VRRoom360.js";
+import type {
+  VRLiveDashboardCallbacks,
+  VRLiveDashboardData,
+} from "./VRStationDashboards.js";
 
 export interface CockpitPreviewStats {
   productName: string;
@@ -30,6 +34,7 @@ export interface CockpitPreviewStats {
 interface SpatialCockpitProps {
   workspace: SpatialWorkspace;
   overviewOpen: boolean;
+  vrFocusRequest?: { station: StationId; seq: number } | null;
   chatOpen: boolean;
   leftOccupied?: boolean;
   rightOccupied?: boolean;
@@ -39,12 +44,10 @@ interface SpatialCockpitProps {
   gyroEnabled: boolean;
   gestureCue: string | null;
   stats: CockpitPreviewStats;
-  sessionsCount: number;
+  vrLiveData: VRLiveDashboardData;
+  vrCallbacks: VRLiveDashboardCallbacks;
   onSwitchWorkspace: (ws: SpatialWorkspace) => void;
   onOpenChat: () => void;
-  onOpenProjects: () => void;
-  onQuickAsk: (question: string) => void;
-  onQuickAddHub: (hubId: string) => void;
   onSetOverview: (open: boolean) => void;
   onEmitCue: (cue: string | null) => void;
   stage: ReactNode;
@@ -96,6 +99,7 @@ function resolveDirectionalTarget(
 export function SpatialCockpit({
   workspace,
   overviewOpen,
+  vrFocusRequest = null,
   chatOpen,
   leftOccupied = false,
   rightOccupied = false,
@@ -105,12 +109,10 @@ export function SpatialCockpit({
   gyroEnabled,
   gestureCue,
   stats,
-  sessionsCount,
+  vrLiveData,
+  vrCallbacks,
   onSwitchWorkspace,
   onOpenChat,
-  onOpenProjects,
-  onQuickAsk,
-  onQuickAddHub,
   onSetOverview,
   onEmitCue,
   stage,
@@ -457,32 +459,17 @@ export function SpatialCockpit({
       )}
 
       {/* =====================================================================
-          REAL 360° VR/AR SPHERICAL ROOM (React Three Fiber + Drei)
+          REAL 360° VR/AR SPHERICAL ROOM (7 Openable Live Dashboards + Auto Zoom)
          ===================================================================== */}
       {overviewOpen && (
         <VRRoom360
           workspace={workspace}
+          focusRequest={vrFocusRequest}
           stats={stats}
+          liveData={vrLiveData}
+          callbacks={vrCallbacks}
           gyroRef={gyroRef}
           gyroEnabled={gyroEnabled}
-          sessionsCount={sessionsCount}
-          onEnterWorkspace={(ws) => {
-            onSwitchWorkspace(ws);
-            onSetOverview(false);
-          }}
-          onOpenChat={() => {
-            onSetOverview(false);
-            onOpenChat();
-          }}
-          onOpenProjects={() => {
-            onSetOverview(false);
-            onOpenProjects();
-          }}
-          onQuickAsk={(q) => {
-            onSetOverview(false);
-            onQuickAsk(q);
-          }}
-          onQuickAddHub={onQuickAddHub}
           onExit={() => onSetOverview(false)}
         />
       )}

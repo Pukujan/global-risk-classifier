@@ -1,0 +1,627 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play, RotateCcw } from "lucide-react";
+import type { JurisdictionSummary, RouteStop } from "../../../server/types.js";
+import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
+import type { ComponentHubOverride } from "./hubCatalog.js";
+
+interface ChainNode {
+  id: string;
+  col: number;
+  label: string;
+  sub: string;
+  tone: "danger" | "warn" | "cyan" | "accent" | "neutral";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  originId?: string;
+  question: string;
+}
+
+interface ChainEdge {
+  id: string;
+  from: string;
+  to: string;
+  color: string;
+}
+
+const COL_HEADERS = [
+  "1. Raw Inputs",
+  "2. Sub-Assemblies",
+  "3. Origin / Assembly",
+  "4. Transit Hubs",
+  "5. Target Markets & Rules",
+];
+
+const TONE_STYLE: Record<
+  ChainNode["tone"],
+  { border: string; bg: string; dot: string; text: string }
+> = {
+  danger: {
+    border: "#F87171",
+    bg: "rgba(63, 18, 21, 0.85)",
+    dot: "#F87171",
+    text: "#FECACA",
+  },
+  warn: {
+    border: "#F59E0B",
+    bg: "rgba(59, 38, 9, 0.85)",
+    dot: "#F59E0B",
+    text: "#FDE68A",
+  },
+  cyan: {
+    border: "#38BDF8",
+    bg: "rgba(12, 42, 62, 0.88)",
+    dot: "#38BDF8",
+    text: "#BAE6FD",
+  },
+  accent: {
+    border: "#00F59B",
+    bg: "rgba(11, 51, 40, 0.88)",
+    dot: "#00F59B",
+    text: "#A7F3D0",
+  },
+  neutral: {
+    border: "rgba(148, 197, 232, 0.4)",
+    bg: "rgba(13, 25, 36, 0.88)",
+    dot: "#90A8BC",
+    text: "#EBF4FA",
+  },
+};
+
+export function MultiChain2DGraph({
+  supplyChain,
+  routeStops,
+  byId,
+  metricsById,
+  hubOverrides = {},
+  compact = false,
+  onSelectNodeAsk,
+  onLocateOrigin,
+}: {
+  supplyChain: SupplyChainAnalysis | null;
+  routeStops: RouteStop[];
+  byId: Map<string, JurisdictionSummary>;
+  metricsById?: Map<string, LocationAnalyticsItem>;
+  hubOverrides?: Record<string, ComponentHubOverride>;
+  compact?: boolean;
+  onSelectNodeAsk?: (question: string) => void;
+  onLocateOrigin?: (jurisdictionId: string) => void;
+}) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number>(compact ? 0.62 : 0.92);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 18, y: 12 });
+  const [autoPan, setAutoPan] = useState(false);
+  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const hoverPauseRef = useRef(false);
+
+  const { nodes, edges, canvasW, canvasH } = useMemo(() => {
+    const colItems: Array<Array<Omit<ChainNode, "x" | "y" | "w" | "h">>> = [
+      [],
+      [],
+      [],
+      [],
+      [],
+    ];
+    const links: ChainEdge[] = [];
+    const seenMat = new Map<string, string>();
+    const seenOrigin = new Map<string, string>();
+
+    const comps = supplyChain?.components ?? [];
+    const prodName = supplyChain?.productCategory ?? "Product";
+
+    // Column 0 (Raw Materials) + Column 1 (Sub-Assemblies) + Column 2 (Origins / Assembly Hubs)
+    for (const comp of comps) {
+      const ov = hubOverrides[comp.id];
+      const originId = ov ? ov.hubId : comp.primaryOriginId;
+      const originName = ov
+        ? ov.hubName
+        : comp.primaryOriginName.split("/")[0].trim();
+      const tariff = ov ? ov.tariffPct : comp.primaryTariffPct ?? 12;
+
+      colItems[1].push({
+        id: comp.id,
+        col: 1,
+        label: comp.component,
+        sub: `${originName} · ~${tariff}%`,
+        tone: ov ? "accent" : "cyan",
+        originId,
+        question: `Explain sourcing hubs, tariffs, and risks for ${comp.component} in ${prodName}`,
+      });
+
+      for (const m of comp.rawMaterials) {
+        const key = m.name.toLowerCase();
+        let matId = seenMat.get(key);
+        if (!matId) {
+          matId = `mat-${seenMat.size}`;
+          seenMat.set(key, matId);
+          colItems[0].push({
+            id: matId,
+            col: 0,
+            label: m.name,
+            sub: `${m.origin} · ${m.riskLevel}`,
+            tone:
+              m.riskLevel === "high"
+                ? "danger"
+                : m.riskLevel === "medium"
+                ? "warn"
+                : "neutral",
+            originId: m.originId,
+            question: `Explain raw material supply risk and alternatives for ${m.name} sourced from ${m.origin}`,
+          });
+        }
+        links.push({
+          id: `${matId}->${comp.id}`,
+          from: matId,
+          to: comp.id,
+          color: m.riskLevel === "high" ? "#F87171" : "#38BDF8",
+        });
+      }
+
+      let origNodeId = seenOrigin.get(originId);
+      if (!origNodeId) {
+        origNodeId = `orig-${originId}`;
+        seenOrigin.set(originId, origNodeId);
+        const hubComp = supplyChain?.hubComparisons.find(
+          (h) => h.jurisdictionId === originId
+        );
+        colItems[2].push({
+          id: origNodeId,
+          col: 2,
+          label: `${originName} (Made)`,
+          sub: hubComp
+            ? `Score ${hubComp.overallScore}/100 · ~${hubComp.transitDaysToUs}d`
+            : `Origin · ~${tariff}% est.`,
+          tone: "cyan",
+          originId,
+          question: `What export rules and factory advantages apply to making ${prodName} in ${originName}?`,
+        });
+      }
+      links.push({
+        id: `${comp.id}->${origNodeId}`,
+        from: comp.id,
+        to: origNodeId,
+        color: ov ? "#00F59B" : "#38BDF8",
+      });
+    }
+
+    // Add route origins / assembly hubs not yet represented
+    const routeOrigins = routeStops.filter((s) => s.role === "origin");
+    for (const st of routeOrigins) {
+      if (!seenOrigin.has(st.id)) {
+        const origNodeId = `orig-${st.id}`;
+        seenOrigin.set(st.id, origNodeId);
+        const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
+        colItems[2].push({
+          id: origNodeId,
+          col: 2,
+          label: `${name} (Made)`,
+          sub: "Active route origin",
+          tone: "cyan",
+          originId: st.id,
+          question: `Explain export controls and transport rules for ${prodName} made in ${name}`,
+        });
+      }
+    }
+
+    // Add top recommended alternate assembly hubs into Column 2 for multi-chain comparison
+    for (const hub of (supplyChain?.hubComparisons ?? []).slice(0, 3)) {
+      if (!seenOrigin.has(hub.jurisdictionId)) {
+        const origNodeId = `orig-${hub.jurisdictionId}`;
+        seenOrigin.set(hub.jurisdictionId, origNodeId);
+        colItems[2].push({
+          id: origNodeId,
+          col: 2,
+          label: `${hub.name} (Alt Hub)`,
+          sub: `Score ${hub.overallScore} · ~${hub.estimatedTariffPct}% · ~${hub.transitDaysToUs}d`,
+          tone: "neutral",
+          originId: hub.jurisdictionId,
+          question: `Compare ${hub.name} as an alternate assembly hub for ${prodName}`,
+        });
+        if (comps[0]) {
+          links.push({
+            id: `${comps[0].id}->${origNodeId}`,
+            from: comps[0].id,
+            to: origNodeId,
+            color: "rgba(148,197,232,0.45)",
+          });
+        }
+      }
+    }
+
+    // Column 3: Transit Hubs (or Direct Corridor node if none)
+    const transits = routeStops.filter((s) => s.role === "transit");
+    const transitIds: string[] = [];
+    if (transits.length > 0) {
+      for (const st of transits) {
+        const tId = `transit-${st.id}`;
+        transitIds.push(tId);
+        const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
+        const m = metricsById?.get(st.id);
+        colItems[3].push({
+          id: tId,
+          col: 3,
+          label: `${name} (Transit)`,
+          sub: m ? `${m.totalRules} rules · Bonded hub` : "Bonded customs transit",
+          tone: "warn",
+          originId: st.id,
+          question: `Explain transit and customs screening rules passing through ${name}`,
+        });
+      }
+    } else {
+      const directId = "transit-direct";
+      transitIds.push(directId);
+      colItems[3].push({
+        id: directId,
+        col: 3,
+        label: "Direct Freight Corridor",
+        sub: "Ocean / Air carrier screening",
+        tone: "warn",
+        question: `What international freight safety rules apply on a direct shipment of ${prodName}?`,
+      });
+    }
+
+    for (const origId of seenOrigin.values()) {
+      for (const tId of transitIds) {
+        links.push({
+          id: `${origId}->${tId}`,
+          from: origId,
+          to: tId,
+          color: "#F59E0B",
+        });
+      }
+    }
+
+    // Column 4: Target Sell Markets & Active Rules
+    const sells = routeStops.filter((s) => s.role === "sell");
+    const targetSells = sells.length > 0 ? sells : routeStops.slice(-1);
+    for (const st of targetSells) {
+      const sId = `sell-${st.id}`;
+      const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
+      const m = metricsById?.get(st.id);
+      const topRule = m?.rules?.[0];
+      colItems[4].push({
+        id: sId,
+        col: 4,
+        label: `${name} (Sell)`,
+        sub: m
+          ? `${m.totalRules} active rules · ${m.incidentsCount} alerts`
+          : "Destination retail market",
+        tone: "accent",
+        originId: st.id,
+        question: `Explain local import and selling rules for ${prodName} in ${name}`,
+      });
+      for (const tId of transitIds) {
+        links.push({
+          id: `${tId}->${sId}`,
+          from: tId,
+          to: sId,
+          color: "#00F59B",
+        });
+      }
+      if (topRule) {
+        const rId = `rule-${st.id}-${topRule.id}`;
+        colItems[4].push({
+          id: rId,
+          col: 4,
+          label: topRule.title.slice(0, 32),
+          sub: `${topRule.code} · ${name}`,
+          tone: "warn",
+          originId: st.id,
+          question: `Explain ${topRule.title} (${topRule.code}) in ${name} in plain English`,
+        });
+        links.push({
+          id: `${sId}->${rId}`,
+          from: sId,
+          to: rId,
+          color: "#F59E0B",
+        });
+      }
+    }
+
+    // Compute clean swimlane coordinates
+    const colW = 248;
+    const nodeW = 204;
+    const nodeH = 54;
+    const rowGap = 18;
+    const topPad = 56;
+    const leftPad = 24;
+
+    const maxRows = Math.max(2, ...colItems.map((c) => c.length));
+    const totalH = topPad + maxRows * (nodeH + rowGap) + 36;
+    const totalW = leftPad * 2 + colItems.length * colW;
+
+    const positioned: ChainNode[] = [];
+    colItems.forEach((items, colIdx) => {
+      const colHeight = items.length * nodeH + Math.max(0, items.length - 1) * rowGap;
+      const startY = topPad + Math.max(0, (totalH - topPad - 24 - colHeight) / 2);
+      items.forEach((item, rowIdx) => {
+        positioned.push({
+          ...item,
+          x: leftPad + colIdx * colW,
+          y: startY + rowIdx * (nodeH + rowGap),
+          w: nodeW,
+          h: nodeH,
+        });
+      });
+    });
+
+    return {
+      nodes: positioned,
+      edges: links,
+      canvasW: totalW,
+      canvasH: totalH,
+    };
+  }, [supplyChain, routeStops, byId, metricsById, hubOverrides]);
+
+  const nodeById = useMemo(
+    () => new Map(nodes.map((n) => [n.id, n])),
+    [nodes]
+  );
+
+  // Highlight entire connected upstream + downstream chain when hovering or selecting any node
+  const focusId = hoveredId || selectedId;
+  const activeChainIds = useMemo(() => {
+    if (!focusId) return null;
+    const visited = new Set<string>([focusId]);
+    // Walk upstream
+    const upQueue = [focusId];
+    while (upQueue.length > 0) {
+      const cur = upQueue.shift()!;
+      for (const e of edges) {
+        if (e.to === cur && !visited.has(e.from)) {
+          visited.add(e.from);
+          upQueue.push(e.from);
+        }
+      }
+    }
+    // Walk downstream
+    const downQueue = [focusId];
+    while (downQueue.length > 0) {
+      const cur = downQueue.shift()!;
+      for (const e of edges) {
+        if (e.from === cur && !visited.has(e.to)) {
+          visited.add(e.to);
+          downQueue.push(e.to);
+        }
+      }
+    }
+    return visited;
+  }, [focusId, edges]);
+
+  // Optional smooth horizontal auto-scroll tour across huge multi-chains
+  useEffect(() => {
+    if (!autoPan) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.08, (now - last) / 1000);
+      last = now;
+      if (!hoverPauseRef.current && !document.hidden) {
+        setPan((prev) => {
+          const minX = -Math.max(260, canvasW * zoom - 560);
+          const nextX = prev.x - 38 * dt;
+          return { ...prev, x: nextX < minX ? 28 : nextX };
+        });
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [autoPan, canvasW, zoom]);
+
+  const activeNode = selectedId ? nodeById.get(selectedId) ?? null : null;
+
+  return (
+    <div
+      onMouseEnter={() => {
+        hoverPauseRef.current = true;
+      }}
+      onMouseLeave={() => {
+        hoverPauseRef.current = false;
+      }}
+      onWheel={(e) => {
+        e.stopPropagation();
+        if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          const factor = Math.exp(-e.deltaY * 0.0014);
+          setZoom((z) => Math.max(0.38, Math.min(1.85, Number((z * factor).toFixed(3)))));
+        } else {
+          setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+        }
+      }}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current) return;
+        setPan({
+          x: dragRef.current.px + (e.clientX - dragRef.current.x),
+          y: dragRef.current.py + (e.clientY - dragRef.current.y),
+        });
+      }}
+      onPointerUp={() => {
+        dragRef.current = null;
+      }}
+      className="relative w-full h-full overflow-hidden bg-[#040A11] select-none cursor-grab active:cursor-grabbing rounded-[10px]"
+    >
+      {/* Subtle 2D Blueprint Grid */}
+      <svg className="pointer-events-none absolute inset-0 w-full h-full opacity-25">
+        <defs>
+          <pattern id="multichain-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+            <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#38BDF8" strokeOpacity="0.24" strokeWidth="0.7" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#multichain-grid)" />
+      </svg>
+
+      {/* Interactive Pannable / Zoomable 2D Multi-Chain SVG */}
+      <svg className="w-full h-full block">
+        <g transform={`translate(${pan.x.toFixed(1)}, ${pan.y.toFixed(1)}) scale(${zoom})`}>
+          {/* Column Swimlane Headers */}
+          {COL_HEADERS.map((hdr, idx) => (
+            <g key={hdr} transform={`translate(${24 + idx * 248}, 18)`}>
+              <rect
+                width={204}
+                height={24}
+                rx={6}
+                fill="rgba(8, 17, 24, 0.85)"
+                stroke="rgba(148, 197, 232, 0.2)"
+              />
+              <text
+                x={102}
+                y={16}
+                textAnchor="middle"
+                fill="#7DD3FC"
+                fontSize={11}
+                fontWeight={600}
+              >
+                {hdr}
+              </text>
+            </g>
+          ))}
+
+          {/* Curved Bezier Multi-Chain Flow Edges */}
+          {edges.map((e) => {
+            const a = nodeById.get(e.from);
+            const b = nodeById.get(e.to);
+            if (!a || !b) return null;
+            const sameCol = a.col === b.col;
+            const x1 = sameCol ? a.x + a.w / 2 : a.x + a.w;
+            const y1 = sameCol ? a.y + a.h : a.y + a.h / 2;
+            const x2 = sameCol ? b.x + b.w / 2 : b.x;
+            const y2 = sameCol ? b.y : b.y + b.h / 2;
+            const cx = (x1 + x2) / 2;
+            const d = sameCol
+              ? `M ${x1} ${y1} L ${x2} ${y2}`
+              : `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+            const lit =
+              !activeChainIds ||
+              (activeChainIds.has(e.from) && activeChainIds.has(e.to));
+            return (
+              <path
+                key={e.id}
+                d={d}
+                fill="none"
+                stroke={e.color}
+                strokeWidth={lit ? 2 : 1.2}
+                strokeOpacity={lit ? 0.85 : 0.14}
+              />
+            );
+          })}
+
+          {/* Interactive Chain Nodes */}
+          {nodes.map((n) => {
+            const st = TONE_STYLE[n.tone];
+            const isSel = selectedId === n.id;
+            const lit = !activeChainIds || activeChainIds.has(n.id);
+            return (
+              <g
+                key={n.id}
+                transform={`translate(${n.x}, ${n.y})`}
+                opacity={lit ? 1 : 0.24}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredId(n.id)}
+                onMouseLeave={() =>
+                  setHoveredId((prev) => (prev === n.id ? null : prev))
+                }
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setSelectedId(n.id);
+                }}
+              >
+                <rect
+                  width={n.w}
+                  height={n.h}
+                  rx={9}
+                  fill={st.bg}
+                  stroke={isSel ? "#00F59B" : st.border}
+                  strokeWidth={isSel ? 2.2 : 1.2}
+                />
+                <circle cx={14} cy={19} r={4} fill={st.dot} />
+                <text
+                  x={26}
+                  y={22}
+                  fill={st.text}
+                  fontSize={12}
+                  fontWeight={600}
+                >
+                  {n.label.length > 22 ? `${n.label.slice(0, 21)}...` : n.label}
+                </text>
+                <text
+                  x={14}
+                  y={41}
+                  fill="#90A8BC"
+                  fontSize={10}
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {n.sub.length > 28 ? `${n.sub.slice(0, 27)}...` : n.sub}
+                </text>
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+
+      {/* Bottom Floating Mini Controls & Selected Node Action Strip */}
+      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-[8px] spatial-glass px-2 py-1">
+          <button
+            type="button"
+            onClick={() => setAutoPan((v) => !v)}
+            className={`px-2 py-0.5 rounded-[5px] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+              autoPan
+                ? "bg-[#00F59B]/18 text-[#00F59B]"
+                : "text-[#90A8BC] hover:text-[#EBF4FA]"
+            }`}
+          >
+            {autoPan ? <Pause size={10} /> : <Play size={10} />}
+            <span>Auto pan</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Reset 2D chain view"
+            onClick={() => {
+              setZoom(compact ? 0.62 : 0.92);
+              setPan({ x: 18, y: 12 });
+            }}
+            className="h-6 w-6 rounded-[5px] text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
+          >
+            <RotateCcw size={11} />
+          </button>
+          <span className="font-mono-code text-[10px] text-[#7DD3FC] px-1">
+            {nodes.length} nodes · {edges.length} links
+          </span>
+        </div>
+
+        {activeNode && (
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-[8px] spatial-glass px-2.5 py-1 fade-slide-in">
+            <span className="text-[11px] font-semibold text-[#EBF4FA] truncate max-w-[160px]">
+              {activeNode.label}
+            </span>
+            {activeNode.originId && onLocateOrigin && (
+              <button
+                type="button"
+                onClick={() => onLocateOrigin(activeNode.originId!)}
+                className="px-2 py-0.5 rounded-[5px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] text-[10px] font-semibold cursor-pointer"
+              >
+                Globe
+              </button>
+            )}
+            {onSelectNodeAsk && (
+              <button
+                type="button"
+                onClick={() => onSelectNodeAsk(activeNode.question)}
+                className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
+              >
+                Explain
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

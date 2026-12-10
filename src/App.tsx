@@ -59,6 +59,11 @@ import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
+import type { StationId } from "./components/spatial/VRRoom360.js";
+import type {
+  VRLiveDashboardCallbacks,
+  VRLiveDashboardData,
+} from "./components/spatial/VRStationDashboards.js";
 import { useGyroscope } from "./components/spatial/useGyroscope.js";
 import type { A2UIChoiceCard } from "../server/tanstackAiStream.js";
 import {
@@ -396,6 +401,13 @@ export default function App() {
   );
   const [gestureCue, setGestureCue] = useState<string | null>(null);
   const [dragRouteIdx, setDragRouteIdx] = useState<number | null>(null);
+  const [vrFocusRequest, setVrFocusRequest] = useState<{
+    station: StationId;
+    seq: number;
+  } | null>(null);
+  const requestVrStation = (station: StationId) => {
+    setVrFocusRequest((prev) => ({ station, seq: (prev?.seq ?? 0) + 1 }));
+  };
 
   const gyro = useGyroscope(true);
 
@@ -810,7 +822,11 @@ export default function App() {
     if (busyQuery) return;
     setBusyQuery(true);
     lastPanelOpenAtRef.current = Date.now();
-    send({ type: "OPEN_CHAT" });
+    if (overviewOpen) {
+      requestVrStation("chat");
+    } else {
+      send({ type: "OPEN_CHAT" });
+    }
 
     try {
       const targetStops = overrideStops ?? routeStops;
@@ -1221,10 +1237,103 @@ export default function App() {
   const leftOccupied = activePanel !== "none" && !isCompact && panelSide === "left";
   const rightOccupied = activePanel !== "none" && !isCompact && panelSide === "right";
 
+  const vrLiveData: VRLiveDashboardData = useMemo(
+    () => ({
+      productName: cockpitStats.productName,
+      routeLabel: routeTriggerLabel,
+      routeStops,
+      byId,
+      metricsById,
+      supplyChain: supplyChainQuery.data ?? null,
+      hubOverrides,
+      analytics: complianceAnalyticsQuery.data ?? null,
+      sessions,
+      activeSessionId,
+      followUps: followUps.map((t) => ({
+        id: t.id,
+        userText: t.userText,
+        answer: t.answer,
+        streaming: t.streaming,
+        choices: t.choices,
+        sources: t.sources,
+      })),
+      busyQuery,
+    }),
+    [
+      cockpitStats.productName,
+      routeTriggerLabel,
+      routeStops,
+      byId,
+      metricsById,
+      supplyChainQuery.data,
+      hubOverrides,
+      complianceAnalyticsQuery.data,
+      sessions,
+      activeSessionId,
+      followUps,
+      busyQuery,
+    ]
+  );
+
+  const vrCallbacks: VRLiveDashboardCallbacks = {
+    onEnterFullScreen: (ws) => {
+      send({ type: "SWITCH_WORKSPACE", workspace: ws });
+    },
+    onAskQuestion: (q) => handleAsk("llm", q),
+    onLoadChoiceInBlueprint: (choice) => {
+      const nextProd: ProductSpec = {
+        id: `prod-custom-${choice.productName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")}`,
+        name: choice.productName,
+        type: "custom",
+        isStandalone: true,
+        salesChannel: facts.salesChannel,
+      };
+      send({ type: "SET_PRODUCTS", products: [nextProd] });
+      setGestureCue(`Blueprint → ${choice.productName}`);
+      window.setTimeout(() => setGestureCue(null), 2000);
+    },
+    onDeepDiveChoice: (choice) => {
+      const nextProd: ProductSpec = {
+        id: `prod-custom-${choice.productName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")}`,
+        name: choice.productName,
+        type: "custom",
+        isStandalone: true,
+        salesChannel: facts.salesChannel,
+      };
+      send({ type: "SET_PRODUCTS", products: [nextProd] });
+      handleAsk(
+        "llm",
+        `Break down the component sourcing hubs, tariffs, and import/export regulations for ${choice.productName} across my route`,
+        undefined,
+        [nextProd]
+      );
+    },
+    onCycleStopRole: (idx) => send({ type: "CYCLE_ROLE", index: idx }),
+    onRemoveStop: (idx) => send({ type: "REMOVE_STOP", index: idx }),
+    onAddHubWithRole: (hubId, role) => handleDropHubOnRoute(hubId, role),
+    onOverridePartHub: (partId, hubId) => handleOverridePartHub(partId, hubId),
+    onOpenSession: (id) => {
+      const found = sessions.find((s) => s.id === id);
+      if (found) void handleOpenSavedSession(found);
+    },
+    onDeleteSession: (id) => {
+      void handleDeleteSession(id);
+    },
+    onStartNewGuide: () => {
+      handleStartNewGuide();
+    },
+    onFocusStation: (id) => requestVrStation(id),
+  };
+
   return (
     <SpatialCockpit
       workspace={workspace}
       overviewOpen={overviewOpen}
+      vrFocusRequest={vrFocusRequest}
       chatOpen={activePanel === "chat"}
       leftOccupied={leftOccupied}
       rightOccupied={rightOccupied}
@@ -1238,15 +1347,16 @@ export default function App() {
           : gestureCue
       }
       stats={cockpitStats}
-      sessionsCount={sessions.length}
+      vrLiveData={vrLiveData}
+      vrCallbacks={vrCallbacks}
       onSwitchWorkspace={(ws) =>
         send({ type: "SWITCH_WORKSPACE", workspace: ws })
       }
       onOpenChat={() => send({ type: "OPEN_CHAT" })}
-      onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
-      onQuickAsk={(q) => handleAsk("llm", q)}
-      onQuickAddHub={(hubId) => handleDropHubOnRoute(hubId, "origin")}
-      onSetOverview={(open) => send({ type: "SET_OVERVIEW", open })}
+      onSetOverview={(open) => {
+        if (!open) setVrFocusRequest(null);
+        send({ type: "SET_OVERVIEW", open });
+      }}
       onEmitCue={setGestureCue}
       stage={
         <>
@@ -1316,6 +1426,7 @@ export default function App() {
               routeStops={routeStops}
               previewStops={previewStops}
               byId={byId}
+              metricsById={metricsById}
               isCompact={isCompact}
               paused={overviewOpen || chatFullscreen}
               gyroRef={gyro.gyroRef}
@@ -1386,14 +1497,20 @@ export default function App() {
       {!chatFullscreen && (
         <header
           ref={topBarRef}
-          className="fixed top-0 inset-x-0 h-[54px] z-40 spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
+          className="fixed top-0 inset-x-0 h-[54px] z-[75] spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
         >
           {/* Left: Projects + Examples + Active Route */}
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               aria-label="Projects"
-              onClick={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
+              onClick={() => {
+                if (overviewOpen) {
+                  requestVrStation("projects");
+                } else {
+                  send({ type: "TOGGLE_PANEL", panel: "projects" });
+                }
+              }}
               className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
                 activePanel === "projects"
                   ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
@@ -1451,9 +1568,13 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() =>
-                    send({ type: "SWITCH_WORKSPACE", workspace: tab.id })
-                  }
+                  onClick={() => {
+                    if (overviewOpen) {
+                      requestVrStation(tab.id);
+                    } else {
+                      send({ type: "SWITCH_WORKSPACE", workspace: tab.id });
+                    }
+                  }}
                   className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
@@ -1500,7 +1621,13 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => send({ type: "TOGGLE_PANEL", panel: "chat" })}
+              onClick={() => {
+                if (overviewOpen) {
+                  requestVrStation("chat");
+                } else {
+                  send({ type: "TOGGLE_PANEL", panel: "chat" });
+                }
+              }}
               className={`h-9 px-2.5 lg:px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 activePanel === "chat"
                   ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
@@ -1690,7 +1817,7 @@ export default function App() {
       {/* =====================================================================
           UNIFIED DARK-GLASS PANEL HOST (Chat / Location / Projects)
          ===================================================================== */}
-      {activePanel === "chat" && (
+      {!overviewOpen && activePanel === "chat" && (
         <SpatialPanelHost
           title={`Research Chat — ${effectiveProducts[0]?.name ?? "Guide"}`}
           icon={<MessageSquare size={15} />}
@@ -2017,7 +2144,7 @@ export default function App() {
       )}
 
       {/* Location Visual Telemetry Panel (Orbit-Ops Instrument Style) */}
-      {activePanel === "location" && (
+      {!overviewOpen && activePanel === "location" && (
         <SpatialPanelHost
           title={selectedLoc?.name ?? "Location Telemetry"}
           icon={<MapPin size={15} />}
@@ -2596,7 +2723,7 @@ export default function App() {
       )}
 
       {/* Projects & Saved Chats Panel */}
-      {activePanel === "projects" && (
+      {!overviewOpen && activePanel === "projects" && (
         <SpatialPanelHost
           title="Projects & Chats"
           icon={<FolderOpen size={15} />}

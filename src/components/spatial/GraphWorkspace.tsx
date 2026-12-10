@@ -3,7 +3,9 @@ import * as THREE from "three";
 import { MapPin, MessageSquare, Network } from "lucide-react";
 import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { GyroState } from "./useGyroscope.js";
+import { MultiChain2DGraph } from "./MultiChain2DGraph.js";
 import {
   buildHubOverride,
   SPATIAL_HUB_MIME,
@@ -43,6 +45,7 @@ export function GraphWorkspace({
   routeStops,
   previewStops,
   byId,
+  metricsById,
   isCompact = false,
   paused = false,
   gyroRef,
@@ -60,6 +63,7 @@ export function GraphWorkspace({
   routeStops: RouteStop[];
   previewStops: RouteStop[] | null;
   byId: Map<string, JurisdictionSummary>;
+  metricsById?: Map<string, LocationAnalyticsItem>;
   isCompact?: boolean;
   paused?: boolean;
   gyroRef?: React.MutableRefObject<GyroState>;
@@ -83,6 +87,7 @@ export function GraphWorkspace({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const [graphViewMode, setGraphViewMode] = useState<"3d" | "2d">("3d");
   const [layerFilter, setLayerFilter] = useState<GraphLayerFilter>("all");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
@@ -783,12 +788,35 @@ export function GraphWorkspace({
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
-        <div ref={mountRef} className="w-full h-full" />
+        <div
+          ref={mountRef}
+          className={graphViewMode === "3d" ? "w-full h-full" : "hidden"}
+        />
+
+        {graphViewMode === "2d" && (
+          <div className="absolute inset-0 pt-16 pb-14 px-3 lg:px-[132px]">
+            <MultiChain2DGraph
+              supplyChain={supplyChain}
+              routeStops={
+                previewStops && previewStops.length > 0 ? previewStops : routeStops
+              }
+              byId={byId}
+              metricsById={metricsById}
+              hubOverrides={hubOverrides}
+              onLocateOrigin={onLocateOrigin}
+              onSelectNodeAsk={onAskAboutNode}
+            />
+          </div>
+        )}
 
         {/* Smart Decluttered 3D-tracked Labels (Focused + Neighbors Only) */}
         <div
           ref={labelsLayerRef}
-          className="pointer-events-none absolute inset-0 overflow-hidden"
+          className={
+            graphViewMode === "3d"
+              ? "pointer-events-none absolute inset-0 overflow-hidden"
+              : "hidden"
+          }
         >
           {nodes.map((n) => {
             const isSel = inspectorOpen && activeNode?.id === n.id;
@@ -839,33 +867,59 @@ export function GraphWorkspace({
           })}
         </div>
 
-        {/* Clean Layer Filter Capsule (Top-Left) */}
-        <div className="absolute top-3.5 left-4 z-20 rounded-[9px] spatial-glass p-1 flex items-center gap-1">
-          {(
-            [
-              { id: "all", label: "All" },
-              { id: "route", label: "Route" },
-              { id: "parts", label: "Parts" },
-              { id: "materials", label: "Materials" },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setLayerFilter(f.id)}
-              className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
-                layerFilter === f.id
-                  ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        {/* Clean 3D / 2D Multi-Chain Toggle + Layer Filter Capsule (Top-Left) */}
+        <div className="absolute top-3.5 left-4 z-20 flex items-center gap-1.5">
+          <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
+            {(
+              [
+                { id: "3d", label: "3D Orbit" },
+                { id: "2d", label: "2D Multi-Chain" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setGraphViewMode(m.id)}
+                className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                  graphViewMode === m.id
+                    ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/50"
+                    : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {graphViewMode === "3d" && (
+            <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "route", label: "Route" },
+                  { id: "parts", label: "Parts" },
+                  { id: "materials", label: "Materials" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setLayerFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                    layerFilter === f.id
+                      ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Hover-First Floating Telemetry Preview (Glance Without Clicking) */}
-        {hoveredNode && !inspectorOpen && !dropNotice && (
+        {/* Hover-First Floating Telemetry Preview (3D Orbit Mode Only) */}
+        {graphViewMode === "3d" && hoveredNode && !inspectorOpen && !dropNotice && (
           <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">

@@ -5,23 +5,36 @@ import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
   Activity,
-  ArrowUp,
   Box,
   Compass,
   FolderOpen,
+  GitBranch,
   Globe,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Network,
   RotateCcw,
 } from "lucide-react";
 import type { SpatialWorkspace } from "../../state/appMachine.js";
 import type { GyroState } from "./useGyroscope.js";
 import type { CockpitPreviewStats } from "./SpatialCockpit.js";
-import { DRAGGABLE_HUBS } from "./hubCatalog.js";
+import {
+  VRAnalyticsDashboard,
+  VRBlueprintDashboard,
+  VRChatDashboard,
+  VRGlobeDashboard,
+  VRGraphDashboard,
+  VRMultiChainDashboard,
+  VRProjectsDashboard,
+  type VRLiveDashboardCallbacks,
+  type VRLiveDashboardData,
+} from "./VRStationDashboards.js";
 
 export type StationId =
   | "globe"
   | "blueprint"
+  | "multichain"
   | "graph"
   | "analytics"
   | "chat"
@@ -30,19 +43,94 @@ export type StationId =
 interface StationSpec {
   id: StationId;
   label: string;
+  shortLabel: string;
   yawDeg: number; // 0 = front (-Z), +90 = right (+X), -90 = left (-X), 180 = behind (+Z)
   pitchDeg: number; // + = up overhead, - = down
-  radius: number;
+  restRadius: number;
+  expandedRadius: number;
   accent: string;
+  expandedWidthClass: string;
 }
 
+// Spacious 360-degree VR Dome layout (radius ~9.2) fitting 7 live openable dashboards comfortably
 const STATIONS: StationSpec[] = [
-  { id: "globe", label: "Globe", yawDeg: 0, pitchDeg: 0, radius: 6.4, accent: "#00F59B" },
-  { id: "blueprint", label: "Blueprint", yawDeg: 64, pitchDeg: -2, radius: 6.4, accent: "#38BDF8" },
-  { id: "graph", label: "3D Graph", yawDeg: 46, pitchDeg: 28, radius: 6.5, accent: "#7DD3FC" },
-  { id: "analytics", label: "Analytics", yawDeg: 0, pitchDeg: 38, radius: 6.2, accent: "#F59E0B" },
-  { id: "chat", label: "Chat", yawDeg: -64, pitchDeg: -2, radius: 6.4, accent: "#00F59B" },
-  { id: "projects", label: "Projects", yawDeg: 180, pitchDeg: 0, radius: 6.4, accent: "#38BDF8" },
+  {
+    id: "globe",
+    label: "3D Globe · 0° Front",
+    shortLabel: "Globe",
+    yawDeg: 0,
+    pitchDeg: 0,
+    restRadius: 9.0,
+    expandedRadius: 7.2,
+    accent: "#00F59B",
+    expandedWidthClass: "w-[470px]",
+  },
+  {
+    id: "blueprint",
+    label: "3D Blueprint · 54° Right",
+    shortLabel: "Blueprint",
+    yawDeg: 54,
+    pitchDeg: 0,
+    restRadius: 9.0,
+    expandedRadius: 7.2,
+    accent: "#38BDF8",
+    expandedWidthClass: "w-[480px]",
+  },
+  {
+    id: "multichain",
+    label: "2D Multi-Chain · 108°",
+    shortLabel: "2D Chain",
+    yawDeg: 108,
+    pitchDeg: 0,
+    restRadius: 9.0,
+    expandedRadius: 7.0,
+    accent: "#00F59B",
+    expandedWidthClass: "w-[560px]",
+  },
+  {
+    id: "graph",
+    label: "3D Graph · 48° Diag",
+    shortLabel: "3D Graph",
+    yawDeg: 48,
+    pitchDeg: 34,
+    restRadius: 9.1,
+    expandedRadius: 7.3,
+    accent: "#7DD3FC",
+    expandedWidthClass: "w-[470px]",
+  },
+  {
+    id: "analytics",
+    label: "Analytics · Overhead",
+    shortLabel: "Analytics Up",
+    yawDeg: 0,
+    pitchDeg: 38,
+    restRadius: 8.8,
+    expandedRadius: 7.1,
+    accent: "#F59E0B",
+    expandedWidthClass: "w-[490px]",
+  },
+  {
+    id: "chat",
+    label: "Research Chat · -56° Left",
+    shortLabel: "Chat",
+    yawDeg: -56,
+    pitchDeg: 0,
+    restRadius: 9.0,
+    expandedRadius: 7.2,
+    accent: "#00F59B",
+    expandedWidthClass: "w-[500px]",
+  },
+  {
+    id: "projects",
+    label: "Projects & Hubs · 180°",
+    shortLabel: "Projects 180°",
+    yawDeg: 180,
+    pitchDeg: 0,
+    restRadius: 9.0,
+    expandedRadius: 7.2,
+    accent: "#38BDF8",
+    expandedWidthClass: "w-[470px]",
+  },
 ];
 
 function sphericalToCartesian(
@@ -69,29 +157,33 @@ function lookAtOriginRotation(pos: [number, number, number]): [number, number, n
 function MiniHologramProp({
   kind,
   color,
+  expanded,
 }: {
   kind: StationId;
   color: string;
+  expanded: boolean;
 }) {
   const ref = useRef<THREE.Group>(null);
   useFrame((_, delta) => {
     if (!ref.current) return;
-    ref.current.rotation.y += delta * 0.55;
+    ref.current.rotation.y += delta * 0.5;
     if (kind === "graph" || kind === "blueprint") {
-      ref.current.rotation.x += delta * 0.22;
+      ref.current.rotation.x += delta * 0.2;
     }
   });
 
+  const yPos = expanded ? 2.45 : 1.55;
+
   if (kind === "globe") {
     return (
-      <Float speed={1.8} rotationIntensity={0.2} floatIntensity={0.35}>
-        <group ref={ref} position={[0, 1.55, 0.2]}>
+      <Float speed={1.7} rotationIntensity={0.2} floatIntensity={0.3}>
+        <group ref={ref} position={[0, yPos, 0.25]}>
           <mesh>
-            <icosahedronGeometry args={[0.46, 2]} />
+            <icosahedronGeometry args={[0.48, 2]} />
             <meshBasicMaterial color={color} wireframe transparent opacity={0.62} />
           </mesh>
           <mesh rotation={[Math.PI / 2.4, 0.2, 0]}>
-            <torusGeometry args={[0.66, 0.014, 8, 48]} />
+            <torusGeometry args={[0.7, 0.015, 8, 48]} />
             <meshBasicMaterial color="#38BDF8" transparent opacity={0.65} />
           </mesh>
         </group>
@@ -101,33 +193,33 @@ function MiniHologramProp({
 
   if (kind === "blueprint") {
     return (
-      <Float speed={1.6} rotationIntensity={0.25} floatIntensity={0.3}>
-        <group ref={ref} position={[0, 1.5, 0.2]}>
+      <Float speed={1.5} rotationIntensity={0.22} floatIntensity={0.28}>
+        <group ref={ref} position={[0, yPos, 0.25]}>
           <mesh position={[0, 0.16, 0]}>
-            <boxGeometry args={[0.65, 0.18, 0.45]} />
-            <meshBasicMaterial color={color} wireframe transparent opacity={0.7} />
+            <boxGeometry args={[0.68, 0.18, 0.48]} />
+            <meshBasicMaterial color={color} wireframe transparent opacity={0.72} />
           </mesh>
           <mesh position={[0, -0.18, 0]}>
-            <cylinderGeometry args={[0.28, 0.28, 0.16, 14]} />
-            <meshBasicMaterial color="#00F59B" wireframe transparent opacity={0.65} />
+            <cylinderGeometry args={[0.3, 0.3, 0.16, 14]} />
+            <meshBasicMaterial color="#00F59B" wireframe transparent opacity={0.66} />
           </mesh>
         </group>
       </Float>
     );
   }
 
-  if (kind === "graph") {
+  if (kind === "graph" || kind === "multichain") {
     return (
-      <Float speed={2.0} rotationIntensity={0.3} floatIntensity={0.35}>
-        <group ref={ref} position={[0, 1.38, 0.2]}>
+      <Float speed={1.9} rotationIntensity={0.26} floatIntensity={0.3}>
+        <group ref={ref} position={[0, yPos, 0.25]}>
           <mesh>
-            <octahedronGeometry args={[0.24, 0]} />
+            <octahedronGeometry args={[0.25, 0]} />
             <meshBasicMaterial color="#EBF4FA" wireframe />
           </mesh>
           {[
-            [0.52, 0.14, 0],
-            [-0.48, -0.16, 0.22],
-            [0.08, 0.35, -0.42],
+            [0.54, 0.14, 0],
+            [-0.5, -0.16, 0.24],
+            [0.1, 0.36, -0.44],
           ].map((p, idx) => (
             <mesh key={idx} position={p as [number, number, number]}>
               <icosahedronGeometry args={[0.1, 1]} />
@@ -147,10 +239,10 @@ function MiniHologramProp({
 function DomeEnvironment() {
   const meridianPoints = useMemo(() => {
     const arcs: Array<Array<[number, number, number]>> = [];
-    for (let deg = 0; deg < 360; deg += 45) {
+    for (let deg = 0; deg < 360; deg += 30) {
       const pts: Array<[number, number, number]> = [];
       for (let p = -36; p <= 84; p += 10) {
-        pts.push(sphericalToCartesian(deg, p, 10.6));
+        pts.push(sphericalToCartesian(deg, p, 15.6));
       }
       arcs.push(pts);
     }
@@ -159,16 +251,16 @@ function DomeEnvironment() {
 
   const horizonRing = useMemo(() => {
     const pts: Array<[number, number, number]> = [];
-    for (let deg = 0; deg <= 360; deg += 6) {
-      pts.push(sphericalToCartesian(deg, -18, 9.8));
+    for (let deg = 0; deg <= 360; deg += 5) {
+      pts.push(sphericalToCartesian(deg, -18, 14.2));
     }
     return pts;
   }, []);
 
-  const zenithRing = useMemo(() => {
+  const upperRing = useMemo(() => {
     const pts: Array<[number, number, number]> = [];
-    for (let deg = 0; deg <= 360; deg += 8) {
-      pts.push(sphericalToCartesian(deg, 54, 9.6));
+    for (let deg = 0; deg <= 360; deg += 6) {
+      pts.push(sphericalToCartesian(deg, 52, 14.0));
     }
     return pts;
   }, []);
@@ -176,18 +268,18 @@ function DomeEnvironment() {
   return (
     <group>
       <Stars
-        radius={28}
-        depth={24}
-        count={1300}
-        factor={2.4}
+        radius={42}
+        depth={32}
+        count={1600}
+        factor={2.6}
         saturation={0.35}
         fade
-        speed={0.45}
+        speed={0.4}
       />
 
-      {/* Full 360-degree Geodesic VR Dome surrounding the viewer */}
+      {/* Spacious 360-degree Geodesic VR Dome */}
       <mesh>
-        <sphereGeometry args={[13.5, 32, 18]} />
+        <sphereGeometry args={[19.5, 36, 20]} />
         <meshBasicMaterial
           color="#1D4E72"
           wireframe
@@ -197,14 +289,13 @@ function DomeEnvironment() {
         />
       </mesh>
 
-      {/* Meridian Ribs & Horizon / Overhead Compass Rings */}
       {meridianPoints.map((pts, idx) => (
         <Line
           key={idx}
           points={pts}
           color="#38BDF8"
           transparent
-          opacity={0.16}
+          opacity={0.14}
           lineWidth={1}
         />
       ))}
@@ -212,41 +303,99 @@ function DomeEnvironment() {
         points={horizonRing}
         color="#00F59B"
         transparent
-        opacity={0.26}
+        opacity={0.24}
         lineWidth={1.2}
       />
       <Line
-        points={zenithRing}
+        points={upperRing}
         color="#F59E0B"
         transparent
-        opacity={0.22}
+        opacity={0.2}
         lineWidth={1}
       />
 
-      {/* Holographic VR Floor Grid */}
+      {/* Bigger Holographic VR Floor Grid */}
       <Grid
-        position={[0, -3.4, 0]}
-        args={[26, 26]}
-        cellSize={1.1}
+        position={[0, -4.4, 0]}
+        args={[44, 44]}
+        cellSize={1.3}
         cellThickness={0.55}
         cellColor="#1E3A54"
-        sectionSize={4.4}
+        sectionSize={5.2}
         sectionThickness={1.0}
         sectionColor="#00F59B"
-        fadeDistance={16}
-        fadeStrength={1.6}
+        fadeDistance={24}
+        fadeStrength={1.5}
         infiniteGrid
       />
 
-      {/* Floor Center Telemetry Rings under your feet */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -3.38, 0]}>
-        <ringGeometry args={[1.6, 1.66, 64]} />
-        <meshBasicMaterial color="#00F59B" transparent opacity={0.45} side={THREE.DoubleSide} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
+        <ringGeometry args={[2.2, 2.27, 64]} />
+        <meshBasicMaterial color="#00F59B" transparent opacity={0.42} side={THREE.DoubleSide} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -3.38, 0]}>
-        <ringGeometry args={[3.2, 3.25, 64]} />
-        <meshBasicMaterial color="#38BDF8" transparent opacity={0.28} side={THREE.DoubleSide} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
+        <ringGeometry args={[4.6, 4.66, 64]} />
+        <meshBasicMaterial color="#38BDF8" transparent opacity={0.26} side={THREE.DoubleSide} />
       </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
+        <ringGeometry args={[8.8, 8.85, 96]} />
+        <meshBasicMaterial color="#38BDF8" transparent opacity={0.16} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Animated 3D station mount that smoothly glides closer in Z-space when expanded
+ */
+function AnimatedStationGroup({
+  station,
+  expanded,
+  isFacing,
+  children,
+}: {
+  station: StationSpec;
+  expanded: boolean;
+  isFacing: boolean;
+  children: React.ReactNode;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const currentRadiusRef = useRef(station.restRadius);
+
+  const initialPos = useMemo(
+    () => sphericalToCartesian(station.yawDeg, station.pitchDeg, station.restRadius),
+    [station.yawDeg, station.pitchDeg, station.restRadius]
+  );
+  const rot = useMemo(() => lookAtOriginRotation(initialPos), [initialPos]);
+
+  useFrame(() => {
+    const grp = groupRef.current;
+    if (!grp) return;
+    const targetR = expanded ? station.expandedRadius : station.restRadius;
+    if (Math.abs(currentRadiusRef.current - targetR) > 0.004) {
+      currentRadiusRef.current += (targetR - currentRadiusRef.current) * 0.11;
+      const [x, y, z] = sphericalToCartesian(
+        station.yawDeg,
+        station.pitchDeg,
+        currentRadiusRef.current
+      );
+      grp.position.set(x, y, z);
+    }
+  });
+
+  return (
+    <group ref={groupRef} position={initialPos} rotation={rot}>
+      <mesh position={[0, 0, -0.08]}>
+        <planeGeometry args={expanded ? [5.0, 3.9] : [3.4, 2.25]} />
+        <meshBasicMaterial
+          color={station.accent}
+          wireframe
+          transparent
+          opacity={expanded ? 0.34 : isFacing ? 0.28 : 0.12}
+        />
+      </mesh>
+      <MiniHologramProp kind={station.id} color={station.accent} expanded={expanded} />
+      {children}
     </group>
   );
 }
@@ -255,24 +404,35 @@ function VRFirstPersonRig({
   gyroRef,
   gyroEnabled,
   lookTargetRef,
+  targetFovRef,
   headingElRef,
+  onFacingStationChange,
 }: {
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
   lookTargetRef: React.MutableRefObject<{ yawDeg: number; pitchDeg: number } | null>;
+  targetFovRef: React.MutableRefObject<number>;
   headingElRef: React.RefObject<HTMLSpanElement>;
+  onFacingStationChange: (id: StationId) => void;
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera, gl } = useThree();
   const desiredPosRef = useRef(new THREE.Vector3());
   const prevGyroRef = useRef({ x: 0, y: 0 });
-  const targetFovRef = useRef(66);
+  const lastFacingRef = useRef<StationId>("globe");
+  const stationUnitVecs = useMemo(
+    () =>
+      STATIONS.map((st) => ({
+        id: st.id,
+        vec: new THREE.Vector3(...sphericalToCartesian(st.yawDeg, st.pitchDeg, 1)).normalize(),
+      })),
+    []
+  );
 
-  // Start inside the center looking straight ahead toward Globe (0 deg, -Z)
   useEffect(() => {
     camera.position.set(0, 0, 0.08);
     if (camera instanceof THREE.PerspectiveCamera) {
-      camera.fov = 66;
+      camera.fov = targetFovRef.current;
       camera.updateProjectionMatrix();
     }
     const ctrl = controlsRef.current;
@@ -280,9 +440,9 @@ function VRFirstPersonRig({
       ctrl.target.set(0, 0, 0);
       ctrl.update();
     }
-  }, [camera]);
+  }, [camera, targetFovRef]);
 
-  // Smooth scroll / pinch FOV zoom in 360 space
+  // Wheel on open 360 dome zooms camera FOV; scrolling inside an expanded dashboard stops propagation
   useEffect(() => {
     const dom = gl.domElement;
     const onWheel = (e: WheelEvent) => {
@@ -290,39 +450,36 @@ function VRFirstPersonRig({
       e.preventDefault();
       targetFovRef.current = THREE.MathUtils.clamp(
         targetFovRef.current + e.deltaY * 0.035,
-        40,
-        84
+        38,
+        86
       );
     };
     dom.addEventListener("wheel", onWheel, { passive: false });
     return () => dom.removeEventListener("wheel", onWheel);
-  }, [gl]);
+  }, [gl, targetFovRef]);
 
   useFrame(() => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
 
-    // Smooth FOV zoom interpolation
+    // Smooth auto-zoom FOV interpolation (panoramic 72° <-> focused 46°)
     if (camera instanceof THREE.PerspectiveCamera) {
       if (Math.abs(camera.fov - targetFovRef.current) > 0.05) {
-        camera.fov += (targetFovRef.current - camera.fov) * 0.12;
+        camera.fov += (targetFovRef.current - camera.fov) * 0.1;
         camera.updateProjectionMatrix();
       }
     }
 
-    // Smoothly turn 360 camera when user selects a compass beacon
     if (lookTargetRef.current) {
       const { yawDeg, pitchDeg } = lookTargetRef.current;
-      // Put camera on opposite tiny point of sphere around origin so it looks toward (yaw, pitch)
       const dir = sphericalToCartesian(yawDeg, pitchDeg, 1);
       desiredPosRef.current.set(-dir[0] * 0.08, -dir[1] * 0.08, -dir[2] * 0.08);
       camera.position.lerp(desiredPosRef.current, 0.12);
-      if (camera.position.distanceTo(desiredPosRef.current) < 0.0025) {
+      if (camera.position.distanceTo(desiredPosRef.current) < 0.0022) {
         lookTargetRef.current = null;
       }
       ctrl.update();
     } else if (gyroEnabled && gyroRef.current) {
-      // Subtle incremental VR head-turn from laptop mouse or phone gyroscope
       const gx = gyroRef.current.x;
       const gy = gyroRef.current.y;
       const dx = gx - prevGyroRef.current.x;
@@ -332,20 +489,36 @@ function VRFirstPersonRig({
       if (Math.abs(dx) > 0.0002 || Math.abs(dy) > 0.0002) {
         const offset = camera.position.clone().sub(ctrl.target);
         const sph = new THREE.Spherical().setFromVector3(offset);
-        sph.theta -= dx * 0.32;
-        sph.phi = THREE.MathUtils.clamp(sph.phi + dy * 0.2, 0.28, Math.PI - 0.36);
+        sph.theta -= dx * 0.26;
+        sph.phi = THREE.MathUtils.clamp(sph.phi + dy * 0.16, 0.24, Math.PI - 0.34);
         offset.setFromSpherical(sph);
         camera.position.copy(ctrl.target).add(offset);
         ctrl.update();
       }
     }
 
-    // Update live 360 compass heading without React re-renders
+    // Live 360 compass heading + auto-sync which station you are currently facing
+    const lookDir = new THREE.Vector3();
+    camera.getWorldDirection(lookDir);
     if (headingElRef.current) {
-      const lookDir = new THREE.Vector3();
-      camera.getWorldDirection(lookDir);
-      const deg = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(lookDir.x, -lookDir.z))) + 360) % 360;
+      const deg =
+        (Math.round(THREE.MathUtils.radToDeg(Math.atan2(lookDir.x, -lookDir.z))) +
+          360) %
+        360;
       headingElRef.current.textContent = `${deg}°`;
+    }
+    let bestId: StationId = lastFacingRef.current;
+    let bestDot = -2;
+    for (const s of stationUnitVecs) {
+      const dot = lookDir.dot(s.vec);
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestId = s.id;
+      }
+    }
+    if (bestId !== lastFacingRef.current) {
+      lastFacingRef.current = bestId;
+      onFacingStationChange(bestId);
     }
   });
 
@@ -356,49 +529,92 @@ function VRFirstPersonRig({
       enablePan={false}
       enableDamping
       dampingFactor={0.075}
-      rotateSpeed={-0.62}
-      minPolarAngle={0.28}
-      maxPolarAngle={Math.PI - 0.36}
+      rotateSpeed={-0.6}
+      minPolarAngle={0.24}
+      maxPolarAngle={Math.PI - 0.34}
     />
   );
 }
 
 export function VRRoom360({
   workspace,
+  focusRequest,
   stats,
+  liveData,
+  callbacks,
   gyroRef,
   gyroEnabled,
-  sessionsCount,
-  onEnterWorkspace,
-  onOpenChat,
-  onOpenProjects,
-  onQuickAsk,
-  onQuickAddHub,
   onExit,
 }: {
   workspace: SpatialWorkspace;
+  focusRequest?: { station: StationId; seq: number } | null;
   stats: CockpitPreviewStats;
+  liveData: VRLiveDashboardData;
+  callbacks: VRLiveDashboardCallbacks;
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
-  sessionsCount: number;
-  onEnterWorkspace: (ws: SpatialWorkspace) => void;
-  onOpenChat: () => void;
-  onOpenProjects: () => void;
-  onQuickAsk: (question: string) => void;
-  onQuickAddHub: (hubId: string) => void;
   onExit: () => void;
 }) {
-  const [quickPrompt, setQuickPrompt] = useState("");
-  const [activeStation, setActiveStation] = useState<StationId>(workspace);
+  const [facingStation, setFacingStation] = useState<StationId>(workspace);
+  const [expandedStations, setExpandedStations] = useState<Set<StationId>>(
+    () => new Set()
+  );
+  const [zoomedIn, setZoomedIn] = useState(false);
+
   const lookTargetRef = useRef<{ yawDeg: number; pitchDeg: number } | null>(null);
+  const targetFovRef = useRef<number>(72);
   const headingElRef = useRef<HTMLSpanElement>(null);
 
-  const lookAtStation = (station: StationSpec) => {
-    setActiveStation(station.id);
-    lookTargetRef.current = {
-      yawDeg: station.yawDeg,
-      pitchDeg: station.pitchDeg,
-    };
+  const focusAndOpenStation = (id: StationId, openDashboard = true) => {
+    const st = STATIONS.find((s) => s.id === id);
+    if (!st) return;
+    setFacingStation(id);
+    lookTargetRef.current = { yawDeg: st.yawDeg, pitchDeg: st.pitchDeg };
+    if (openDashboard) {
+      setExpandedStations((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      targetFovRef.current = 56; // Crisp auto zoom-in framed cleanly above compass bar
+      setZoomedIn(true);
+    } else {
+      targetFovRef.current = 72;
+      setZoomedIn(false);
+    }
+  };
+
+  const collapseStation = (id: StationId) => {
+    setExpandedStations((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      if (next.size === 0) {
+        targetFovRef.current = 72;
+        setZoomedIn(false);
+      }
+      return next;
+    });
+  };
+
+  const toggleOverviewZoom = () => {
+    if (zoomedIn || targetFovRef.current < 60) {
+      targetFovRef.current = 74;
+      setZoomedIn(false);
+    } else {
+      targetFovRef.current = 56;
+      setZoomedIn(true);
+    }
+  };
+
+  // Allow top bar or internal buttons to smoothly turn & open any station right inside the 360° room!
+  useEffect(() => {
+    if (!focusRequest) return;
+    focusAndOpenStation(focusRequest.station, true);
+  }, [focusRequest]);
+
+  const wrappedCallbacks: VRLiveDashboardCallbacks = {
+    ...callbacks,
+    onFocusStation: (id) => focusAndOpenStation(id, true),
   };
 
   return (
@@ -409,278 +625,234 @@ export function VRRoom360({
       <Canvas
         dpr={[1, 1.75]}
         gl={{ antialias: true, powerPreference: "high-performance" }}
-        camera={{ position: [0, 0, 0.08], fov: 66, near: 0.02, far: 120 }}
+        camera={{ position: [0, 0, 0.08], fov: 72, near: 0.02, far: 160 }}
       >
         <color attach="background" args={["#03070B"]} />
-        <fog attach="fog" args={["#03070B", 11, 30]} />
+        <fog attach="fog" args={["#03070B", 16, 42]} />
 
         <DomeEnvironment />
         <VRFirstPersonRig
           gyroRef={gyroRef}
           gyroEnabled={gyroEnabled}
           lookTargetRef={lookTargetRef}
+          targetFovRef={targetFovRef}
           headingElRef={headingElRef}
+          onFacingStationChange={setFacingStation}
         />
 
-        {/* 6 Real Interactive 3D Screens Mounted 360° Around the Viewer */}
+        {/* 7 Spacious Openable Live Dashboards Mounted 360° Around You */}
         {STATIONS.map((st) => {
-          const pos = sphericalToCartesian(st.yawDeg, st.pitchDeg, st.radius);
-          const rot = lookAtOriginRotation(pos);
-          const isCurrent = workspace === st.id || activeStation === st.id;
+          const isExpanded = expandedStations.has(st.id);
+          const isFacing = facingStation === st.id;
 
           return (
-            <group key={st.id} position={pos} rotation={rot}>
-              {/* 3D Glowing Frame Bezel & Tether Line down to Floor Grid */}
-              <mesh position={[0, 0, -0.06]}>
-                <planeGeometry args={[3.4, 2.25]} />
-                <meshBasicMaterial
-                  color={st.accent}
-                  wireframe
-                  transparent
-                  opacity={isCurrent ? 0.35 : 0.14}
-                />
-              </mesh>
-              <MiniHologramProp kind={st.id} color={st.accent} />
-
+            <AnimatedStationGroup
+              key={st.id}
+              station={st}
+              expanded={isExpanded}
+              isFacing={isFacing}
+            >
               <Html
                 transform
-                distanceFactor={5.2}
+                zIndexRange={[20, 1]}
+                distanceFactor={isExpanded ? 5.5 : 6.4}
                 position={[0, 0, 0]}
                 style={{ pointerEvents: "auto" }}
               >
                 <div
-                  className={`w-[320px] rounded-[14px] border backdrop-blur-xl p-4 shadow-[0_24px_65px_rgba(0,0,0,0.82)] transition-all ${
-                    isCurrent
-                      ? "border-[#00F59B]/75 bg-[#07141F]/92"
-                      : "border-[#94C5E8]/28 bg-[#07111A]/88 hover:border-[#00F59B]/60"
+                  className={`${
+                    isExpanded ? st.expandedWidthClass : "w-[310px]"
+                  } rounded-[14px] border backdrop-blur-xl p-4 shadow-[0_26px_72px_rgba(0,0,0,0.85)] transition-all duration-300 ${
+                    isExpanded
+                      ? "border-[#00F59B]/75 bg-[#06121C]/94"
+                      : isFacing
+                      ? "border-[#00F59B]/55 bg-[#07141F]/90"
+                      : "border-[#94C5E8]/26 bg-[#07111A]/85 hover:border-[#00F59B]/60"
                   }`}
                 >
-                  {st.id === "globe" && (
+                  {isExpanded ? (
+                    <>
+                      {st.id === "globe" && (
+                        <VRGlobeDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("globe")}
+                        />
+                      )}
+                      {st.id === "blueprint" && (
+                        <VRBlueprintDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("blueprint")}
+                        />
+                      )}
+                      {st.id === "multichain" && (
+                        <VRMultiChainDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("multichain")}
+                        />
+                      )}
+                      {st.id === "graph" && (
+                        <VRGraphDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("graph")}
+                        />
+                      )}
+                      {st.id === "analytics" && (
+                        <VRAnalyticsDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("analytics")}
+                        />
+                      )}
+                      {st.id === "chat" && (
+                        <VRChatDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("chat")}
+                        />
+                      )}
+                      {st.id === "projects" && (
+                        <VRProjectsDashboard
+                          data={liveData}
+                          callbacks={wrappedCallbacks}
+                          onCollapse={() => collapseStation("projects")}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    /* Compact Beacon Card — Click Anywhere to Open Right Here & Auto Zoom In! */
                     <button
                       type="button"
-                      onClick={() => onEnterWorkspace("globe")}
-                      className="w-full text-left grid gap-3 cursor-pointer"
+                      onClick={() => focusAndOpenStation(st.id, true)}
+                      className="w-full text-left grid gap-2.5 cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00F59B]">
-                          <Globe size={15} />
-                          <span>3D Globe · 0° Front</span>
-                        </span>
-                        <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#00F59B]/14 text-[#00F59B]">
-                          Enter
-                        </span>
-                      </div>
-                      <div className="rounded-[9px] border border-[#38BDF8]/25 bg-[#04080B]/75 p-3 text-center grid gap-1">
-                        <div className="font-mono-code text-base font-semibold text-[#EBF4FA]">
-                          {stats.routeLabel}
-                        </div>
-                        <div className="text-[11px] text-[#90A8BC]">
-                          {stats.stopCount} active stops · {stats.productName}
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {st.id === "blueprint" && (
-                    <button
-                      type="button"
-                      onClick={() => onEnterWorkspace("blueprint")}
-                      className="w-full text-left grid gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#38BDF8]">
-                          <Box size={15} />
-                          <span>3D Blueprint · 64° Right</span>
-                        </span>
-                        <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#7DD3FC]">
-                          Enter
-                        </span>
-                      </div>
-                      <div className="text-sm font-semibold text-[#EBF4FA] truncate">
-                        {stats.productName}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="rounded-[8px] border border-[#38BDF8]/25 bg-[#04080B]/75 px-3 py-2">
-                          <div className="font-mono-code text-lg font-semibold text-[#38BDF8]">
-                            {stats.partCount}
-                          </div>
-                          <div className="text-[10px] text-[#90A8BC]">Parts</div>
-                        </div>
-                        <div className="rounded-[8px] border border-[#00F59B]/25 bg-[#04080B]/75 px-3 py-2">
-                          <div className="font-mono-code text-lg font-semibold text-[#00F59B]">
-                            3D
-                          </div>
-                          <div className="text-[10px] text-[#90A8BC]">Explode</div>
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {st.id === "graph" && (
-                    <button
-                      type="button"
-                      onClick={() => onEnterWorkspace("graph")}
-                      className="w-full text-left grid gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC]">
-                          <Network size={15} className="text-[#00F59B]" />
-                          <span>3D Graph · 46° Diag</span>
-                        </span>
-                        <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#00F59B]/14 text-[#00F59B]">
-                          Enter
-                        </span>
-                      </div>
-                      <div className="rounded-[9px] border border-[#94C5E8]/20 bg-[#04080B]/75 p-3 flex items-baseline justify-between">
-                        <div>
-                          <div className="font-mono-code text-2xl font-semibold text-[#EBF4FA]">
-                            {stats.nodeCount}
-                          </div>
-                          <div className="text-[11px] text-[#90A8BC]">
-                            Orbital supply nodes
-                          </div>
-                        </div>
-                        <span className="font-mono-code text-xs text-[#00F59B]">
-                          Expandable
-                        </span>
-                      </div>
-                    </button>
-                  )}
-
-                  {st.id === "analytics" && (
-                    <button
-                      type="button"
-                      onClick={() => onEnterWorkspace("analytics")}
-                      className="w-full text-left grid gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]">
-                          <Activity size={15} className="text-[#F59E0B]" />
-                          <span>Analytics · Overhead ↑</span>
-                        </span>
-                        <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#F59E0B]/16 text-[#FDE68A]">
-                          Enter
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="rounded-[8px] border border-[#00F59B]/25 bg-[#04080B]/75 px-2.5 py-2">
-                          <div className="font-mono-code text-lg font-semibold text-[#00F59B]">
-                            {stats.activeRules}
-                          </div>
-                          <div className="text-[10px] text-[#90A8BC]">Rules</div>
-                        </div>
-                        <div className="rounded-[8px] border border-[#F87171]/25 bg-[#04080B]/75 px-2.5 py-2">
-                          <div className="font-mono-code text-lg font-semibold text-[#F87171]">
-                            {stats.liveRecalls}
-                          </div>
-                          <div className="text-[10px] text-[#90A8BC]">Recalls</div>
-                        </div>
-                        <div className="rounded-[8px] border border-[#F59E0B]/25 bg-[#04080B]/75 px-2.5 py-2">
-                          <div className="font-mono-code text-lg font-semibold text-[#F59E0B]">
-                            {stats.upcomingCount}
-                          </div>
-                          <div className="text-[10px] text-[#90A8BC]">Upcoming</div>
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {st.id === "chat" && (
-                    <div className="grid gap-2.5">
-                      <button
-                        type="button"
-                        onClick={onOpenChat}
-                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00F59B]">
-                          <MessageSquare size={15} />
-                          <span>Research Chat · -64° Left</span>
+                        <span
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold"
+                          style={{ color: st.accent }}
+                        >
+                          {st.id === "globe" && <Globe size={14} />}
+                          {st.id === "blueprint" && <Box size={14} />}
+                          {st.id === "multichain" && <GitBranch size={14} />}
+                          {st.id === "graph" && <Network size={14} />}
+                          {st.id === "analytics" && <Activity size={14} />}
+                          {st.id === "chat" && <MessageSquare size={14} />}
+                          {st.id === "projects" && <FolderOpen size={14} />}
+                          <span>{st.label}</span>
                         </span>
                         <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#00F59B]/14 text-[#00F59B]">
                           Open
                         </span>
-                      </button>
-                      <div className="text-xs font-semibold text-[#EBF4FA] truncate">
-                        {stats.productName}
                       </div>
-                      <p className="m-0 text-[11px] text-[#90A8BC] line-clamp-2 leading-relaxed">
-                        {stats.latestChatLine}
-                      </p>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const q = quickPrompt.trim();
-                          if (!q) return;
-                          setQuickPrompt("");
-                          onQuickAsk(q);
-                        }}
-                        className="flex items-center gap-1.5 rounded-[8px] border border-[#94C5E8]/25 bg-[#04080B]/90 p-1"
-                      >
-                        <div className="relative flex-1 min-w-0">
-                          <input
-                            id="vr360-quick-ask"
-                            value={quickPrompt}
-                            onChange={(e) => setQuickPrompt(e.target.value)}
-                            placeholder=" "
-                            aria-label="Ask inside 360 room"
-                            className="peer w-full bg-transparent px-2 py-1 text-xs text-[#EBF4FA] outline-none"
-                          />
-                          <label
-                            htmlFor="vr360-quick-ask"
-                            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
-                          >
-                            Ask anything
-                          </label>
-                        </div>
-                        <button
-                          type="submit"
-                          aria-label="Send"
-                          className="h-7 w-7 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/18 text-[#00F59B] flex items-center justify-center cursor-pointer shrink-0"
-                        >
-                          <ArrowUp size={13} />
-                        </button>
-                      </form>
-                    </div>
-                  )}
 
-                  {st.id === "projects" && (
-                    <div className="grid gap-2.5">
-                      <button
-                        type="button"
-                        onClick={onOpenProjects}
-                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7DD3FC]">
-                          <FolderOpen size={15} />
-                          <span>Projects & Hubs · 180° Behind</span>
-                        </span>
-                        <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#7DD3FC]">
-                          {sessionsCount} saved
-                        </span>
-                      </button>
-                      <div className="flex flex-wrap gap-1.5">
-                        {DRAGGABLE_HUBS.slice(0, 6).map((hub) => (
-                          <button
-                            key={hub.id}
-                            type="button"
-                            onClick={() => onQuickAddHub(hub.id)}
-                            className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/22 bg-[#04080B]/80 hover:border-[#00F59B]/60 text-[11px] font-medium text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer"
-                          >
-                            + {hub.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                      {st.id === "globe" && (
+                        <div className="rounded-[8px] border border-[#38BDF8]/24 bg-[#04080B]/75 px-3 py-2.5 text-center">
+                          <div className="font-mono-code text-sm font-semibold text-[#EBF4FA]">
+                            {stats.routeLabel}
+                          </div>
+                          <div className="text-[11px] text-[#90A8BC] mt-0.5">
+                            {stats.stopCount} active stops · {stats.productName}
+                          </div>
+                        </div>
+                      )}
+
+                      {st.id === "blueprint" && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="rounded-[7px] border border-[#38BDF8]/25 bg-[#04080B]/75 px-2.5 py-1.5">
+                            <div className="font-mono-code text-base font-semibold text-[#38BDF8]">
+                              {stats.partCount}
+                            </div>
+                            <div className="text-[10px] text-[#90A8BC]">Parts</div>
+                          </div>
+                          <div className="rounded-[7px] border border-[#00F59B]/25 bg-[#04080B]/75 px-2.5 py-1.5">
+                            <div className="font-mono-code text-base font-semibold text-[#00F59B]">
+                              Live
+                            </div>
+                            <div className="text-[10px] text-[#90A8BC]">Hub swaps</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {st.id === "multichain" && (
+                        <div className="rounded-[8px] border border-[#00F59B]/24 bg-[#04080B]/75 px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="text-xs text-[#C2D6E6]">
+                            5-tier flow map
+                          </span>
+                          <span className="font-mono-code text-[11px] text-[#00F59B]">
+                            2D Chain
+                          </span>
+                        </div>
+                      )}
+
+                      {st.id === "graph" && (
+                        <div className="rounded-[8px] border border-[#94C5E8]/20 bg-[#04080B]/75 px-3 py-2 flex items-baseline justify-between">
+                          <span className="font-mono-code text-lg font-semibold text-[#EBF4FA]">
+                            {stats.nodeCount}
+                          </span>
+                          <span className="text-[11px] text-[#90A8BC]">
+                            orbital nodes
+                          </span>
+                        </div>
+                      )}
+
+                      {st.id === "analytics" && (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <div className="rounded-[7px] border border-[#00F59B]/24 bg-[#04080B]/75 px-2 py-1.5">
+                            <div className="font-mono-code text-sm font-semibold text-[#00F59B]">
+                              {stats.activeRules}
+                            </div>
+                            <div className="text-[10px] text-[#90A8BC]">Rules</div>
+                          </div>
+                          <div className="rounded-[7px] border border-[#F87171]/24 bg-[#04080B]/75 px-2 py-1.5">
+                            <div className="font-mono-code text-sm font-semibold text-[#F87171]">
+                              {stats.liveRecalls}
+                            </div>
+                            <div className="text-[10px] text-[#90A8BC]">Recalls</div>
+                          </div>
+                          <div className="rounded-[7px] border border-[#F59E0B]/24 bg-[#04080B]/75 px-2 py-1.5">
+                            <div className="font-mono-code text-sm font-semibold text-[#F59E0B]">
+                              {stats.upcomingCount}
+                            </div>
+                            <div className="text-[10px] text-[#90A8BC]">Upcoming</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {st.id === "chat" && (
+                        <div className="grid gap-1">
+                          <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                            {stats.productName}
+                          </div>
+                          <div className="text-[11px] text-[#90A8BC] line-clamp-2 leading-relaxed">
+                            {stats.latestChatLine}
+                          </div>
+                        </div>
+                      )}
+
+                      {st.id === "projects" && (
+                        <div className="rounded-[8px] border border-[#38BDF8]/24 bg-[#04080B]/75 px-3 py-2 flex items-center justify-between">
+                          <span className="text-xs text-[#C2D6E6]">
+                            Projects
+                          </span>
+                          <span className="font-mono-code text-xs font-semibold text-[#7DD3FC]">
+                            {liveData.sessions.length}
+                          </span>
+                        </div>
+                      )}
+                    </button>
                   )}
                 </div>
               </Html>
-            </group>
+            </AnimatedStationGroup>
           );
         })}
       </Canvas>
 
-      {/* Bottom 360° VR Compass & Quick-Look Beacon Strip */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] rounded-[12px] spatial-glass px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.75)]">
+      {/* Bottom 360° VR Compass, Open-In-Room Beacons & Auto-Zoom Controls */}
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] spatial-glass px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.78)]">
         <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[#94C5E8]/20 shrink-0">
           <Compass size={14} className="text-[#00F59B]" />
           <span
@@ -692,38 +864,62 @@ export function VRRoom360({
         </div>
 
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-          {STATIONS.map((st) => (
-            <button
-              key={st.id}
-              type="button"
-              onClick={() => lookAtStation(st)}
-              className={`px-2.5 py-1 rounded-[7px] text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                activeStation === st.id
-                  ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
-                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-              }`}
-            >
-              {st.label}
-              {st.id === "projects" ? " 180°" : st.id === "analytics" ? " Up" : st.id === "graph" ? " 46°" : ""}
-            </button>
-          ))}
+          {STATIONS.map((st) => {
+            const open = expandedStations.has(st.id);
+            const active = facingStation === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => focusAndOpenStation(st.id, true)}
+                className={`px-2.5 py-1 rounded-[7px] text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                  active
+                    ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/50"
+                    : open
+                    ? "bg-[#38BDF8]/12 text-[#BAE6FD] border border-[#38BDF8]/35"
+                    : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                }`}
+              >
+                {open && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B]" />
+                )}
+                <span>{st.shortLabel}</span>
+              </button>
+            );
+          })}
         </div>
 
         <button
           type="button"
-          aria-label="Center 360 view"
-          onClick={() => lookAtStation(STATIONS[0])}
-          className="h-7 w-7 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer shrink-0"
+          aria-label={zoomedIn ? "Zoom out 360 room" : "Zoom in 360 room"}
+          onClick={toggleOverviewZoom}
+          className="h-7 px-2 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
         >
-          <RotateCcw size={13} />
+          {zoomedIn ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+          <span className="hidden sm:inline">{zoomedIn ? "Wide" : "Zoom"}</span>
         </button>
+
+        {expandedStations.size > 0 && (
+          <button
+            type="button"
+            aria-label="Collapse all dashboards"
+            onClick={() => {
+              setExpandedStations(new Set());
+              targetFovRef.current = 72;
+              setZoomedIn(false);
+            }}
+            className="h-7 w-7 rounded-[7px] border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <RotateCcw size={12} />
+          </button>
+        )}
 
         <button
           type="button"
           onClick={onExit}
           className="px-2.5 py-1 rounded-[7px] border border-[#38BDF8]/40 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
         >
-          Focus view
+          Exit 360°
         </button>
       </div>
     </div>
