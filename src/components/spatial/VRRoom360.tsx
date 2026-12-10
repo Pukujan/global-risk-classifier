@@ -622,7 +622,8 @@ export function VRRoom360({
       data-vr-overview="true"
       className="fixed inset-0 z-30 bg-[#03070B] pt-[54px] overflow-hidden select-none fade-slide-in"
     >
-      <Canvas
+      <div className="relative z-0 h-full w-full isolate">
+        <Canvas
         dpr={[1, 1.75]}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         camera={{ position: [0, 0, 0.08], fov: 72, near: 0.02, far: 160 }}
@@ -852,10 +853,11 @@ export function VRRoom360({
             </AnimatedStationGroup>
           );
         })}
-      </Canvas>
+        </Canvas>
+      </div>
 
       {/* Bottom 360° VR Compass, Open-In-Room Beacons & Auto-Zoom Controls */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] spatial-glass px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.78)]">
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] max-w-[97vw] rounded-[12px] border border-[#94C5E8]/26 bg-[#061018]/96 backdrop-blur-xl px-3 py-2 flex items-center gap-2 shadow-[0_18px_50px_rgba(0,0,0,0.88)]">
         <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[#94C5E8]/20 shrink-0">
           <Compass size={14} className="text-[#00F59B]" />
           <span
