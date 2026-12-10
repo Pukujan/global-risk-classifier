@@ -1,9 +1,13 @@
 import { useState } from "react";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -16,8 +20,10 @@ import {
   ChevronRight,
   ExternalLink,
   Globe,
+  History,
   MessageSquare,
   ShieldCheck,
+  TrendingUp,
   X,
 } from "lucide-react";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
@@ -28,11 +34,13 @@ import {
   MetricGauge,
   ORBIT_ACCENT,
   ORBIT_CYAN,
+  ORBIT_DANGER,
   ORBIT_WARN,
   Readout,
 } from "./Instruments.js";
 
 type DrillTab = "none" | "rules" | "incidents" | "upcoming" | "markets";
+type HistoryMode = "cumulative" | "sector" | "yearly";
 
 export function AnalyticsWorkspace({
   analytics,
@@ -48,6 +56,8 @@ export function AnalyticsWorkspace({
   onAskRule: (question: string) => void;
 }) {
   const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
+  const [historyMode, setHistoryMode] = useState<HistoryMode>("cumulative");
+  const [selectedYear, setSelectedYear] = useState<string | null>(null);
 
   const totals = analytics?.totals ?? {
     activeRules: 0,
@@ -59,6 +69,12 @@ export function AnalyticsWorkspace({
   const toggleDrill = (tab: Exclude<DrillTab, "none">) => {
     setActiveDrill((prev) => (prev === tab ? "none" : tab));
   };
+
+  const historyTimeline = analytics?.historyTimeline ?? [];
+  const activityHistory = analytics?.activityHistory ?? [];
+  const activeYearBucket = selectedYear
+    ? historyTimeline.find((pt) => pt.year === selectedYear) ?? null
+    : null;
 
   const hubChart = (supplyChain?.hubComparisons ?? []).map((h) => ({
     name: h.name.split(" ")[0],
@@ -326,6 +342,307 @@ export function AnalyticsWorkspace({
           </section>
         )}
 
+        {/* Regulatory History & Outlook Timeline (2019–2027) */}
+        {historyTimeline.length > 0 && (
+          <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp size={15} className="text-[#00F59B]" />
+                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
+                  Regulatory History &amp; Outlook (2019–2027)
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-[8px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-0.5">
+                {(
+                  [
+                    ["cumulative", "Cumulative"],
+                    ["sector", "By sector"],
+                    ["yearly", "Yearly"],
+                  ] as Array<[HistoryMode, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={historyMode === id}
+                    onClick={() => setHistoryMode(id)}
+                    className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                      historyMode === id
+                        ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/45"
+                        : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2.5">
+              <ResponsiveContainer width="100%" height="100%">
+                {historyMode === "cumulative" ? (
+                  <AreaChart
+                    data={historyTimeline}
+                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      stroke="#94C5E8"
+                      strokeOpacity={0.12}
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="year"
+                      tick={{ fill: "#90A8BC", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#081118",
+                        border: "1px solid rgba(56,189,248,0.35)",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        color: "#EBF4FA",
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="cumulativeRules"
+                      name="Total rules in force"
+                      stroke={ORBIT_ACCENT}
+                      strokeWidth={2}
+                      fill={ORBIT_ACCENT}
+                      fillOpacity={0.16}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="newRules"
+                      name="New rules that year"
+                      stroke={ORBIT_CYAN}
+                      strokeWidth={2}
+                      fill={ORBIT_CYAN}
+                      fillOpacity={0.12}
+                    />
+                  </AreaChart>
+                ) : historyMode === "sector" ? (
+                  <LineChart
+                    data={historyTimeline}
+                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      stroke="#94C5E8"
+                      strokeOpacity={0.12}
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="year"
+                      tick={{ fill: "#90A8BC", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#081118",
+                        border: "1px solid rgba(56,189,248,0.35)",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        color: "#EBF4FA",
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="batteryRules"
+                      name="E-bike & Battery rules"
+                      stroke={ORBIT_ACCENT}
+                      strokeWidth={2.2}
+                      dot={{ r: 3.5, fill: ORBIT_ACCENT }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="chipRules"
+                      name="AI & Chip controls"
+                      stroke={ORBIT_CYAN}
+                      strokeWidth={2.2}
+                      dot={{ r: 3.5, fill: ORBIT_CYAN }}
+                    />
+                  </LineChart>
+                ) : (
+                  <BarChart
+                    data={historyTimeline}
+                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      stroke="#94C5E8"
+                      strokeOpacity={0.12}
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="year"
+                      tick={{ fill: "#90A8BC", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#081118",
+                        border: "1px solid rgba(56,189,248,0.35)",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        color: "#EBF4FA",
+                      }}
+                    />
+                    <Bar
+                      dataKey="newRules"
+                      name="New active rules"
+                      fill={ORBIT_ACCENT}
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="incidents"
+                      name="Safety incidents"
+                      fill={ORBIT_DANGER}
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="upcoming"
+                      name="Upcoming / bills"
+                      fill={ORBIT_WARN}
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                )}
+              </ResponsiveContainer>
+            </div>
+
+            {/* Clickable Year Selector for Inspecting Exact Historical Milestones */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {historyTimeline.map((pt) => {
+                const isSel = selectedYear === pt.year;
+                const count = pt.events.length;
+                return (
+                  <button
+                    key={pt.year}
+                    type="button"
+                    aria-pressed={isSel}
+                    onClick={() =>
+                      setSelectedYear((prev) =>
+                        prev === pt.year ? null : pt.year
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-[7px] border font-mono-code text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isSel
+                        ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                        : pt.isForecast
+                        ? "border-[#F59E0B]/40 bg-[#3B2609]/45 text-[#FDE68A] hover:border-[#F59E0B]"
+                        : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#BDD0E0] hover:border-[#38BDF8]/55"
+                    }`}
+                  >
+                    <span>{pt.year}</span>
+                    <span className="text-[10px] opacity-75">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeYearBucket && (
+              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2 fade-slide-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    {activeYearBucket.isForecast
+                      ? `${activeYearBucket.year} Scheduled & Forecast Milestones (${activeYearBucket.events.length})`
+                      : `${activeYearBucket.year} Enforcement Milestones (${activeYearBucket.events.length})`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedYear(null)}
+                    className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {activeYearBucket.events.length === 0 ? (
+                  <div className="text-xs text-[#90A8BC]">None recorded</div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[30vh] overflow-y-auto pr-1">
+                    {activeYearBucket.events.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/80 p-2.5 grid gap-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                            {ev.title}
+                          </span>
+                          <span
+                            className={`font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border shrink-0 ${
+                              ev.kind === "incident"
+                                ? "border-[#F87171]/45 bg-[#3F1215]/70 text-[#FECACA]"
+                                : ev.kind === "upcoming"
+                                ? "border-[#F59E0B]/45 bg-[#3B2609]/70 text-[#FDE68A]"
+                                : "border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B]"
+                            }`}
+                          >
+                            {ev.code}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                          <span className="truncate">
+                            {ev.jurisdictionName} ({ev.date})
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskRule(
+                                  `Explain ${ev.title} in ${ev.jurisdictionName} (${ev.date}) in plain English`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 text-[#00F59B] hover:underline font-medium cursor-pointer"
+                            >
+                              <MessageSquare size={10} />
+                              <span>Explain</span>
+                            </button>
+                            {ev.sourceUrl && (
+                              <a
+                                href={ev.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                              >
+                                <span>Source</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Hub Scorecard + Rules by Region */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
@@ -495,6 +812,64 @@ export function AnalyticsWorkspace({
             )}
           </section>
         </div>
+
+        {/* Saved Research Activity Timeline */}
+        {activityHistory.length > 0 && (
+          <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History size={15} className="text-[#38BDF8]" />
+                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
+                  Your Saved Research Activity
+                </h2>
+              </div>
+              <span className="font-mono-code text-[11px] text-[#90A8BC]">
+                {activityHistory.reduce((acc, d) => acc + d.guides, 0)} saved guides
+              </span>
+            </div>
+            <div className="h-32 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={activityHistory}
+                  margin={{ top: 6, right: 12, left: -20, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    stroke="#94C5E8"
+                    strokeOpacity={0.12}
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: "#90A8BC", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#081118",
+                      border: "1px solid rgba(56,189,248,0.35)",
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                      color: "#EBF4FA",
+                    }}
+                  />
+                  <Bar
+                    dataKey="guides"
+                    name="Guides updated"
+                    fill={ORBIT_CYAN}
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+        )}
 
         {/* Live Incidents & Upcoming Bills Feeds */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

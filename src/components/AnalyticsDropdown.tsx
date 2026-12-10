@@ -3,6 +3,28 @@ import { Bar, BarChart, Cell, ResponsiveContainer, XAxis, YAxis } from "recharts
 import { AlertTriangle, CalendarClock, ExternalLink, Globe, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+export interface ComplianceHistoryEvent {
+  id: string;
+  title: string;
+  code: string;
+  kind: "rule" | "incident" | "upcoming";
+  date: string;
+  jurisdictionName: string;
+  sourceUrl: string;
+}
+
+export interface ComplianceHistoryPoint {
+  year: string;
+  isForecast: boolean;
+  newRules: number;
+  cumulativeRules: number;
+  batteryRules: number;
+  chipRules: number;
+  incidents: number;
+  upcoming: number;
+  events: ComplianceHistoryEvent[];
+}
+
 export interface ComplianceAnalyticsData {
   totals: {
     activeRules: number;
@@ -17,6 +39,8 @@ export interface ComplianceAnalyticsData {
     incidents: number;
   }>;
   byCategory: Array<{ category: string; count: number }>;
+  historyTimeline?: ComplianceHistoryPoint[];
+  activityHistory?: Array<{ date: string; guides: number }>;
   incidents: Array<{
     id: string;
     title: string;
@@ -40,6 +64,7 @@ export interface ComplianceAnalyticsData {
     code: string;
     title: string;
     jurisdictionName: string;
+    effectiveDate?: string;
     sourceTitle: string;
     sourceUrl: string;
   }>;
