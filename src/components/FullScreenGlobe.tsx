@@ -62,15 +62,18 @@ export function FullScreenGlobe({
   routeStops,
   locationMetrics,
   onToggleStop,
+  onAskAboutStandard,
   onClose,
 }: {
   atlas: JurisdictionSummary[];
   routeStops: RouteStop[];
   locationMetrics: LocationAnalyticsItem[];
   onToggleStop: (id: string) => void;
+  onAskAboutStandard?: (standardCode: string, placeName: string) => void;
   onClose: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeMetric, setActiveMetric] = useState<"rules" | "incidents" | "upcoming">("rules");
   const [zoomPct, setZoomPct] = useState(100);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const globeRef = useRef<GlobeInstance | null>(null);
@@ -114,6 +117,7 @@ export function FullScreenGlobe({
 
   const flyToLocation = (loc: JurisdictionSummary | null) => {
     setSelectedId(loc ? loc.id : null);
+    setActiveMetric("rules");
     const g = globeRef.current;
     if (!g) return;
     if (loc) {
@@ -384,8 +388,8 @@ export function FullScreenGlobe({
       <div className="flex-1 relative overflow-hidden">
         <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-        {/* Location-Based Chart Slab */}
-        <div className="absolute left-4 bottom-4 right-4 sm:right-auto sm:w-[360px] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.25)] p-4 grid gap-3 z-20 fade-slide-in">
+        {/* Location-Based Scrollable Chart Slab */}
+        <div className="absolute left-4 bottom-4 right-4 sm:right-auto sm:w-[370px] max-h-[70vh] overflow-y-auto rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.25)] p-4 grid gap-3 content-start z-20 fade-slide-in">
           {selectedLoc && selectedMetrics ? (
             <>
               <div className="flex items-start justify-between gap-2">
@@ -405,77 +409,145 @@ export function FullScreenGlobe({
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-[8px] border border-[#111110]/15 bg-[#D7ECE2] px-2.5 py-2">
-                  <span className="text-[11px] text-[#083D2C] block">Rules</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveMetric("rules")}
+                  className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
+                    activeMetric === "rules"
+                      ? "border-[#083D2C] bg-[#D7ECE2]"
+                      : "border-[#083D2C]/20 bg-[#D7ECE2]/70 hover:bg-[#D7ECE2]"
+                  }`}
+                >
+                  <span className="text-[11px] font-medium text-[#083D2C] block">Rules</span>
                   <strong className="text-base font-semibold text-[#083D2C]">
                     {selectedMetrics.totalRules}
                   </strong>
-                </div>
-                <div className="rounded-[8px] border border-[#111110]/15 bg-[#F8E3DF] px-2.5 py-2">
-                  <span className="text-[11px] text-[#7A2318] block">Incidents</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMetric("incidents")}
+                  className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
+                    activeMetric === "incidents"
+                      ? "border-[#7A2318] bg-[#F8E3DF]"
+                      : "border-[#7A2318]/20 bg-[#F8E3DF]/70 hover:bg-[#F8E3DF]"
+                  }`}
+                >
+                  <span className="text-[11px] font-medium text-[#7A2318] block">Incidents</span>
                   <strong className="text-base font-semibold text-[#7A2318]">
                     {selectedMetrics.incidentsCount}
                   </strong>
-                </div>
-                <div className="rounded-[8px] border border-[#111110]/15 bg-[#F6E4C4] px-2.5 py-2">
-                  <span className="text-[11px] text-[#4F3205] block">Upcoming</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMetric("upcoming")}
+                  className={`text-left rounded-[8px] border-[1.5px] px-2.5 py-2 cursor-pointer transition-colors ${
+                    activeMetric === "upcoming"
+                      ? "border-[#4F3205] bg-[#F6E4C4]"
+                      : "border-[#4F3205]/20 bg-[#F6E4C4]/70 hover:bg-[#F6E4C4]"
+                  }`}
+                >
+                  <span className="text-[11px] font-medium text-[#4F3205] block">Upcoming</span>
                   <strong className="text-base font-semibold text-[#4F3205]">
                     {selectedMetrics.upcomingCount}
                   </strong>
-                </div>
+                </button>
               </div>
 
-              {selectedMetrics.upcoming.length > 0 && (
-                <div className="rounded-[8px] border border-[#4F3205]/20 bg-[#F6E4C4]/45 px-3 py-2 text-xs text-[#4F3205] font-medium">
-                  {selectedMetrics.upcoming[0].title} — {selectedMetrics.upcoming[0].timeline}
+              {activeMetric === "upcoming" && (
+                <div className="grid gap-1.5">
+                  {selectedMetrics.upcoming.length === 0 ? (
+                    <div className="rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] px-3 py-2 text-xs text-[#3D3C38]">
+                      None tracked
+                    </div>
+                  ) : (
+                    selectedMetrics.upcoming.map((u, idx) => (
+                      <a
+                        key={idx}
+                        href={u.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[8px] border border-[#4F3205]/25 bg-[#F6E4C4]/55 hover:bg-[#F6E4C4] px-3 py-2 text-xs text-[#4F3205] font-medium flex items-center justify-between gap-2"
+                      >
+                        <span>
+                          {u.title} — {u.timeline}
+                        </span>
+                        <ExternalLink size={12} className="shrink-0" />
+                      </a>
+                    ))
+                  )}
                 </div>
               )}
 
-              {selectedMetrics.incidents.length > 0 && (
-                <div className="rounded-[8px] border border-[#7A2318]/25 bg-[#F8E3DF]/55 px-3 py-2 text-xs text-[#7A2318] font-medium">
-                  {selectedMetrics.incidents[0].title}
+              {activeMetric === "incidents" && (
+                <div className="grid gap-1.5">
+                  {selectedMetrics.incidents.length === 0 ? (
+                    <div className="rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] px-3 py-2 text-xs text-[#3D3C38]">
+                      None active
+                    </div>
+                  ) : (
+                    selectedMetrics.incidents.map((inc, idx) => (
+                      <a
+                        key={idx}
+                        href={inc.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[8px] border border-[#7A2318]/25 bg-[#F8E3DF]/65 hover:bg-[#F8E3DF] px-3 py-2 text-xs text-[#7A2318] font-medium flex items-center justify-between gap-2"
+                      >
+                        <span>{inc.title}</span>
+                        <ExternalLink size={12} className="shrink-0" />
+                      </a>
+                    ))
+                  )}
                 </div>
               )}
 
-              <div className="h-32 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={locationChartData}
-                    margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
-                  >
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fill: "#3D3C38", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#3D3C38", fontSize: 10 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                      {locationChartData.map((entry, idx) => (
-                        <Cell
-                          key={entry.label}
-                          fill={idx % 2 === 0 ? "#0B4F3A" : "#235C8D"}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {activeMetric === "rules" && (
+                <div className="h-32 w-full rounded-[8px] border border-[#111110]/14 bg-[#FAF9F6] p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={locationChartData}
+                      margin={{ top: 4, right: 6, left: -24, bottom: 0 }}
+                    >
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fill: "#3D3C38", fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: "#3D3C38", fontSize: 10 }}
+                        axisLine={false}
+                        tickLine={false}
+                        allowDecimals={false}
+                      />
+                      <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                        {locationChartData.map((entry, idx) => (
+                          <Cell
+                            key={entry.label}
+                            fill={idx % 2 === 0 ? "#0B4F3A" : "#235C8D"}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
 
               {selectedMetrics.standards.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {selectedMetrics.standards.slice(0, 5).map((std) => (
-                    <span
+                    <button
                       key={std}
-                      className="font-mono-code text-[11px] font-medium px-2 py-0.5 rounded-[6px] border border-[#111110]/16 bg-[#F1EFE9] text-[#111110]"
+                      type="button"
+                      onClick={() => {
+                        if (onAskAboutStandard) {
+                          onAskAboutStandard(std, selectedLoc.name.split(",")[0]);
+                        }
+                      }}
+                      className="font-mono-code text-[11px] font-medium px-2.5 py-1 rounded-[6px] border border-[#111110]/20 bg-[#F1EFE9] hover:bg-[#0B4F3A] hover:text-[#FAF9F6] text-[#111110] cursor-pointer transition-colors"
                     >
                       {std}
-                    </span>
+                    </button>
                   ))}
                 </div>
               )}

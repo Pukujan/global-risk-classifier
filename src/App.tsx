@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ExternalLink,
   Globe,
-  Maximize2,
   PanelLeft,
   Plus,
   SlidersHorizontal,
@@ -634,9 +633,10 @@ export default function App() {
               setPopoverOpen(false);
               setFullGlobeOpen(true);
             }}
-            className="h-10 w-10 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#0B4F3A] hover:bg-[#F1EFE9] flex items-center justify-center cursor-pointer"
+            className="h-10 px-3 rounded-[8px] border-[1.5px] border-[#111110]/18 bg-[#FAF9F6] text-[#0B4F3A] hover:bg-[#F1EFE9] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Maximize2 size={16} />
+            <Globe size={16} />
+            <span className="hidden sm:inline">Globe</span>
           </button>
 
           <div className="relative" ref={analyticsRef}>
@@ -915,6 +915,10 @@ export default function App() {
           routeStops={routeStops}
           locationMetrics={locationMetricsQuery.data?.locations ?? []}
           onToggleStop={handleToggleStop}
+          onAskAboutStandard={(std, place) => {
+            setFullGlobeOpen(false);
+            void handleAsk("llm", `Explain ${std} in ${place} in plain English`);
+          }}
           onClose={() => setFullGlobeOpen(false)}
         />
       )}

@@ -59,8 +59,8 @@ export function AnalyticsDropdown({
   const [tab, setTab] = useState<AnalyticsTab>("overview");
 
   return (
-    <div className="absolute right-0 top-12 w-[390px] max-w-[calc(100vw-32px)] rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
-      <div className="px-4 py-3 border-b border-[#111110]/14 flex items-center justify-between gap-2 bg-[#FAF9F6]">
+    <div className="absolute right-0 top-12 w-[390px] max-w-[calc(100vw-32px)] max-h-[82vh] flex flex-col rounded-[10px] border-[1.5px] border-[#111110]/22 bg-[#FFFFFF] shadow-[3px_3px_0_rgba(17,17,16,0.14)] z-40 overflow-hidden fade-slide-in">
+      <div className="px-4 py-3 shrink-0 border-b border-[#111110]/14 flex items-center justify-between gap-2 bg-[#FAF9F6]">
         <div className="flex items-center gap-2">
           <ShieldCheck size={15} className="text-[#0B4F3A]" />
           <span className="text-sm font-semibold text-[#111110]">
@@ -78,7 +78,7 @@ export function AnalyticsDropdown({
       </div>
 
       {/* In-Place Tab Bar */}
-      <div className="px-3 py-2 border-b border-[#111110]/12 bg-[#FAF9F6] grid grid-cols-4 gap-1">
+      <div className="px-3 py-2 shrink-0 border-b border-[#111110]/12 bg-[#FAF9F6] grid grid-cols-4 gap-1">
         {(
           [
             ["overview", "Overview"],
@@ -102,34 +102,53 @@ export function AnalyticsDropdown({
         ))}
       </div>
 
-      <div className="p-4 grid gap-4 max-h-[72vh] overflow-y-auto">
+      <div className="p-4 flex-1 overflow-y-auto grid gap-4 content-start">
         {tab === "overview" && (
           <>
             <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#D7ECE2] p-2.5 grid gap-0.5">
-                <span className="text-xs text-[#083D2C]">Active rules</span>
+              <button
+                type="button"
+                onClick={() => setTab("rules")}
+                className="text-left rounded-[8px] border-[1.5px] border-[#083D2C]/25 bg-[#D7ECE2] hover:bg-[#C7E4D6] p-2.5 grid gap-0.5 cursor-pointer transition-colors"
+              >
+                <span className="text-xs font-medium text-[#083D2C]">Active rules</span>
                 <strong className="text-lg font-semibold text-[#083D2C]">
                   {data?.totals.activeRules ?? 0}
                 </strong>
-              </div>
-              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#F8E3DF] p-2.5 grid gap-0.5">
-                <span className="text-xs text-[#7A2318]">Incidents</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("incidents")}
+                className="text-left rounded-[8px] border-[1.5px] border-[#7A2318]/25 bg-[#F8E3DF] hover:bg-[#F3D3CD] p-2.5 grid gap-0.5 cursor-pointer transition-colors"
+              >
+                <span className="text-xs font-medium text-[#7A2318]">Incidents</span>
                 <strong className="text-lg font-semibold text-[#7A2318]">
                   {data?.totals.incidents ?? 0}
                 </strong>
-              </div>
-              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#F6E4C4] p-2.5 grid gap-0.5">
-                <span className="text-xs text-[#4F3205]">Upcoming</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("forecast")}
+                className="text-left rounded-[8px] border-[1.5px] border-[#4F3205]/25 bg-[#F6E4C4] hover:bg-[#EFD7AC] p-2.5 grid gap-0.5 cursor-pointer transition-colors"
+              >
+                <span className="text-xs font-medium text-[#4F3205]">Upcoming</span>
                 <strong className="text-lg font-semibold text-[#4F3205]">
                   {data?.totals.upcoming ?? 0}
                 </strong>
-              </div>
-              <div className="rounded-[8px] border-[1.5px] border-[#111110]/16 bg-[#DBE9F5] p-2.5 grid gap-0.5">
-                <span className="text-xs text-[#103252]">Markets</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFullGlobe();
+                }}
+                className="text-left rounded-[8px] border-[1.5px] border-[#103252]/25 bg-[#DBE9F5] hover:bg-[#CBE0F2] p-2.5 grid gap-0.5 cursor-pointer transition-colors"
+              >
+                <span className="text-xs font-medium text-[#103252]">Markets</span>
                 <strong className="text-lg font-semibold text-[#103252]">
                   {data?.totals.reviewedMarkets ?? 0}
                 </strong>
-              </div>
+              </button>
             </div>
 
             {data?.byRegion && (
