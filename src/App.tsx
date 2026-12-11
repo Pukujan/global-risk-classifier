@@ -13,8 +13,11 @@ import {
   Box,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileArchive,
+  FileText,
   FolderOpen,
   GitBranch,
   Globe,
@@ -24,6 +27,8 @@ import {
   MessageSquare,
   Network,
   Orbit,
+  Paperclip,
+  Pause,
   Play,
   Plus,
   Search,
@@ -72,6 +77,11 @@ import type {
 } from "./components/spatial/VRStationDashboards.js";
 import { useGyroscope } from "./components/spatial/useGyroscope.js";
 import type { A2UIChoiceCard } from "../server/tanstackAiStream.js";
+import type {
+  CopilotTourStep,
+  IngestedFileSummary,
+  ProjectIngestResult,
+} from "../server/projectIngest.js";
 import {
   buildHubOverride,
   LiveHubDock,
@@ -140,6 +150,8 @@ interface FollowUpTurn {
   visual?: VisualBlock;
   choices?: A2UIChoiceCard[];
   sources?: Array<{ title: string; url: string }>;
+  uploadedFiles?: IngestedFileSummary[];
+  tourSteps?: CopilotTourStep[];
   folded?: boolean;
   walkStopId?: string;
   alternatives?: AlternativesResult;
@@ -418,6 +430,15 @@ export default function App() {
   const [isCompact, setIsCompact] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
+  const [uploadedDocContext, setUploadedDocContext] = useState<string>("");
+  const [uploadingFiles, setUploadingFiles] = useState<boolean>(false);
+  const [chatDragOver, setChatDragOver] = useState<boolean>(false);
+  const chatFileInputRef = useRef<HTMLInputElement>(null);
+  const [copilotTour, setCopilotTour] = useState<{
+    steps: CopilotTourStep[];
+    index: number;
+    playing: boolean;
+  } | null>(null);
   const [sourcesTab, setSourcesTab] = useState<"sources" | "charts">("sources");
   const [locationQuestion, setLocationQuestion] = useState("");
   const [askInput, setAskInput] = useState("");
@@ -810,6 +831,9 @@ export default function App() {
     activeStreamAbortRef.current?.abort();
     activeStreamAbortRef.current = null;
     setBusyQuery(false);
+    setUploadingFiles(false);
+    setUploadedDocContext("");
+    setCopilotTour(null);
     setFollowUps([]);
     setWalkStops([]);
     send({ type: "RESET_GUIDE" });
@@ -1067,6 +1091,7 @@ export default function App() {
           facts,
           history: historyPayload,
           cachedReports,
+          documentContext: uploadedDocContext || undefined,
           spatialState: {
             workspace,
             overviewOpen,
@@ -1254,6 +1279,212 @@ export default function App() {
         activeStreamAbortRef.current = null;
         setBusyQuery(false);
       }
+    }
+  };
+
+  const applyCopilotTourStep = (step: CopilotTourStep) => {
+    if (overviewOpen) {
+      requestVrStation(step.station);
+    } else {
+      goToWorkspace(step.workspace);
+    }
+  };
+
+  const buildActiveCopilotSteps = (): CopilotTourStep[] => {
+    const prod = activeProductName ?? "your product";
+    const rLabel = routeStops.length > 0 ? routeTriggerLabel : "Global route";
+    return [
+      {
+        id: "live-blueprint",
+        station: "blueprint",
+        workspace: "blueprint",
+        title: `1. 3D Blueprint · ${prod}`,
+        narration: `Inspect every major component of ${prod} in 3D, click any part to see its duties and lead time, or swap its sourcing hub live.`,
+      },
+      {
+        id: "live-globe",
+        station: "globe",
+        workspace: "globe",
+        title: `2. Global Route · ${rLabel}`,
+        narration: `Follow how ${prod} moves across ${rLabel}. Click any country marker to inspect local customs, safety, and trade rules.`,
+      },
+      {
+        id: "live-multichain",
+        station: "multichain",
+        workspace: "graph",
+        title: "3. Multi-Tier Supply Chain",
+        narration:
+          "Trace raw materials, sub-assemblies, manufacturing hubs, and destination markets together across all five tiers.",
+      },
+      {
+        id: "live-analytics",
+        station: "analytics",
+        workspace: "analytics",
+        title: "4. Risks & Compliance",
+        narration:
+          "Review active rules, safety recalls, and upcoming regulatory changes scoped directly to your route.",
+      },
+    ];
+  };
+
+  const startCopilotTour = (customSteps?: CopilotTourStep[]) => {
+    const steps =
+      customSteps && customSteps.length > 0
+        ? customSteps
+        : buildActiveCopilotSteps();
+    setCopilotTour({ steps, index: 0, playing: true });
+    applyCopilotTourStep(steps[0]);
+  };
+
+  const stepCopilotTour = (delta: number) => {
+    setCopilotTour((prev) => {
+      if (!prev) return null;
+      const nextIdx = prev.index + delta;
+      if (nextIdx < 0 || nextIdx >= prev.steps.length) return null;
+      applyCopilotTourStep(prev.steps[nextIdx]);
+      return { ...prev, index: nextIdx };
+    });
+  };
+
+  useEffect(() => {
+    if (!copilotTour || !copilotTour.playing) return;
+    const timer = window.setTimeout(() => {
+      setCopilotTour((prev) => {
+        if (!prev || !prev.playing) return prev;
+        const nextIdx = prev.index + 1;
+        if (nextIdx >= prev.steps.length) {
+          return { ...prev, playing: false };
+        }
+        applyCopilotTourStep(prev.steps[nextIdx]);
+        return { ...prev, index: nextIdx };
+      });
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [copilotTour?.index, copilotTour?.playing, copilotTour?.steps.length, overviewOpen]);
+
+  // Instant yield: if user presses Escape during a guided tour, exit cleanly
+  useEffect(() => {
+    if (!copilotTour) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCopilotTour(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [copilotTour !== null]);
+
+  const handleUploadProjectFiles = async (files: File[], note?: string) => {
+    if (files.length === 0 || busyQuery || uploadingFiles) return;
+    activeStreamAbortRef.current?.abort();
+    activeStreamAbortRef.current = null;
+    const mySeq = requestSeqRef.current + 1;
+    send({ type: "START_RESEARCH" });
+    setUploadingFiles(true);
+    setBusyQuery(true);
+    lastPanelOpenAtRef.current = Date.now();
+    if (overviewOpen) {
+      requestVrStation("chat");
+    } else {
+      send({ type: "OPEN_CHAT" });
+    }
+
+    const fileLabel =
+      files.length === 1
+        ? files[0].name
+        : `${files[0].name} + ${files.length - 1} more`;
+    const userText = note
+      ? `Uploaded ${fileLabel} — ${note}`
+      : `Uploaded ${fileLabel}`;
+    const turnId = `upload_${Date.now()}`;
+
+    setFollowUps((prev) => [
+      ...prev.map((t) => ({ ...t, folded: true })),
+      {
+        id: turnId,
+        userText,
+        kind: "llm",
+        answer: "",
+        streaming: true,
+        folded: false,
+      },
+    ]);
+    scrollChatToBottom();
+
+    try {
+      const sid = await ensureSessionId();
+      const formData = new FormData();
+      formData.append("sessionId", sid);
+      if (note) formData.append("note", note);
+      formData.append("facts", JSON.stringify(facts));
+      for (const f of files) {
+        formData.append("files", f, f.name);
+      }
+
+      const res = await fetch("/api/projects/ingest", {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || "Could not read those uploaded files.");
+      }
+
+      const data = (await res.json()) as ProjectIngestResult;
+      if (data.documentContext) {
+        setUploadedDocContext((prev) =>
+          prev
+            ? `${prev}\n\n${data.documentContext}`.slice(-12_000)
+            : data.documentContext
+        );
+      }
+
+      const nextProducts = data.productSpec ? [data.productSpec] : undefined;
+      const nextStops = data.routeStops.length > 0 ? data.routeStops : undefined;
+      if (nextProducts || nextStops) {
+        send({
+          type: "APPLY_CHAT_ACTIONS",
+          requestSeq: mySeq,
+          setProducts: nextProducts,
+          setStops: nextStops,
+        });
+      }
+      send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+
+      setFollowUps((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                streaming: false,
+                answer: data.summaryMarkdown,
+                uploadedFiles: data.filesProcessed,
+                tourSteps: data.tourSteps,
+              }
+            : t
+        )
+      );
+      setGestureCue(`Read ${data.filesProcessed.length} file${data.filesProcessed.length === 1 ? "" : "s"} → ${data.projectTitle}`);
+      window.setTimeout(() => setGestureCue(null), 2600);
+      scrollChatToBottom();
+    } catch (err) {
+      send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
+      setFollowUps((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                streaming: false,
+                answer:
+                  err instanceof Error
+                    ? err.message
+                    : "Could not read those uploaded files. Try a PDF, photo, CSV, or ZIP archive.",
+              }
+            : t
+        )
+      );
+    } finally {
+      setUploadingFiles(false);
+      setBusyQuery(false);
     }
   };
 
@@ -1490,8 +1721,11 @@ export default function App() {
         streaming: t.streaming,
         choices: t.choices,
         sources: t.sources,
+        uploadedFiles: t.uploadedFiles,
+        tourSteps: t.tourSteps,
       })),
       busyQuery,
+      uploadingFiles,
     }),
     [
       cockpitStats.productName,
@@ -1509,6 +1743,7 @@ export default function App() {
       activeSessionId,
       followUps,
       busyQuery,
+      uploadingFiles,
     ]
   );
 
@@ -1534,6 +1769,8 @@ export default function App() {
       }
     },
     onAskQuestion: (q) => handleAsk("llm", q),
+    onUploadFiles: (files, note) => void handleUploadProjectFiles(files, note),
+    onStartCopilotTour: (steps) => startCopilotTour(steps),
     onLoadChoiceInBlueprint: (choice) => {
       const nextProd: ProductSpec = {
         id: `prod-custom-${choice.productName
@@ -2073,15 +2310,28 @@ export default function App() {
           fullscreen={chatFullscreen}
           canFullscreen
           headerExtra={
-            <button
-              type="button"
-              aria-label="New research chat"
-              onClick={handleStartNewGuide}
-              className="h-8 px-2.5 rounded-[8px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Plus size={13} />
-              <span>New</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              {hasProduct && (
+                <button
+                  type="button"
+                  aria-label="Start guided room tour"
+                  onClick={() => startCopilotTour()}
+                  className="h-8 px-2.5 rounded-[8px] border border-[#38BDF8]/45 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Sparkles size={12} />
+                  <span>Tour</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="New research chat"
+                onClick={handleStartNewGuide}
+                className="h-8 px-2.5 rounded-[8px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Plus size={13} />
+                <span>New</span>
+              </button>
+            </div>
           }
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
@@ -2089,8 +2339,41 @@ export default function App() {
           onToggleFullscreen={() => send({ type: "TOGGLE_FULLSCREEN" })}
           onClose={() => send({ type: "CLOSE_PANEL" })}
         >
+          <input
+            ref={chatFileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.zip,.png,.jpg,.jpeg,.webp,.csv,.tsv,.txt,.md,.json,.yaml,.yml,.bom"
+            className="hidden"
+            onChange={(e) => {
+              const files = e.target.files ? Array.from(e.target.files) : [];
+              e.target.value = "";
+              if (files.length > 0) {
+                const note = askInput.trim();
+                if (note) setAskInput("");
+                void handleUploadProjectFiles(files, note || undefined);
+              }
+            }}
+          />
           <div
             ref={chatScrollRef}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                e.preventDefault();
+                setChatDragOver(true);
+              }
+            }}
+            onDragLeave={() => setChatDragOver(false)}
+            onDrop={(e) => {
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                e.preventDefault();
+                setChatDragOver(false);
+                const files = Array.from(e.dataTransfer.files);
+                const note = askInput.trim();
+                if (note) setAskInput("");
+                void handleUploadProjectFiles(files, note || undefined);
+              }
+            }}
             onScroll={() => {
               const el = chatScrollRef.current;
               if (!el) return;
@@ -2098,6 +2381,17 @@ export default function App() {
             }}
             className="flex-1 overflow-y-auto p-4 relative"
           >
+            {chatDragOver && (
+              <div className="sticky top-0 inset-x-0 z-30 mb-3 rounded-[10px] border-2 border-dashed border-[#00F59B] bg-[#04141E]/95 p-5 flex flex-col items-center justify-center gap-2 text-center pointer-events-none">
+                <FileArchive size={26} className="text-[#00F59B]" />
+                <span className="text-sm font-semibold text-[#EBF4FA]">
+                  Drop PDFs, product photos, spreadsheets, or a full ZIP project
+                </span>
+                <span className="text-xs text-[#90A8BC]">
+                  I'll unpack and read every file, then map your real parts and supply chain
+                </span>
+              </div>
+            )}
             <div
               className={
                 chatFullscreen
@@ -2180,6 +2474,25 @@ export default function App() {
                           <UpcomingLawsCard reports={turn.reports} />
                         )}
 
+                        {turn.kind === "llm" && turn.uploadedFiles && turn.uploadedFiles.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {turn.uploadedFiles.slice(0, 8).map((f, fIdx) => (
+                              <span
+                                key={`${f.name}-${fIdx}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[11px] text-[#BAE6FD]"
+                              >
+                                <FileText size={11} className="text-[#00F59B]" />
+                                <span className="truncate max-w-[180px]">{f.name}</span>
+                              </span>
+                            ))}
+                            {turn.uploadedFiles.length > 8 && (
+                              <span className="px-2 py-0.5 rounded-[6px] border border-[#94C5E8]/20 text-[11px] text-[#90A8BC]">
+                                +{turn.uploadedFiles.length - 8} more files
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {turn.kind === "llm" && turn.answer && (
                           <>
                             <RichAnswerText
@@ -2187,6 +2500,16 @@ export default function App() {
                               sources={turn.sources}
                               streaming={Boolean(turn.streaming)}
                             />
+                            {turn.tourSteps && turn.tourSteps.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => startCopilotTour(turn.tourSteps)}
+                                className="w-fit px-3 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Sparkles size={13} />
+                                <span>Walk me around the workspace</span>
+                              </button>
+                            )}
                             {turn.choices && turn.choices.length > 0 && (
                               <A2UIChoiceDeck
                                 choices={turn.choices}
@@ -2361,7 +2684,14 @@ export default function App() {
                 );
               })}
 
-              {busyQuery && (
+              {uploadingFiles && (
+                <div className="flex items-center gap-2 text-sm text-[#38BDF8] fade-slide-in">
+                  <FileArchive size={15} className="animate-pulse" />
+                  <span>Unpacking &amp; reading your uploaded files...</span>
+                </div>
+              )}
+
+              {busyQuery && !uploadingFiles && (
                 <div className="flex items-center gap-2 text-sm text-[#00F59B] fade-slide-in">
                   <Globe size={15} className="animate-spin" />
                   <span>Analyzing route &amp; supply chain</span>
@@ -2392,7 +2722,16 @@ export default function App() {
                 chatFullscreen ? "max-w-4xl mx-auto" : ""
               } rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B] p-1.5 flex items-center gap-1.5 focus-within:border-[#00F59B]/60`}
             >
-              <Search size={15} className="text-[#90A8BC] ml-1.5 shrink-0" />
+              <button
+                type="button"
+                disabled={busyQuery || uploadingFiles}
+                onClick={() => chatFileInputRef.current?.click()}
+                title="Attach PDF, product photo, spreadsheet, or full ZIP project"
+                aria-label="Upload project files"
+                className="h-9 w-9 rounded-[7px] border border-[#94C5E8]/22 bg-[#081118] text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/55 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors"
+              >
+                <Paperclip size={15} />
+              </button>
               <div className="relative flex-1 min-w-0">
                 <input
                   id={chatFullscreen ? "fullscreen-ask-input" : "panel-ask-input"}
@@ -2408,7 +2747,7 @@ export default function App() {
                   }
                   className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
                 >
-                  Ask anything
+                  Ask anything or drop PDF / ZIP
                 </label>
               </div>
               <button
@@ -3156,6 +3495,73 @@ export default function App() {
           onToggleMute={() => send({ type: "TOGGLE_MUTE" })}
           onPauseAndReadFull={handlePauseAndReadFull}
         />
+      )}
+
+      {/* Co-Pilot Guided Workspace Tour HUD (Works in both 2D and 360° VR; yields instantly on manual control) */}
+      {copilotTour && copilotTour.steps[copilotTour.index] && (
+        <div
+          role="region"
+          aria-label="Co-Pilot Guided Tour"
+          className="fixed left-1/2 -translate-x-1/2 top-[68px] z-[65] w-[min(560px,calc(100vw-24px))] rounded-[12px] border border-[#00F59B]/55 bg-[#06141E]/95 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.65)] px-3.5 py-2.5 grid gap-1.5 fade-slide-in"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-5 px-2 rounded-full bg-[#00F59B]/16 border border-[#00F59B]/45 text-[#00F59B] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
+                <Sparkles size={10} />
+                <span>Co-Pilot</span>
+              </span>
+              <span className="text-xs font-semibold text-[#EBF4FA] truncate">
+                {copilotTour.steps[copilotTour.index].title}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="font-mono-code text-[10px] text-[#90A8BC] mr-1">
+                {copilotTour.index + 1}/{copilotTour.steps.length}
+              </span>
+              <button
+                type="button"
+                disabled={copilotTour.index === 0}
+                onClick={() => stepCopilotTour(-1)}
+                aria-label="Previous tour stop"
+                className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924] text-[#C2D6E6] hover:border-[#38BDF8] flex items-center justify-center cursor-pointer disabled:opacity-35"
+              >
+                <ChevronLeft size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCopilotTour((prev) =>
+                    prev ? { ...prev, playing: !prev.playing } : null
+                  )
+                }
+                aria-label={copilotTour.playing ? "Pause tour" : "Resume tour"}
+                className="h-6 w-6 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] flex items-center justify-center cursor-pointer"
+              >
+                {copilotTour.playing ? <Pause size={11} /> : <Play size={11} />}
+              </button>
+              <button
+                type="button"
+                disabled={copilotTour.index >= copilotTour.steps.length - 1}
+                onClick={() => stepCopilotTour(1)}
+                aria-label="Next tour stop"
+                className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924] text-[#C2D6E6] hover:border-[#38BDF8] flex items-center justify-center cursor-pointer disabled:opacity-35"
+              >
+                <ChevronRight size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCopilotTour(null)}
+                aria-label="Exit guided tour"
+                className="h-6 w-6 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924] text-[#90A8BC] hover:text-[#FECACA] hover:border-[#F87171]/50 flex items-center justify-center cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+          <p className="m-0 text-xs text-[#C2D6E6] leading-relaxed">
+            {copilotTour.steps[copilotTour.index].narration}
+          </p>
+        </div>
       )}
 
       {/* Sources & Ontology Dialog */}

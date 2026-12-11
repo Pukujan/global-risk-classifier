@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  FileArchive,
+  FileText,
   FolderOpen,
   GitBranch,
   Globe,
@@ -13,9 +15,11 @@ import {
   Maximize2,
   MessageSquare,
   Network,
+  Paperclip,
   Pause,
   Play,
   Plus,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,6 +33,10 @@ import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { A2UIChoiceCard } from "../../../server/tanstackAiStream.js";
+import type {
+  CopilotTourStep,
+  IngestedFileSummary,
+} from "../../../server/projectIngest.js";
 import { RichAnswerText } from "../RichAnswerText.js";
 import { A2UIChoiceDeck } from "./A2UICards.js";
 import {
@@ -54,6 +62,8 @@ export interface VRChatTurnPreview {
   streaming?: boolean;
   choices?: A2UIChoiceCard[];
   sources?: Array<{ title: string; url: string }>;
+  uploadedFiles?: IngestedFileSummary[];
+  tourSteps?: CopilotTourStep[];
 }
 
 export interface VRLiveDashboardData {
@@ -71,12 +81,15 @@ export interface VRLiveDashboardData {
   activeSessionId: string | null;
   followUps: VRChatTurnPreview[];
   busyQuery: boolean;
+  uploadingFiles?: boolean;
 }
 
 export interface VRLiveDashboardCallbacks {
   onEnterFullScreen: (ws: SpatialWorkspace, graphMode?: "3d" | "2d") => void;
   onEnterFocusPanel: (panel: "chat" | "projects") => void;
   onAskQuestion: (question: string) => void;
+  onUploadFiles?: (files: File[], note?: string) => void;
+  onStartCopilotTour?: (steps?: CopilotTourStep[]) => void;
   onLoadChoiceInBlueprint: (choice: A2UIChoiceCard) => void;
   onDeepDiveChoice: (choice: A2UIChoiceCard) => void;
   onCycleStopRole: (index: number) => void;
@@ -1258,7 +1271,9 @@ export function VRChatDashboard({
   fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState("");
+  const [dragOver, setDragOver] = useState(false);
   // Calm reading by default: stay anchored at the start of the new answer instead of yanking down!
   const [autoFollow, setAutoFollow] = useState(false);
   const [hasBelow, setHasBelow] = useState(false);
@@ -1296,8 +1311,52 @@ export function VRChatDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          setDragOver(false);
+          const files = Array.from(e.dataTransfer.files);
+          const note = input.trim();
+          if (note) setInput("");
+          callbacks.onUploadFiles?.(files, note || undefined);
+        }
+      }}
       className={`relative flex flex-col ${fillHeight ? "h-full" : "h-[420px]"} text-left`}
     >
+      {dragOver && (
+        <div className="absolute inset-0 z-30 rounded-[10px] border-2 border-dashed border-[#00F59B] bg-[#04141E]/92 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-4 pointer-events-none">
+          <FileArchive size={26} className="text-[#00F59B]" />
+          <span className="text-xs font-semibold text-[#EBF4FA]">
+            Drop PDFs, photos, spreadsheets, or a full ZIP project
+          </span>
+          <span className="text-[11px] text-[#90A8BC]">
+            I'll read every file and map your real parts, route, and risks
+          </span>
+        </div>
+      )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.zip,.png,.jpg,.jpeg,.webp,.csv,.tsv,.txt,.md,.json,.yaml,.yml,.bom"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (files.length > 0) {
+            const note = input.trim();
+            if (note) setInput("");
+            callbacks.onUploadFiles?.(files, note || undefined);
+          }
+        }}
+      />
       <DashboardHeader
         icon={<MessageSquare size={14} />}
         title={data.hasProduct ? `Research Chat · ${data.productName}` : "Research Chat · New guide"}
@@ -1305,19 +1364,36 @@ export function VRChatDashboard({
         autoScroll={autoFollow}
         onToggleAutoScroll={() => setAutoFollow((v) => !v)}
         headerExtra={
-          <button
-            type="button"
-            aria-label="New research chat"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              callbacks.onStartNewGuide();
-            }}
-            className="px-2 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <Plus size={10} />
-            <span>New</span>
-          </button>
+          <div className="flex items-center gap-1">
+            {data.hasProduct && callbacks.onStartCopilotTour && (
+              <button
+                type="button"
+                aria-label="Start guided room tour"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  callbacks.onStartCopilotTour?.();
+                }}
+                className="px-2 py-1 rounded-[6px] border border-[#38BDF8]/50 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Sparkles size={10} />
+                <span>Tour</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="New research chat"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                callbacks.onStartNewGuide();
+              }}
+              className="px-2 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Plus size={10} />
+              <span>New</span>
+            </button>
+          </div>
         }
         onFullScreen={() => callbacks.onEnterFocusPanel("chat")}
         onCollapse={onCollapse}
@@ -1368,6 +1444,24 @@ export function VRChatDashboard({
                   {turn.userText}
                 </div>
               </div>
+              {turn.uploadedFiles && turn.uploadedFiles.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {turn.uploadedFiles.slice(0, 6).map((f, fIdx) => (
+                    <span
+                      key={`${f.name}-${fIdx}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[10px] text-[#BAE6FD]"
+                    >
+                      <FileText size={10} className="text-[#00F59B]" />
+                      <span className="truncate max-w-[140px]">{f.name}</span>
+                    </span>
+                  ))}
+                  {turn.uploadedFiles.length > 6 && (
+                    <span className="px-2 py-0.5 rounded-[6px] border border-[#94C5E8]/20 text-[10px] text-[#90A8BC]">
+                      +{turn.uploadedFiles.length - 6} more
+                    </span>
+                  )}
+                </div>
+              )}
               {turn.answer && (
                 <div>
                   <RichAnswerText
@@ -1377,6 +1471,16 @@ export function VRChatDashboard({
                     streaming={Boolean(turn.streaming)}
                   />
                 </div>
+              )}
+              {turn.tourSteps && turn.tourSteps.length > 0 && callbacks.onStartCopilotTour && (
+                <button
+                  type="button"
+                  onClick={() => callbacks.onStartCopilotTour?.(turn.tourSteps)}
+                  className="w-fit px-2.5 py-1 rounded-[7px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles size={11} />
+                  <span>Walk me around the room</span>
+                </button>
               )}
               {turn.choices && turn.choices.length > 0 && (
                 <A2UIChoiceDeck
@@ -1392,7 +1496,13 @@ export function VRChatDashboard({
           ))
         )}
 
-        {data.busyQuery && !latestTurn?.answer && (
+        {data.uploadingFiles && (
+          <div className="text-xs text-[#38BDF8] flex items-center gap-1.5">
+            <FileArchive size={13} className="animate-pulse" />
+            <span>Reading your uploaded files &amp; mapping supply chain...</span>
+          </div>
+        )}
+        {data.busyQuery && !data.uploadingFiles && !latestTurn?.answer && (
           <div className="text-xs text-[#00F59B]">Streaming live research...</div>
         )}
       </div>
@@ -1422,6 +1532,18 @@ export function VRChatDashboard({
         }}
         className="mt-2 pt-2 border-t border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0"
       >
+        {callbacks.onUploadFiles && (
+          <button
+            type="button"
+            disabled={data.busyQuery || data.uploadingFiles}
+            onClick={() => fileInputRef.current?.click()}
+            title="Upload PDF, photo, spreadsheet, or ZIP project"
+            aria-label="Upload project files"
+            className="h-8 w-8 rounded-[7px] border border-[#94C5E8]/24 bg-[#04080B]/90 text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/55 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors"
+          >
+            <Paperclip size={13} />
+          </button>
+        )}
         <div className="relative flex-1 min-w-0 rounded-[8px] border border-[#94C5E8]/24 bg-[#04080B]/90">
           <input
             id="vr-chat-expanded-input"
@@ -1435,7 +1557,7 @@ export function VRChatDashboard({
             htmlFor="vr-chat-expanded-input"
             className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
           >
-            Ask anything
+            Ask or drop PDF / ZIP
           </label>
         </div>
         <button

@@ -32,6 +32,10 @@ import type { CockpitPreviewStats } from "./SpatialCockpit.js";
 import { DRAGGABLE_HUBS, SPATIAL_HUB_MIME } from "./hubCatalog.js";
 import { useScreenProfile } from "./useScreenProfile.js";
 import {
+  CenterpieceHologram3D,
+  type CenterpieceStationAnchor,
+} from "./CenterpieceHologram3D.js";
+import {
   VRAnalyticsDashboard,
   VRBlueprintDashboard,
   VRChatDashboard,
@@ -361,113 +365,6 @@ function DomeEnvironment() {
         <ringGeometry args={[8.8, 8.85, 96]} />
         <meshBasicMaterial color="#38BDF8" transparent opacity={0.16} side={THREE.DoubleSide} />
       </mesh>
-    </group>
-  );
-}
-
-/**
- * Live Glowing Holographic Centerpiece Pedestal + Radial Floor Tether Beams
- * Anchors the 360-degree room spatially and lights up the beam to whichever station you're focused on!
- */
-function CenterHologramPedestal({
-  hasProduct,
-  facingStation,
-  expandedStations,
-}: {
-  hasProduct: boolean;
-  facingStation: StationId;
-  expandedStations: Set<StationId>;
-}) {
-  const coreRef = useRef<THREE.Group>(null);
-  const ringRef = useRef<THREE.Mesh>(null);
-
-  useFrame((_, delta) => {
-    if (coreRef.current) {
-      coreRef.current.rotation.y += delta * 0.32;
-    }
-    if (ringRef.current) {
-      ringRef.current.rotation.z -= delta * 0.45;
-    }
-  });
-
-  const tetherLines = useMemo(
-    () =>
-      STATIONS.map((st) => {
-        const end = sphericalToCartesian(st.yawDeg, -18, st.restRadius * 0.88);
-        return {
-          id: st.id,
-          accent: st.accent,
-          pts: [
-            [0, -4.34, 0] as [number, number, number],
-            [end[0], -4.34, end[2]] as [number, number, number],
-          ],
-        };
-      }),
-    []
-  );
-
-  const primaryColor = hasProduct ? "#00F59B" : "#38BDF8";
-
-  return (
-    <group>
-      {/* Radial Floor Tether Beams linking the Center Pedestal to each Station */}
-      {tetherLines.map((beam) => {
-        const active =
-          expandedStations.has(beam.id) || facingStation === beam.id;
-        return (
-          <Line
-            key={beam.id}
-            points={beam.pts}
-            color={active ? "#00F59B" : beam.accent}
-            transparent
-            opacity={active ? 0.65 : 0.14}
-            lineWidth={active ? 1.8 : 0.9}
-          />
-        );
-      })}
-
-      {/* Floating Central Holographic Globe & Orbital Rings */}
-      <Float speed={1.4} rotationIntensity={0.12} floatIntensity={0.22}>
-        <group position={[0, -2.55, 0]}>
-          <group ref={coreRef}>
-            <mesh>
-              <icosahedronGeometry args={[0.92, 2]} />
-              <meshBasicMaterial
-                color={primaryColor}
-                wireframe
-                transparent
-                opacity={0.34}
-              />
-            </mesh>
-            <mesh>
-              <octahedronGeometry args={[0.38, 0]} />
-              <meshBasicMaterial
-                color={hasProduct ? "#7CFFC9" : "#7DD3FC"}
-                wireframe
-                transparent
-                opacity={0.62}
-              />
-            </mesh>
-          </group>
-          <mesh ref={ringRef} rotation={[Math.PI / 2.3, 0.25, 0]}>
-            <torusGeometry args={[1.38, 0.018, 8, 72]} />
-            <meshBasicMaterial
-              color="#38BDF8"
-              transparent
-              opacity={0.48}
-            />
-          </mesh>
-          <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -1.78, 0]}>
-            <ringGeometry args={[1.45, 1.56, 64]} />
-            <meshBasicMaterial
-              color={primaryColor}
-              transparent
-              opacity={0.42}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-        </group>
-      </Float>
     </group>
   );
 }
@@ -1166,10 +1063,28 @@ export function VRRoom360({
         <fog attach="fog" args={["#03070B", 20, 52]} />
 
         <DomeEnvironment />
-        <CenterHologramPedestal
+        <CenterpieceHologram3D
           hasProduct={liveData.hasProduct}
+          productName={liveData.productName}
+          supplyChain={liveData.supplyChain}
+          hubOverrides={liveData.hubOverrides}
           facingStation={facingStation}
           expandedStations={expandedStations}
+          stationAnchors={STATIONS.map((st): CenterpieceStationAnchor => {
+            const off = stationOffsets[st.id];
+            const isExp = expandedStations.has(st.id);
+            const pos = sphericalToCartesian(
+              st.yawDeg + (off?.dYaw ?? 0),
+              st.pitchDeg + (off?.dPitch ?? 0),
+              (isExp ? st.expandedRadius : st.restRadius) + (off?.dRadius ?? 0)
+            );
+            return { id: st.id, accent: st.accent, position: pos };
+          })}
+          onInspectInBlueprint={() => focusAndOpenStation("blueprint", true)}
+          onAskAboutPart={(q) => {
+            focusAndOpenStation("chat", true);
+            callbacks.onAskQuestion(q);
+          }}
         />
         <VRFirstPersonRig
           gyroRef={gyroRef}

@@ -3,7 +3,9 @@ dotenv.config({ override: true });
 import path from "node:path";
 import express from "express";
 import cors from "cors";
+import multer from "multer";
 import { octoClient, getOctoConfig } from "./octoClient.js";
+import { ingestUploadedFiles } from "./projectIngest.js";
 import { storage } from "./storage.js";
 import {
   JURISDICTION_ATLAS,
@@ -58,6 +60,11 @@ import type {
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+
+const projectUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 12 },
+});
 
 // Active SSE stream subscribers per runId
 const streamListeners = new Map<string, Set<express.Response>>();
@@ -1896,10 +1903,18 @@ app.post("/api/chat/stream", async (req, res) => {
         .join(", ")
     : "";
 
+  const documentContext =
+    typeof req.body?.documentContext === "string"
+      ? req.body.documentContext.trim().slice(0, 12_000)
+      : "";
+
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
     `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — infer directly from the user's question"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
     "",
+    documentContext
+      ? `Uploaded user project files (ground your answers in these real details):\n${documentContext}\n`
+      : "",
     "Route stops and roles:",
     routeRoleContext || "None yet — infer countries/hubs directly from the user's question.",
     "",
@@ -2701,6 +2716,92 @@ app.get("/api/research/stream/:runId", (req, res) => {
     set?.delete(res);
   });
 });
+
+app.post(
+  "/api/projects/ingest",
+  projectUpload.array("files", 12),
+  async (req, res) => {
+    const uploaded = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (uploaded.length === 0) {
+      res.status(400).json({ error: "Please attach at least one PDF, photo, document, or ZIP file." });
+      return;
+    }
+
+    const sessionId = typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
+    const userNote = typeof req.body?.note === "string" ? req.body.note.trim() : "";
+    let facts: Partial<ClarifyingFacts> = {};
+    if (typeof req.body?.facts === "string") {
+      try {
+        facts = JSON.parse(req.body.facts) as Partial<ClarifyingFacts>;
+      } catch {
+        facts = {};
+      }
+    }
+
+    try {
+      const result = await ingestUploadedFiles({
+        files: uploaded.map((f) => ({
+          originalname: f.originalname,
+          mimetype: f.mimetype,
+          buffer: f.buffer,
+          size: f.size,
+        })),
+        userNote,
+        facts,
+      });
+
+      res.json(result);
+
+      if (sessionId) {
+        void (async () => {
+          try {
+            const fileNames = uploaded.map((f) => f.originalname).join(", ");
+            await storage.addMessage({
+              id: `msg_${Date.now()}_upload_u`,
+              sessionId,
+              role: "user",
+              kind: "text",
+              content: userNote
+                ? `Uploaded ${fileNames}: ${userNote}`
+                : `Uploaded project files: ${fileNames}`,
+              createdAt: new Date().toISOString(),
+            });
+            await storage.addMessage({
+              id: `msg_${Date.now() + 1}_upload_a`,
+              sessionId,
+              role: "assistant",
+              kind: "text",
+              content: result.summaryMarkdown,
+              createdAt: new Date().toISOString(),
+            });
+            const existingSession = await storage.getSession(sessionId);
+            if (existingSession) {
+              await storage.saveSession({
+                ...existingSession,
+                title: result.projectTitle.slice(0, 72),
+                selectedProduct: result.productSpec ?? existingSession.selectedProduct,
+                selectedLocations:
+                  result.routeStops.length > 0
+                    ? result.routeStops.map((s) => s.id)
+                    : existingSession.selectedLocations,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          } catch {
+            // Non-blocking persistence
+          }
+        })();
+      }
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not process the uploaded files.",
+      });
+    }
+  }
+);
 
 app.post("/api/certificates", async (req, res) => {
   const sessionId = String(req.body?.sessionId ?? "");
