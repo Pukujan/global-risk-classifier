@@ -1,5 +1,6 @@
 import { OctoClient, octoClient } from "./octoClient.js";
 import { ensurePostgresSchema } from "./schema.js";
+import { supabaseClient } from "./supabaseClient.js";
 import type {
   BiEvent,
   CertificateRecord,
@@ -11,7 +12,7 @@ import type {
 } from "./types.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
 
-export type StorageBackendMode = "octo-postgres" | "octo-graph";
+export type StorageBackendMode = "supabase" | "octo-postgres" | "octo-graph";
 
 function sqlEscape(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -47,6 +48,10 @@ export class OctoStorageAdapter {
     if (this.mode) return this.mode;
     if (!this.initPromise) {
       this.initPromise = (async () => {
+        if (supabaseClient.isConfigured && (await supabaseClient.ping())) {
+          this.mode = "supabase";
+          return this.mode;
+        }
         const pgReady = await ensurePostgresSchema(this.client);
         this.mode = pgReady ? "octo-postgres" : "octo-graph";
         return this.mode;
@@ -63,6 +68,22 @@ export class OctoStorageAdapter {
 
   async listSessions(): Promise<ChatSession[]> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      const res = await supabaseClient.select<Record<string, unknown>>(
+        "chat_sessions",
+        "select=*&order=updated_at.desc&limit=50"
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title),
+        mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
+        selectedProduct: parseJsonField(r.selected_product_json, null),
+        facts: parseJsonField(r.facts_json, DEFAULT_FACTS),
+        selectedLocations: parseJsonField(r.selected_locations_json, []),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      }));
+    }
     if (mode === "octo-postgres") {
       const res = await this.client.querySql<Record<string, unknown>>(
         "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT 50"
@@ -96,6 +117,24 @@ export class OctoStorageAdapter {
 
   async getSession(sessionId: string): Promise<ChatSession | null> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      const res = await supabaseClient.select<Record<string, unknown>>(
+        "chat_sessions",
+        `select=*&id=eq.${encodeURIComponent(sessionId)}&limit=1`
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: String(r.id),
+        title: String(r.title),
+        mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
+        selectedProduct: parseJsonField(r.selected_product_json, null),
+        facts: parseJsonField(r.facts_json, DEFAULT_FACTS),
+        selectedLocations: parseJsonField(r.selected_locations_json, []),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      };
+    }
     if (mode === "octo-postgres") {
       const res = await this.client.querySql<Record<string, unknown>>(
         "SELECT * FROM chat_sessions WHERE id = $1 LIMIT 1",
@@ -134,6 +173,19 @@ export class OctoStorageAdapter {
 
   async saveSession(session: ChatSession): Promise<void> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      await supabaseClient.upsert("chat_sessions", {
+        id: session.id,
+        title: session.title,
+        mode: session.mode,
+        selected_product_json: session.selectedProduct,
+        facts_json: session.facts,
+        selected_locations_json: session.selectedLocations,
+        created_at: session.createdAt,
+        updated_at: session.updatedAt,
+      });
+      return;
+    }
     if (mode === "octo-postgres") {
       await this.client.querySql(
         `INSERT INTO chat_sessions (id, title, mode, selected_product_json, facts_json, selected_locations_json, created_at, updated_at)
@@ -178,6 +230,11 @@ export class OctoStorageAdapter {
 
   async deleteSession(sessionId: string): Promise<void> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      await supabaseClient.remove("chat_messages", `session_id=eq.${encodeURIComponent(sessionId)}`);
+      await supabaseClient.remove("chat_sessions", `id=eq.${encodeURIComponent(sessionId)}`);
+      return;
+    }
     if (mode === "octo-postgres") {
       await this.client.querySql("DELETE FROM chat_messages WHERE session_id = $1", [sessionId]);
       await this.client.querySql("DELETE FROM chat_sessions WHERE id = $1", [sessionId]);
@@ -195,6 +252,21 @@ export class OctoStorageAdapter {
 
   async listMessages(sessionId: string): Promise<ChatMessage[]> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      const res = await supabaseClient.select<Record<string, unknown>>(
+        "chat_messages",
+        `select=*&session_id=eq.${encodeURIComponent(sessionId)}&order=created_at.asc`
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        role: (r.role === "user" ? "user" : "assistant") as "user" | "assistant",
+        kind: (r.kind as ChatMessage["kind"]) ?? "text",
+        content: String(r.content),
+        payload: parseJsonField(r.payload_json, undefined),
+        createdAt: String(r.created_at),
+      }));
+    }
     if (mode === "octo-postgres") {
       const res = await this.client.querySql<Record<string, unknown>>(
         "SELECT * FROM chat_messages WHERE session_id = $1 ORDER BY created_at ASC",
@@ -227,6 +299,18 @@ export class OctoStorageAdapter {
 
   async addMessage(msg: ChatMessage): Promise<void> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      await supabaseClient.upsert("chat_messages", {
+        id: msg.id,
+        session_id: msg.sessionId,
+        role: msg.role,
+        kind: msg.kind,
+        content: msg.content,
+        payload_json: msg.payload ?? null,
+        created_at: msg.createdAt,
+      });
+      return;
+    }
     if (mode === "octo-postgres") {
       await this.client.querySql(
         `INSERT INTO chat_messages (id, session_id, role, kind, content, payload_json, created_at)
@@ -265,6 +349,22 @@ export class OctoStorageAdapter {
 
   async listCertificates(sessionId: string): Promise<CertificateRecord[]> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      const res = await supabaseClient.select<Record<string, unknown>>(
+        "certificates",
+        `select=*&session_id=eq.${encodeURIComponent(sessionId)}&order=created_at.desc`
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        standard: String(r.standard),
+        modelNumber: String(r.model_number),
+        issuer: String(r.issuer),
+        filename: String(r.filename),
+        verified: Boolean(r.verified),
+        createdAt: String(r.created_at),
+      }));
+    }
     if (mode === "octo-postgres") {
       const res = await this.client.querySql<Record<string, unknown>>(
         "SELECT * FROM seller_certificates WHERE session_id = $1 ORDER BY created_at DESC",
@@ -299,6 +399,19 @@ export class OctoStorageAdapter {
 
   async saveCertificate(cert: CertificateRecord): Promise<void> {
     const mode = await this.init();
+    if (mode === "supabase") {
+      await supabaseClient.upsert("certificates", {
+        id: cert.id,
+        session_id: cert.sessionId,
+        standard: cert.standard,
+        model_number: cert.modelNumber,
+        issuer: cert.issuer,
+        filename: cert.filename,
+        verified: cert.verified,
+        created_at: cert.createdAt,
+      });
+      return;
+    }
     if (mode === "octo-postgres") {
       await this.client.querySql(
         `INSERT INTO seller_certificates (id, session_id, standard, model_number, issuer, filename, verified, created_at)
