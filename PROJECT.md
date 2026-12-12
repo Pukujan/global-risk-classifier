@@ -1,5 +1,7 @@
 # Global Risk Classifier — Project Definition (`PROJECT.md`)
 
+[AI research lab plan](docs/AI_RESEARCH_LAB.md) covers the local prototype, voice integration, spatial controls, validation and future hosting. Start with its “Resume here” section before continuing lab work.
+
 **Mission:** Build a fast, auditable, formally verified **Product Compliance & Market Access** desk—combining an interactive Chat-and-Map interface, a Living Ontology, a single **OctoDB** data & trace backbone, and a **Rust + Quint Verified Core**—while serving as a hands-on engineering craft project for learning **Rust (Axum)**, **TanStack Query**, and **formal verification**.
 
 ---

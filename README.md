@@ -1,5 +1,7 @@
 # Global Risk Guide
 
+[AI research lab plan](docs/AI_RESEARCH_LAB.md) covers the local prototype, voice integration, spatial controls, validation and future hosting. Start with its “Resume here” section before continuing lab work.
+
 **Global Risk Guide** is an interactive 3D research workspace that helps founders, builders, sourcing teams, and operations leaders figure out **how to build, source, ship, and sell any physical product across the world** — without getting blindsided by hidden safety rules, tariffs, or supply-chain bottlenecks.
 
 Ask a plain question about any product and market — from agricultural gene-lab equipment in India to AI compute hardware or solar harvesters — and every screen in the workspace updates together in real time.
@@ -32,14 +34,8 @@ Every workspace has its own shareable page address, so your browser's **Back** a
 - Streams clear, structured answers with interactive choice cards you can load straight into Blueprint with one click.
 - Includes a direct **+ New** button right in the Chat header to cancel any running search and start a completely clean blank guide with zero leftover product or route data.
 
-### 6. 360-Degree Spatial Room
-- Puts all seven workspaces around you in a spacious 360-degree starry dome anchored by a glowing holographic centerpiece pedestal and floor light beams.
-- **Left-Side Angled Screen Switcher:** Inspired by macOS Stage Manager, stacked 3D-angled miniature cards (with fanned stacks for multi-view spaces) let you jump between screens or close open panels in one click.
-- **Adapts to Every Screen Size:**
-  - *Full Desktop:* Pinned angled preview strip and full bottom compass controls.
-  - *Split-Pane & Laptops:* Compact auto-peek icon dock that fans out on hover, plus a neat Tools menu so nothing ever clips.
-  - *Tablets:* One-finger drag to look around, two-finger pinch to fly forward and backward, and optional device-tilt gyroscope.
-  - *Phones:* Clean full-width focus sheets with left/right swipe between screens and a compact bottom screen picker.
+### 6. Spatial research lab
+The local workbench prototype lives at `/vr`. Its [implementation plan and current limitations](docs/AI_RESEARCH_LAB.md) supersede the earlier starry-dome layout description. Voice control, headset support and the public API are planned work.
 
 ---
 
