@@ -39,5 +39,6 @@ Run before every merge or push:
   **Mac Access** connector's `run_command` tool — it has Full Access to the disk and
   resolves `node`/`npm`/`npx` natively. Plain chats fall back to the built-in sandbox.
 - **Any other shell / Connected Folders sandbox**: prefix commands with `PATH="/Users/pujanbajracharya/.local/node/bin:$PATH"` (use the explicit absolute path rather than `$HOME/.local/node/bin`, because the Gemini built-in sandbox rewrites `$HOME` to `/Users/pujanbajracharya/.gemini/users/user1`).
-- Never report build/test results from a shell that cannot execute node —
-  `command not found` is an environment failure, not a project failure.
+- **Git remote auth (`push` / `pull` / `fetch`)**: NEVER run authenticated Git network commands inside the built-in Connected Folders sandbox (`client:run_command`). Because the sandbox rewrites `HOME`, Git misses `/Users/pujanbajracharya/.gitconfig` (which configures `gh auth git-credential`) and falls back to macOS `osxkeychain`, which the sandbox blocks with `fatal: failed to get: -50`. Always run `git push` / `git pull` / `git fetch` via the **Mac Access** connector's `run_command` tool (Task mode) or the bundled **Git MCP** server.
+- Never report build/test/push results from a sandboxed shell that lacks node or keychain access —
+  `command not found` and `osxkeychain -50` are environment failures, not project failures.
