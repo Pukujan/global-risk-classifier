@@ -1,3 +1,6 @@
+import { workshopAgent } from "./workshopAgent.js";
+import {chatRoute,blueprintRoute,fleetBlueprint} from "./fleetModels.js";
+import {spatialInstructions} from "./spatialPrompt.js";
 import dotenv from "dotenv";
 dotenv.config({ override: true });
 import path from "node:path";
@@ -13,17 +16,47 @@ import {
   resolveJurisdictionChain,
   searchLocations,
 } from "./catalog.js";
-import { SEED_REGULATORY_RECORDS } from "./seedPipeline.js";
+import {
+  SEED_REGULATORY_RECORDS,
+  ingestLiveDiscoveryAsync,
+} from "./seedPipeline.js";
+import {
+  extractMultiDomainMetadata,
+  getVerifiedPortalForJurisdiction,
+  VERIFIED_JURISDICTION_PORTALS,
+} from "./verifiedPortals.js";
+import {
+  V1_MCP_TOOL_DEFINITIONS,
+  filterByLicensePolicy,
+  normalizeEntityTokens,
+  type ApiEnvelope,
+  type AssetModality,
+  type CausalPropagationPath,
+  type CorridorPulseRollup,
+  type EffectiveLaneTariff,
+  type EntityScreeningHit,
+  type FivePillarRiskProfile,
+  type RiskPillarKey,
+  type RiskPillarMeasure,
+  type ScoreDomain,
+  type SourceProvenance,
+  type V1RegulationsSearchResponse,
+  type V1RouteEvaluateRequest,
+  type V1RouteEvaluateResponse,
+} from "./dataModel.js";
 import { runMarketAssessment, type ProgressCallback } from "./researchEngine.js";
 import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
   buildVisualKnowledgeResponse,
+  formatRagContextBlock,
   inferProductsFromQuestion,
   inferStopsFromQuestion,
   normalizeRouteStops,
   orderStopsForGraphWalk,
+  retrieveRerankedRagChunks,
   runColdStartWebLookup,
+  type HydratedColdStartSnippet,
 } from "./knowledgeGuide.js";
 import {
   analyzeSupplyChain,
@@ -37,7 +70,12 @@ import {
 import {
   fetchFormattedOpenFeed,
   OFFICIAL_SOURCE_REGISTRY,
+  queryCorridorPulseRollup,
+  queryEffectiveLaneTariffs,
+  runFullEltCycle,
   runPrefetchPipeline,
+  screenEntitiesLocally,
+  startEltScheduler,
   startPrefetchScheduler,
 } from "./prefetchPipeline.js";
 import {
@@ -60,6 +98,7 @@ import type {
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+app.post("/api/workshop/agent", workshopAgent);
 
 const projectUpload = multer({
   storage: multer.memoryStorage(),
@@ -1523,26 +1562,52 @@ app.post("/api/chat/ask", async (req, res) => {
     preliminaryBaseline.roleStops.some((s) => s.coverage === "unreviewed") ||
     normalizedStops.some((s) => !JURISDICTION_ATLAS.find((j) => j.id === s.id)?.reviewedChecklist);
 
-  let liveSnippets: ColdStartSnippet[] = [];
-  if (hasCustomProduct || hasUnreviewedStop) {
-    liveSnippets = await runColdStartWebLookup({
-      products: effectiveProducts,
-      roleStops: preliminaryBaseline.roleStops,
-      question,
-    });
-  }
+  const ragResult = await retrieveRerankedRagChunks({
+    question,
+    products: effectiveProducts,
+    stops: normalizedStops,
+  });
+  const liveSnippets: HydratedColdStartSnippet[] =
+    hasCustomProduct || hasUnreviewedStop || ragResult.chunks.length === 0
+      ? await runColdStartWebLookup({
+          products: effectiveProducts,
+          roleStops: preliminaryBaseline.roleStops,
+          question,
+        })
+      : [];
   const liveWebUsed = liveSnippets.length > 0;
+  const ragUsed = ragResult.ragUsed;
+  const ragChunks = ragResult.chunks;
 
-  const baseline = liveWebUsed
-    ? buildVisualKnowledgeResponse({
-        question,
-        products: effectiveProducts,
-        stops: normalizedStops,
-        reports,
-        facts,
-        liveSnippets,
-      })
-    : preliminaryBaseline;
+  if (liveWebUsed) {
+    for (const snip of liveSnippets) {
+      if (!snip.verifiedOfficial || !snip.url) continue;
+      const jId = snip.jurisdictionId || normalizedStops[0]?.id || "us";
+      const portal = getVerifiedPortalForJurisdiction(jId);
+      ingestLiveDiscoveryAsync({
+        title: snip.title,
+        url: snip.url,
+        fullText: snip.fullText || snip.snippet,
+        jurisdictionId: jId,
+        jurisdictionName: portal?.name ?? jId.toUpperCase(),
+        productType: effectiveProducts[0]?.type || "custom",
+        publisher: portal?.primaryAgencies[0] ?? "Official Government Portal",
+      });
+    }
+  }
+
+  const baseline =
+    liveWebUsed || ragUsed
+      ? buildVisualKnowledgeResponse({
+          question,
+          products: effectiveProducts,
+          stops: normalizedStops,
+          reports,
+          facts,
+          liveSnippets,
+          ragChunks,
+        })
+      : preliminaryBaseline;
 
   const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
   const supplyChain = analyzeSupplyChain({
@@ -1565,6 +1630,8 @@ app.post("/api/chat/ask", async (req, res) => {
     ),
   ].join("\n");
 
+  const ragContextBlock = formatRagContextBlock(ragChunks);
+
   const liveWebContextBlock = liveWebUsed
     ? [
         "",
@@ -1585,6 +1652,7 @@ app.post("/api/chat/ask", async (req, res) => {
     "Stops and their exact roles (respect every role strictly!):",
     routeRoleContext,
     supplyChainContextBlock,
+    ragContextBlock,
     liveWebContextBlock,
     "",
     "How to write your answer:",
@@ -1670,6 +1738,7 @@ app.post("/api/chat/ask", async (req, res) => {
           reports,
           facts,
           liveSnippets,
+          ragChunks,
         })
       : baseline;
   const finalSupplyChain =
@@ -1689,6 +1758,9 @@ app.post("/api/chat/ask", async (req, res) => {
       "llm.model_name": modelUsed,
       "grc.provider": provider,
       "grc.live_web_used": String(liveWebUsed),
+      "grc.rag_used": String(ragUsed),
+      "grc.rag_reranked": String(ragResult.reranked),
+      "grc.rag_matches": String(ragChunks.length),
       "grc.stops": finalNormalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
       "grc.products": finalProducts.map((p) => p.name).join(","),
       "input.value": question,
@@ -1783,6 +1855,10 @@ app.post("/api/chat/ask", async (req, res) => {
     modelUsed,
     provider,
     liveWebUsed,
+    ragUsed,
+    ragReranked: ragResult.reranked,
+    ragMatchesCount: ragChunks.length,
+    ragChunks,
     sources: finalBaseline.sources.slice(0, 6),
     reports,
     normalizedStops: finalNormalizedStops,
@@ -1867,26 +1943,52 @@ app.post("/api/chat/stream", async (req, res) => {
     stopsInferred,
   });
 
-  let liveSnippets: ColdStartSnippet[] = [];
-  if (hasCustomProduct || hasUnreviewedStop) {
-    liveSnippets = await runColdStartWebLookup({
-      products: effectiveProducts,
-      roleStops: preliminaryBaseline.roleStops,
-      question,
-    });
-  }
+  const ragResult = await retrieveRerankedRagChunks({
+    question,
+    products: effectiveProducts,
+    stops: normalizedStops,
+  });
+  const liveSnippets: HydratedColdStartSnippet[] =
+    hasCustomProduct || hasUnreviewedStop || ragResult.chunks.length === 0
+      ? await runColdStartWebLookup({
+          products: effectiveProducts,
+          roleStops: preliminaryBaseline.roleStops,
+          question,
+        })
+      : [];
   const liveWebUsed = liveSnippets.length > 0;
+  const ragUsed = ragResult.ragUsed;
+  const ragChunks = ragResult.chunks;
 
-  const baseline = liveWebUsed
-    ? buildVisualKnowledgeResponse({
-        question,
-        products: effectiveProducts,
-        stops: normalizedStops,
-        reports,
-        facts,
-        liveSnippets,
-      })
-    : preliminaryBaseline;
+  if (liveWebUsed) {
+    for (const snip of liveSnippets) {
+      if (!snip.verifiedOfficial || !snip.url) continue;
+      const jId = snip.jurisdictionId || normalizedStops[0]?.id || "us";
+      const portal = getVerifiedPortalForJurisdiction(jId);
+      ingestLiveDiscoveryAsync({
+        title: snip.title,
+        url: snip.url,
+        fullText: snip.fullText || snip.snippet,
+        jurisdictionId: jId,
+        jurisdictionName: portal?.name ?? jId.toUpperCase(),
+        productType: effectiveProducts[0]?.type || "custom",
+        publisher: portal?.primaryAgencies[0] ?? "Official Government Portal",
+      });
+    }
+  }
+
+  const baseline =
+    liveWebUsed || ragUsed
+      ? buildVisualKnowledgeResponse({
+          question,
+          products: effectiveProducts,
+          stops: normalizedStops,
+          reports,
+          facts,
+          liveSnippets,
+          ragChunks,
+        })
+      : preliminaryBaseline;
 
   const routeRoleContext = buildRouteRoleContext(baseline.roleStops);
   const supplyChain =
@@ -1908,6 +2010,8 @@ app.post("/api/chat/stream", async (req, res) => {
       ? req.body.documentContext.trim().slice(0, 12_000)
       : "";
 
+  const ragContextBlock = formatRagContextBlock(ragChunks);
+
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
     `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — infer directly from the user's question"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
@@ -1921,17 +2025,12 @@ app.post("/api/chat/stream", async (req, res) => {
     supplyChain?.recommendedSummary
       ? `Upstream supply summary: ${supplyChain.recommendedSummary}`
       : "",
+    ragContextBlock,
     liveWebUsed
       ? `Live web snippets:\n${liveSnippets.map((s, i) => `${i + 1}. ${s.title} (${s.url}) — ${s.snippet}`).join("\n")}`
       : "",
     "",
-    "How to respond:",
-    "1. Answer the user's ACTUAL question directly, deeply, and practically — whether it is about cutting-edge product innovation, missing technology gaps (e.g., autonomous agricultural machinery for India), sourcing & tariffs, or global product regulations.",
-    "2. Write in clear, warm, human prose (short scannable paragraphs, one concise ### heading). Never use cryptic shorthand without explaining it in everyday words.",
-    "3. Pure knowledge only: never audit whether the user already holds licenses or add unsolicited next-step checklists unless asked.",
-    "4. Respect stop roles strictly: 'Made here' = export/shipping safety only; 'Transit' = bonded transit/transshipment only; 'Sell here' = local import/retail rules.",
-    "5. Whenever the user asks an open-ended, exploratory, brainstorming, innovation, or broad category question (like agricultural machinery, robotics, energy hardware, or 'what do you recommend'), append ONE single-line JSON block at the very end so the app renders interactive 3D choice cards: [[A2UI_CHOICES: [{\"title\":\"Short Concept Name\",\"tag\":\"Category\",\"summary\":\"1 sentence why it solves a real gap\",\"keyAngle\":\"Key sourcing or compliance advantage\",\"productName\":\"Exact Short Product Name\"}]]] (give 3 distinct, concrete options).",
-    "6. Whenever the user introduces a new product, country, or explicitly asks to open/switch a screen (globe, blueprint, graph, analytics, vr), append ONE metadata line at the very end using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role> | view=<optional screen>]]",
+    ...spatialInstructions,
   ]
     .filter(Boolean)
     .join("\n");
@@ -1941,7 +2040,8 @@ app.post("/api/chat/stream", async (req, res) => {
     content: m.content,
   }));
 
-  const streamed = await streamWithTanStackAI({
+  const streamAnswer = (fleetModel?: string) => streamWithTanStackAI({
+    fleetModel,
     systemPrompt,
     messages: [...recentHistory, { role: "user", content: question }],
     temperature: 0.35,
@@ -1950,6 +2050,9 @@ app.post("/api/chat/stream", async (req, res) => {
       sendEvent("delta", { delta });
     },
   });
+
+  let streamed = await streamAnswer(chatRoute || undefined);
+  if (chatRoute && !streamed.fullText.trim()) streamed = await streamAnswer();
 
   const validAtlasIds = new Set(JURISDICTION_ATLAS.map((j) => j.id));
   const parsedDirectives = extractDirectivesAndChoices(streamed.fullText, validAtlasIds);
@@ -2024,6 +2127,7 @@ app.post("/api/chat/stream", async (req, res) => {
           reports,
           facts,
           liveSnippets,
+          ragChunks,
         })
       : baseline;
   const finalSupplyChain =
@@ -2058,6 +2162,9 @@ app.post("/api/chat/stream", async (req, res) => {
       "llm.model_name": streamed.modelUsed,
       "grc.provider": streamed.provider,
       "grc.live_web_used": String(liveWebUsed),
+      "grc.rag_used": String(ragUsed),
+      "grc.rag_reranked": String(ragResult.reranked),
+      "grc.rag_matches": String(ragChunks.length),
       "grc.a2ui_choices": String(parsedDirectives.choices.length),
       "grc.stops": finalNormalizedStops.map((s) => `${s.id}:${s.role}`).join(","),
       "grc.products": finalProducts.map((p) => p.name).join(","),
@@ -2076,6 +2183,10 @@ app.post("/api/chat/stream", async (req, res) => {
     modelUsed: streamed.modelUsed,
     provider: streamed.provider,
     liveWebUsed,
+    ragUsed,
+    ragReranked: ragResult.reranked,
+    ragMatchesCount: ragChunks.length,
+    ragChunks,
     sources: finalBaseline.sources.slice(0, 6),
     reports,
     normalizedStops: finalNormalizedStops,
@@ -2143,9 +2254,21 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
     return;
   }
 
+  const request = { exactProduct: req.body?.exactProduct === true, products, stops };
+  if (blueprintRoute) {
+    const live = await analyzeSupplyChainDynamic({
+      ...request,
+      model: blueprintRoute,
+      callLlm: messages => fleetBlueprint(blueprintRoute,messages),
+    });
+    if (!live.unavailable) {
+      res.json(live);
+      return;
+    }
+  }
+  // Retry a rejected or unreachable model once through the existing vault providers.
   const result = await analyzeSupplyChainDynamic({
-    products,
-    stops,
+    ...request,
     callLlm: async (messages) => {
       const cfg = getOctoConfig();
       const proxyUrl = `${cfg.baseUrl}/api/vault/proxy`;
@@ -2166,10 +2289,10 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
                 model: "mistral-small-latest",
                 messages,
                 temperature: 0.2,
-                max_tokens: 3200,
+                max_tokens: 4800,
                 response_format: { type: "json_object" },
               }),
-              signal: AbortSignal.timeout(20000),
+              signal: AbortSignal.timeout(40000),
             });
             if (resp.ok) {
               const json = (await resp.json()) as {
@@ -2199,7 +2322,7 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
                 model: cfg.chatModel || "cb/deepseek-v4.1-flash-sg",
                 messages,
                 temperature: 0.2,
-                max_tokens: 1600,
+                max_tokens: 4800,
               }),
               signal: AbortSignal.timeout(15000),
             });
@@ -2964,6 +3087,743 @@ app.get("/api/analytics/summary", async (_req, res) => {
   });
 });
 
+// ============================================================================
+// Milestone 3: Public /v1/* Global Risk Data API & /v1/mcp JSON-RPC 2.0 Server
+// ============================================================================
+
+function wrapV1Envelope<T>(
+  data: T,
+  provenance: SourceProvenance[],
+  unknownGaps: string[],
+  asOfDate?: string
+): ApiEnvelope<T> {
+  return {
+    schemaVersion: "v1.0.0",
+    asOfDate: asOfDate || new Date().toISOString().slice(0, 10),
+    generatedAt: new Date().toISOString(),
+    nonCommercialFeedsEnabled: process.env.ENABLE_NC_RESEARCH_FEEDS === "true",
+    data,
+    provenance,
+    unknownGaps,
+  };
+}
+
+async function executeV1RegulationsSearch(params: {
+  q: string;
+  jurisdiction?: string;
+  domain?: ScoreDomain;
+  modality?: AssetModality;
+  asOfDate?: string;
+  allowLiveFallback?: boolean;
+  limit?: number;
+}): Promise<ApiEnvelope<V1RegulationsSearchResponse>> {
+  const q = params.q.trim();
+  const limit = Math.min(Math.max(Number(params.limit ?? 12), 1), 30);
+  const jFilter = params.jurisdiction?.trim().toLowerCase();
+  const stops: RouteStop[] = jFilter ? [{ id: jFilter, role: "sell" }] : [];
+  const fakeProduct: ProductSpec = {
+    id: `v1-q-${Date.now()}`,
+    name: q.slice(0, 64),
+    type: "custom",
+    salesChannel: "online",
+  };
+
+  const [catalog, ragResult] = await Promise.all([
+    loadComplianceCatalogWithLive(),
+    retrieveRerankedRagChunks({ question: q, products: [fakeProduct], stops }),
+  ]);
+
+  let liveFallbackTriggered = false;
+  let liveSnippets: HydratedColdStartSnippet[] = [];
+  if (params.allowLiveFallback && ragResult.chunks.length === 0) {
+    liveFallbackTriggered = true;
+    liveSnippets = await runColdStartWebLookup({
+      products: [fakeProduct],
+      roleStops: stops.map((s) => ({
+        jurisdictionId: s.id,
+        name: getVerifiedPortalForJurisdiction(s.id)?.name ?? s.id.toUpperCase(),
+        role: s.role,
+        roleLabel: "Sell here",
+        coverage: "unreviewed",
+        summary: "",
+        rules: [],
+      })),
+      question: q,
+    });
+    for (const snip of liveSnippets) {
+      if (!snip.verifiedOfficial || !snip.url) continue;
+      const jId = snip.jurisdictionId || jFilter || "us";
+      const portal = getVerifiedPortalForJurisdiction(jId);
+      ingestLiveDiscoveryAsync({
+        title: snip.title,
+        url: snip.url,
+        fullText: snip.fullText || snip.snippet,
+        jurisdictionId: jId,
+        jurisdictionName: portal?.name ?? jId.toUpperCase(),
+        productType: "custom",
+        publisher: portal?.primaryAgencies[0] ?? "Official Government Portal",
+      });
+    }
+  }
+
+  const qTerms = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  const activeRules: V1RegulationsSearchResponse["activeRules"] = [];
+  const pendingProposals: V1RegulationsSearchResponse["pendingProposals"] = [];
+  const enforcementAndRecalls: V1RegulationsSearchResponse["enforcementAndRecalls"] = [];
+  const provenance: SourceProvenance[] = [];
+  const seen = new Set<string>();
+
+  for (const r of catalog.records) {
+    if (jFilter && r.jurisdictionId.toLowerCase() !== jFilter) continue;
+    const hay = `${r.title} ${r.summary} ${r.requiredStandardCode ?? ""} ${r.jurisdictionName}`.toLowerCase();
+    if (qTerms.length > 0 && !qTerms.some((t) => hay.includes(t))) continue;
+    const meta = extractMultiDomainMetadata(r.summary, r.title);
+    if (params.domain && meta.scoreDomain !== params.domain) continue;
+    if (params.modality && meta.modality !== params.modality) continue;
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+
+    const portal = getVerifiedPortalForJurisdiction(r.jurisdictionId);
+    provenance.push({
+      sourceId: r.id,
+      title: r.sourceTitle || r.title,
+      url: r.sourceUrl,
+      publisher: portal?.primaryAgencies[0] ?? r.sourceTitle,
+      jurisdictionId: r.jurisdictionId,
+      perspective: r.liveSynced ? "ai_research" : "policy_owner",
+      licenseTier: portal?.licenseTier ?? "open_attribution",
+      attributionText: portal?.attributionText ?? r.sourceTitle,
+      retrievedAt: new Date().toISOString(),
+      effectiveDate: r.effectiveDate,
+    });
+
+    if (r.kind === "pending_bill") {
+      pendingProposals.push({
+        docId: r.id,
+        title: r.title,
+        jurisdictionId: r.jurisdictionId,
+        scoreDomain: meta.scoreDomain,
+        introducedDate: r.introducedDate,
+        statusText: r.statusText,
+        excerpt: r.summary.slice(0, 400),
+        sourceUrl: r.sourceUrl,
+      });
+    } else if (r.kind === "safety_alert" || r.kind === "enforcement_action" || r.kind === "civil_litigation") {
+      enforcementAndRecalls.push({
+        docId: r.id,
+        title: r.title,
+        kind: r.kind === "enforcement_action" || r.kind === "civil_litigation" ? r.kind : "safety_alert",
+        jurisdictionId: r.jurisdictionId,
+        scoreDomain: meta.scoreDomain,
+        date: r.effectiveDate ?? r.introducedDate,
+        excerpt: r.summary.slice(0, 400),
+        sourceUrl: r.sourceUrl,
+      });
+    } else {
+      activeRules.push({
+        docId: r.id,
+        title: r.title,
+        jurisdictionId: r.jurisdictionId,
+        scoreDomain: meta.scoreDomain,
+        modality: meta.modality,
+        perspective: r.liveSynced ? "ai_research" : "policy_owner",
+        standards: r.requiredStandardCode ? [r.requiredStandardCode, ...meta.standards] : meta.standards,
+        effectiveDate: r.effectiveDate,
+        excerpt: r.summary.slice(0, 400),
+        sourceUrl: r.sourceUrl,
+        rerankScore: null,
+      });
+    }
+  }
+
+  for (const ch of ragResult.chunks.slice(0, limit)) {
+    const docId = `rag-${ch.documentId}`;
+    if (seen.has(docId)) continue;
+    seen.add(docId);
+    const meta = extractMultiDomainMetadata(ch.content, ch.title);
+    activeRules.push({
+      docId,
+      title: ch.title,
+      jurisdictionId: ch.jurisdictionId ?? jFilter ?? "global",
+      scoreDomain: meta.scoreDomain,
+      modality: meta.modality,
+      perspective: "ai_research",
+      standards: meta.standards,
+      effectiveDate: null,
+      excerpt: ch.content.slice(0, 400),
+      sourceUrl: ch.sourceUrl ?? "",
+      rerankScore: ch.rerankScore ?? ch.similarity ?? null,
+    });
+  }
+
+  const unknownGaps: string[] = [];
+  if (activeRules.length === 0 && pendingProposals.length === 0 && enforcementAndRecalls.length === 0) {
+    unknownGaps.push(`No verified statutes or RAG passages matched "${q}"${jFilter ? ` in ${jFilter}` : ""}.`);
+  }
+
+  return wrapV1Envelope(
+    {
+      query: q,
+      ragReranked: ragResult.reranked,
+      liveFallbackTriggered,
+      activeRules: activeRules.slice(0, limit),
+      pendingProposals: pendingProposals.slice(0, limit),
+      enforcementAndRecalls: enforcementAndRecalls.slice(0, limit),
+    },
+    provenance.slice(0, 20),
+    unknownGaps,
+    params.asOfDate
+  );
+}
+
+app.get("/v1/regulations/search", async (req, res) => {
+  const q = String(req.query.q ?? "").trim();
+  if (!q) {
+    res.status(400).json({ error: "Query parameter 'q' is required" });
+    return;
+  }
+  const envelope = await executeV1RegulationsSearch({
+    q,
+    jurisdiction: req.query.jurisdiction ? String(req.query.jurisdiction) : undefined,
+    domain: req.query.domain ? (String(req.query.domain) as ScoreDomain) : undefined,
+    modality: req.query.modality ? (String(req.query.modality) as AssetModality) : undefined,
+    asOfDate: req.query.asOfDate ? String(req.query.asOfDate) : undefined,
+    allowLiveFallback: req.query.allowLiveFallback === "true",
+    limit: req.query.limit ? Number(req.query.limit) : undefined,
+  });
+  res.json(envelope);
+});
+
+app.get("/v1/tariffs/lookup", (req, res) => {
+  const origin = String(req.query.origin ?? "").trim().toLowerCase();
+  const destination = String(req.query.destination ?? "").trim().toLowerCase();
+  if (!origin || !destination) {
+    res.status(400).json({ error: "'origin' and 'destination' query parameters are required" });
+    return;
+  }
+  const hsCode = req.query.hsCode ? String(req.query.hsCode) : undefined;
+  const asOfDate = req.query.asOfDate ? String(req.query.asOfDate) : undefined;
+  const tariffs = queryEffectiveLaneTariffs({ hs6Code: hsCode, originId: origin, destinationId: destination, asOfDate });
+  const gaps = tariffs.length === 0
+    ? [`No verified tariff schedule cached yet for ${origin.toUpperCase()} -> ${destination.toUpperCase()}${hsCode ? ` (HS ${hsCode})` : ""}.`]
+    : [];
+  const prov: SourceProvenance[] = tariffs.flatMap((t) =>
+    t.sourceUrls.map((url) => ({
+      sourceId: `tariff-${t.hs6Code}-${t.originId}-${t.destinationId}`,
+      title: `Official Tariff Schedule HS ${t.hs6Code} (${t.originId.toUpperCase()} -> ${t.destinationId.toUpperCase()})`,
+      url,
+      publisher: t.destinationId === "us" ? "USITC / USTR" : "Official Customs Authority",
+      jurisdictionId: t.destinationId,
+      perspective: "policy_owner",
+      licenseTier: t.destinationId === "us" ? "public_domain" : "open_attribution",
+      attributionText: t.destinationId === "us" ? "USITC / USTR (Public Domain)" : "Official Customs Portal",
+      retrievedAt: new Date().toISOString(),
+      effectiveDate: t.latestEffectiveDate,
+    }))
+  );
+  res.json(wrapV1Envelope({ origin, destination, hsCode: hsCode ?? null, tariffs }, prov, gaps, asOfDate));
+});
+
+app.get("/v1/entities/screen", (req, res) => {
+  const name = String(req.query.name ?? "").trim();
+  if (!name) {
+    res.status(400).json({ error: "Query parameter 'name' is required" });
+    return;
+  }
+  const hits = screenEntitiesLocally({
+    name,
+    country: req.query.country ? String(req.query.country) : undefined,
+    minScore: req.query.minScore ? Number(req.query.minScore) : 0.6,
+  });
+  const prov: SourceProvenance[] = hits.map((h) => ({
+    sourceId: h.entityId,
+    title: `${h.canonicalName} (${h.effectiveProgram})`,
+    url: h.sourceUrl,
+    publisher: "Trade.gov Consolidated Screening List",
+    jurisdictionId: h.countryCode ?? "us",
+    perspective: "policy_owner",
+    licenseTier: h.licenseTier,
+    attributionText: "Trade.gov CSL (Public Domain)",
+    retrievedAt: new Date().toISOString(),
+  }));
+  res.json(wrapV1Envelope({ query: name, normalizedTokens: normalizeEntityTokens(name), hits }, prov, []));
+});
+
+app.get("/v1/corridors/pulse", (req, res) => {
+  const target = String(req.query.target ?? "").trim();
+  if (!target) {
+    res.status(400).json({ error: "Query parameter 'target' is required" });
+    return;
+  }
+  const windowDays: 7 | 30 = Number(req.query.windowDays) === 7 ? 7 : 30;
+  const pulse = queryCorridorPulseRollup({ target, windowDays });
+  const gaps = pulse.verifiedIncidentsCount === 0 && pulse.mediaSpikesCount === 0
+    ? [`No verified corridor disruption notices recorded for '${target}' in the ${windowDays}-day window.`]
+    : [];
+  res.json(wrapV1Envelope(pulse, [], gaps));
+});
+
+app.post("/api/elt/run", async (_req, res) => {
+  const summary = await runFullEltCycle();
+  res.json(summary);
+});
+
+async function executeV1RouteEvaluate(
+  body: V1RouteEvaluateRequest
+): Promise<ApiEnvelope<V1RouteEvaluateResponse>> {
+  const asOfDate = body.asOfDate || new Date().toISOString().slice(0, 10);
+  const modality: AssetModality = body.modality ?? "hardware";
+  const stops = normalizeRouteStops(body.stops, { allowEmpty: true });
+  const product: ProductSpec = {
+    id: `v1-prod-${Date.now()}`,
+    name: body.productName.trim(),
+    type: /chip|semi|gpu/i.test(body.productName)
+      ? "semiconductor"
+      : /battery/i.test(body.productName)
+      ? "replacement_battery"
+      : /e-?bike/i.test(body.productName)
+      ? "ebike"
+      : "custom",
+    salesChannel: body.salesChannel ?? "online",
+  };
+  const facts: ClarifyingFacts = {
+    ...DEFAULT_FACTS,
+    salesChannel: body.salesChannel ?? "online",
+    asOfDate,
+  };
+
+  const reports = await ensureAssessedReports({ products: [product], stops, facts });
+  const originStops = stops.filter((s) => s.role === "origin");
+  const sellStops = stops.filter((s) => s.role === "sell");
+  const tariffs: EffectiveLaneTariff[] = [];
+  for (const orig of originStops) {
+    for (const dest of sellStops) {
+      tariffs.push(
+        ...queryEffectiveLaneTariffs({
+          hs6Code: body.hs6Code,
+          originId: orig.id,
+          destinationId: dest.id,
+          asOfDate,
+        })
+      );
+    }
+  }
+
+  const entityHits: EntityScreeningHit[] = [];
+  for (const sup of body.suppliers ?? []) {
+    entityHits.push(...screenEntitiesLocally({ name: sup.name, country: sup.countryId }));
+  }
+
+  const corridorIds = new Set<string>(stops.map((s) => s.id));
+  if (stops.some((s) => s.id === "tw" || s.id === "cn")) corridorIds.add("taiwan_strait");
+  if (stops.some((s) => s.id === "eu" || s.id === "de" || s.id === "nl")) corridorIds.add("red_sea_suez");
+  const corridorPulses = Array.from(corridorIds).map((target) =>
+    queryCorridorPulseRollup({ target, windowDays: 30 })
+  );
+
+  const activeRegFindings: string[] = [];
+  const upcomingProposals: string[] = [];
+  let passedChecks = 0;
+  let totalChecks = 0;
+  const unknownGaps: string[] = [];
+  const provenance: SourceProvenance[] = [];
+  const whatAffectsWhat: CausalPropagationPath[] = [];
+
+  for (const rep of reports) {
+    if (!rep.reviewedChecklist) {
+      unknownGaps.push(`Jurisdiction '${rep.jurisdictionName}' has no reviewed compliance checklist yet.`);
+    }
+    for (const prop of rep.upcomingProposals) {
+      upcomingProposals.push(`${rep.jurisdictionName}: ${prop.title}`);
+    }
+    for (const item of rep.activeChecks) {
+      totalChecks += 1;
+      if (item.outcome === "pass") passedChecks += 1;
+      else activeRegFindings.push(`${rep.jurisdictionName}: ${item.title}`);
+    }
+    for (const [idx, src] of rep.sources.slice(0, 3).entries()) {
+      provenance.push({
+        sourceId: `${rep.jurisdictionId}-src-${idx + 1}`,
+        title: src.title,
+        url: src.url,
+        publisher: src.publisher,
+        jurisdictionId: rep.jurisdictionId,
+        perspective: rep.reviewedChecklist ? "policy_owner" : "ai_research",
+        licenseTier: "open_attribution",
+        attributionText: src.publisher,
+        retrievedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  for (const t of tariffs) {
+    if (t.stackedNonFtaPct > 0) {
+      whatAffectsWhat.push({
+        triggerNodeType: "TariffRule",
+        triggerLabel: `HS ${t.hs6Code} (${t.originId.toUpperCase()} -> ${t.destinationId.toUpperCase()}) ${t.stackedNonFtaPct}%`,
+        hops: [
+          { relation: "APPLIES_TO_LANE", targetNodeType: "Jurisdiction", targetLabel: t.destinationId.toUpperCase() },
+        ],
+        impactSummary: `Stacked non-FTA duty is ${t.stackedNonFtaPct}%${t.ftaProgram ? ` (vs ${t.bestFtaPct}% under ${t.ftaProgram})` : ""}.`,
+        mitigationLever: t.ftaProgram ? `Qualify under ${t.ftaProgram} (${t.requiredRvcPct ?? 50}% RVC)` : null,
+        sourceUrl: t.sourceUrls[0] ?? null,
+      });
+    }
+  }
+  for (const h of entityHits) {
+    whatAffectsWhat.push({
+      triggerNodeType: "SanctionedEntity",
+      triggerLabel: `${h.canonicalName} (${h.effectiveProgram})`,
+      hops: [
+        {
+          relation: h.inheritedViaOwnershipContagion ? "OWNED_50_PCT_BY" : "LISTED_UNDER",
+          targetNodeType: "SanctionProgram",
+          targetLabel: h.effectiveProgram,
+        },
+      ],
+      impactSummary: `Supplier matched ${h.canonicalName} (${h.effectiveRestriction}).`,
+      mitigationLever: "Replace supplier with non-listed alternate before export filing.",
+      sourceUrl: h.sourceUrl,
+    });
+  }
+
+  const maxDuty = tariffs.length > 0 ? Math.max(...tariffs.map((t) => t.stackedNonFtaPct)) : null;
+  const maxCorridorSev = corridorPulses
+    .map((c) => c.verifiedMeanSeverity)
+    .filter((v): v is number => v !== null);
+
+  const pillars: Record<RiskPillarKey, RiskPillarMeasure> = {
+    regulatory_and_enforcement: {
+      pillar: "regulatory_and_enforcement",
+      label: "Regulatory & Enforcement",
+      status: totalChecks === 0 ? "unknown" : activeRegFindings.length > 0 ? "action_required" : "verified_clear",
+      numerator: totalChecks > 0 ? passedChecks : null,
+      denominator: totalChecks > 0 ? totalChecks : null,
+      measuredUnit: "reviewed active checks passed",
+      headlineValue: totalChecks > 0 ? `${passedChecks} of ${totalChecks} active checks passed` : "Unknown (no reviewed stops)",
+      activeFindings: activeRegFindings,
+      upcomingProposals,
+      evidenceCount: provenance.length,
+    },
+    tariffs_and_origin: {
+      pillar: "tariffs_and_origin",
+      label: "Tariffs & Origin",
+      status: maxDuty === null ? "unknown" : maxDuty >= 20 ? "action_required" : "verified_clear",
+      numerator: maxDuty,
+      denominator: maxDuty !== null ? 100 : null,
+      measuredUnit: "stacked duty %",
+      headlineValue: maxDuty !== null ? `${maxDuty}% peak stacked duty` : "Unknown (no HS/lane tariff matched)",
+      activeFindings: tariffs.map((t) => `HS ${t.hs6Code} ${t.originId.toUpperCase()}->${t.destinationId.toUpperCase()}: ${t.stackedNonFtaPct}%`),
+      upcomingProposals: [],
+      evidenceCount: tariffs.length,
+    },
+    geopolitical_and_corridor: {
+      pillar: "geopolitical_and_corridor",
+      label: "Geopolitical & Corridor",
+      status: maxCorridorSev.length === 0 ? "unknown" : Math.max(...maxCorridorSev) >= 7 ? "action_required" : "advisory_signal",
+      numerator: maxCorridorSev.length > 0 ? Math.max(...maxCorridorSev) : null,
+      denominator: maxCorridorSev.length > 0 ? 10 : null,
+      measuredUnit: "verified severity (0-10)",
+      headlineValue: maxCorridorSev.length > 0 ? `Peak corridor severity ${Math.max(...maxCorridorSev)}/10` : "Unknown (no active corridor notices)",
+      activeFindings: corridorPulses.filter((c) => c.verifiedIncidentsCount > 0).map((c) => `${c.targetId}: ${c.verifiedIncidentsCount} verified notices`),
+      upcomingProposals: [],
+      evidenceCount: corridorPulses.reduce((s, c) => s + c.verifiedIncidentsCount, 0),
+    },
+    supplier_and_entity: {
+      pillar: "supplier_and_entity",
+      label: "Supplier & Entity Screening",
+      status: (body.suppliers?.length ?? 0) === 0 ? "unknown" : entityHits.length > 0 ? "safety_or_sanction_block" : "verified_clear",
+      numerator: (body.suppliers?.length ?? 0) > 0 ? entityHits.length : null,
+      denominator: (body.suppliers?.length ?? 0) > 0 ? body.suppliers!.length : null,
+      measuredUnit: "CSL restricted hits",
+      headlineValue: (body.suppliers?.length ?? 0) === 0 ? "Unknown (no suppliers provided)" : `${entityHits.length} restricted-party hits`,
+      activeFindings: entityHits.map((h) => `${h.canonicalName} (${h.effectiveProgram})`),
+      upcomingProposals: [],
+      evidenceCount: entityHits.length,
+    },
+    tech_ai_and_capital: {
+      pillar: "tech_ai_and_capital",
+      label: "Tech, AI & Cross-Border Capital",
+      status: body.eccnCode || body.ventureContext ? "advisory_signal" : "unknown",
+      numerator: null,
+      denominator: null,
+      measuredUnit: "export / OISP screening",
+      headlineValue: body.eccnCode
+        ? `ECCN ${body.eccnCode} export review`
+        : body.ventureContext
+        ? `Cross-border VC (${body.ventureContext.investorCountryId.toUpperCase()} -> ${body.ventureContext.targetCountryId.toUpperCase()})`
+        : "Unknown (no ECCN or VC context provided)",
+      activeFindings: body.eccnCode ? [`Check EAR/dual-use license requirements for ${body.eccnCode}`] : [],
+      upcomingProposals: modality === "ai_model" ? ["EU AI Act (2024/1689) high-risk deadlines"] : [],
+      evidenceCount: 0,
+    },
+  };
+
+  if ((body.suppliers?.length ?? 0) === 0) unknownGaps.push("No suppliers provided for restricted-party screening.");
+  if (tariffs.length === 0) unknownGaps.push("No cached tariff schedule matched the requested origin/destination/HS6.");
+
+  const riskProfile: FivePillarRiskProfile = {
+    scopeVersion: "grc-5pillar-v1",
+    asOfDate,
+    modality,
+    pillars,
+    whatAffectsWhat,
+  };
+
+  return wrapV1Envelope(
+    {
+      productName: body.productName,
+      modality,
+      stops: stops.map((s) => ({
+        id: s.id,
+        name: getVerifiedPortalForJurisdiction(s.id)?.name ?? s.id.toUpperCase(),
+        role: s.role,
+        coverage: JURISDICTION_ATLAS.find((j) => j.id === s.id)?.reviewedChecklist ? "reviewed" : "unreviewed",
+      })),
+      riskProfile,
+      tariffs,
+      entityHits,
+      corridorPulses,
+    },
+    provenance.slice(0, 20),
+    unknownGaps,
+    asOfDate
+  );
+}
+
+app.post("/v1/routes/evaluate", async (req, res) => {
+  const body = (req.body ?? {}) as Partial<V1RouteEvaluateRequest>;
+  if (!body.productName || !Array.isArray(body.stops) || body.stops.length === 0) {
+    res.status(400).json({ error: "'productName' and non-empty 'stops' array are required" });
+    return;
+  }
+  const envelope = await executeV1RouteEvaluate(body as V1RouteEvaluateRequest);
+  res.json(envelope);
+});
+
+app.get("/v1/openapi.json", (_req, res) => {
+  res.json({
+    openapi: "3.1.0",
+    info: {
+      title: "Global Risk Classifier Open Data API",
+      version: "1.0.0",
+      description:
+        "Free & open-source global regulatory, customs/tariff, restricted-party sanctions, and corridor disruption API + JSON-RPC 2.0 MCP server.",
+    },
+    servers: [{ url: "/" }],
+    "x-coverage": {
+      jurisdictionsTotal: VERIFIED_JURISDICTION_PORTALS.length,
+      scoreBenchmarkMarkets: VERIFIED_JURISDICTION_PORTALS.filter((p) => p.isScoreBenchmarkMarket).length,
+      nonCommercialFeedsEnabled: process.env.ENABLE_NC_RESEARCH_FEEDS === "true",
+      mcpToolsCount: V1_MCP_TOOL_DEFINITIONS.length,
+    },
+    paths: {
+      "/v1/regulations/search": {
+        get: {
+          operationId: "search_regulations",
+          summary: "Search primary-source-cited active laws, pending bills, and enforcement alerts",
+          parameters: [
+            { name: "q", in: "query", required: true, schema: { type: "string" } },
+            { name: "jurisdiction", in: "query", schema: { type: "string" } },
+            { name: "domain", in: "query", schema: { type: "string" } },
+            { name: "modality", in: "query", schema: { type: "string" } },
+            { name: "asOfDate", in: "query", schema: { type: "string" } },
+            { name: "allowLiveFallback", in: "query", schema: { type: "boolean" } },
+            { name: "limit", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { "200": { description: "Envelope with activeRules, pendingProposals, enforcementAndRecalls, provenance, and unknownGaps" } },
+        },
+      },
+      "/v1/tariffs/lookup": {
+        get: {
+          operationId: "lookup_route_tariffs",
+          summary: "Look up stacked non-FTA duties vs FTA preferential rates by trade lane and HS6 code",
+          parameters: [
+            { name: "origin", in: "query", required: true, schema: { type: "string" } },
+            { name: "destination", in: "query", required: true, schema: { type: "string" } },
+            { name: "hsCode", in: "query", schema: { type: "string" } },
+            { name: "asOfDate", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "EffectiveLaneTariff[] envelope" } },
+        },
+      },
+      "/v1/entities/screen": {
+        get: {
+          operationId: "screen_restricted_party",
+          summary: "Screen suppliers, funds, or counterparties against sanctions lists with 50% ownership contagion",
+          parameters: [
+            { name: "name", in: "query", required: true, schema: { type: "string" } },
+            { name: "country", in: "query", schema: { type: "string" } },
+            { name: "minScore", in: "query", schema: { type: "number" } },
+          ],
+          responses: { "200": { description: "EntityScreeningHit[] envelope" } },
+        },
+      },
+      "/v1/corridors/pulse": {
+        get: {
+          operationId: "get_corridor_pulse",
+          summary: "Retrieve rolling 7-day or 30-day geopolitical and maritime corridor disruption rollups",
+          parameters: [
+            { name: "target", in: "query", required: true, schema: { type: "string" } },
+            { name: "windowDays", in: "query", schema: { type: "integer", enum: [7, 30] } },
+          ],
+          responses: { "200": { description: "CorridorPulseRollup envelope" } },
+        },
+      },
+      "/v1/routes/evaluate": {
+        post: {
+          operationId: "evaluate_global_risk",
+          summary: "Evaluate transparent 5-Pillar risk profile and multi-hop causal propagation paths",
+          responses: { "200": { description: "V1RouteEvaluateResponse envelope" } },
+        },
+      },
+      "/v1/mcp": {
+        post: {
+          operationId: "mcp_jsonrpc",
+          summary: "Model Context Protocol (MCP) JSON-RPC 2.0 endpoint exposing 5 global risk tools",
+          responses: { "200": { description: "JSON-RPC 2.0 response" } },
+        },
+      },
+    },
+  });
+});
+
+app.post("/v1/mcp", async (req, res) => {
+  const rpc = (req.body ?? {}) as {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method?: string;
+    params?: Record<string, unknown>;
+  };
+  const id = rpc.id ?? null;
+  const method = String(rpc.method ?? "").trim();
+
+  if (method === "initialize") {
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2024-11-05",
+        capabilities: { tools: {} },
+        serverInfo: { name: "global-risk-classifier-mcp", version: "1.0.0" },
+      },
+    });
+    return;
+  }
+
+  if (method === "notifications/initialized") {
+    res.json({ jsonrpc: "2.0", id, result: { ok: true } });
+    return;
+  }
+
+  if (method === "tools/list") {
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        tools: V1_MCP_TOOL_DEFINITIONS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+        })),
+      },
+    });
+    return;
+  }
+
+  if (method === "tools/call") {
+    const toolName = String(rpc.params?.name ?? "").trim();
+    const args = (rpc.params?.arguments ?? {}) as Record<string, unknown>;
+    try {
+      let payload: unknown;
+      if (toolName === "search_regulations") {
+        const q = String(args.q ?? "").trim();
+        if (!q) {
+          res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: "'q' is required" } });
+          return;
+        }
+        payload = await executeV1RegulationsSearch({
+          q,
+          jurisdiction: args.jurisdiction ? String(args.jurisdiction) : undefined,
+          domain: args.domain ? (String(args.domain) as ScoreDomain) : undefined,
+          modality: args.modality ? (String(args.modality) as AssetModality) : undefined,
+          asOfDate: args.asOfDate ? String(args.asOfDate) : undefined,
+          allowLiveFallback: Boolean(args.allowLiveFallback),
+        });
+      } else if (toolName === "lookup_route_tariffs") {
+        const origin = String(args.origin ?? "").trim().toLowerCase();
+        const destination = String(args.destination ?? "").trim().toLowerCase();
+        if (!origin || !destination) {
+          res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: "'origin' and 'destination' are required" } });
+          return;
+        }
+        const hsCode = args.hsCode ? String(args.hsCode) : undefined;
+        const asOfDate = args.asOfDate ? String(args.asOfDate) : undefined;
+        const tariffs = queryEffectiveLaneTariffs({ hs6Code: hsCode, originId: origin, destinationId: destination, asOfDate });
+        payload = wrapV1Envelope(
+          { origin, destination, hsCode: hsCode ?? null, tariffs },
+          [],
+          tariffs.length === 0 ? [`No verified tariff schedule cached yet for ${origin.toUpperCase()} -> ${destination.toUpperCase()}.`] : [],
+          asOfDate
+        );
+      } else if (toolName === "screen_restricted_party") {
+        const name = String(args.name ?? "").trim();
+        if (!name) {
+          res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: "'name' is required" } });
+          return;
+        }
+        const hits = screenEntitiesLocally({
+          name,
+          country: args.country ? String(args.country) : undefined,
+        });
+        payload = wrapV1Envelope({ query: name, normalizedTokens: normalizeEntityTokens(name), hits }, [], []);
+      } else if (toolName === "get_corridor_pulse") {
+        const target = String(args.target ?? "").trim();
+        if (!target) {
+          res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: "'target' is required" } });
+          return;
+        }
+        const windowDays: 7 | 30 = Number(args.windowDays) === 7 ? 7 : 30;
+        const pulse = queryCorridorPulseRollup({ target, windowDays });
+        payload = wrapV1Envelope(pulse, [], []);
+      } else if (toolName === "evaluate_global_risk") {
+        const evalReq = args as unknown as Partial<V1RouteEvaluateRequest>;
+        if (!evalReq.productName || !Array.isArray(evalReq.stops) || evalReq.stops.length === 0) {
+          res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: "'productName' and non-empty 'stops' are required" } });
+          return;
+        }
+        payload = await executeV1RouteEvaluate(evalReq as V1RouteEvaluateRequest);
+      } else {
+        res.status(404).json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown MCP tool: ${toolName}` } });
+        return;
+      }
+
+      res.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+          structuredContent: payload,
+        },
+      });
+      return;
+    } catch (err) {
+      res.status(500).json({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32603, message: err instanceof Error ? err.message : String(err) },
+      });
+      return;
+    }
+  }
+
+  res.status(400).json({
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: `Unsupported MCP method: ${method}` },
+  });
+});
+
 // Serve built frontend in production (never cache index.html so Refresh always loads the newest build!)
 const distDir = path.resolve(process.cwd(), "dist");
 app.use(
@@ -2978,7 +3838,7 @@ app.use(
   })
 );
 app.get("*", (req, res, next) => {
-  if (req.path.startsWith("/api")) {
+  if (req.path.startsWith("/api") || req.path.startsWith("/v1")) {
     next();
     return;
   }
@@ -2995,6 +3855,7 @@ if (isMain) {
     .init()
     .then((mode) => {
       startPrefetchScheduler();
+      startEltScheduler();
       app.listen(port, () => {
         console.log(
           `Global Risk Classifier API listening on http://localhost:${port} (storage: ${mode})`

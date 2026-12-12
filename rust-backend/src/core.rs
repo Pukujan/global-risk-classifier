@@ -604,4 +604,292 @@ mod tests {
         assert_eq!(rep_after.status, ReadinessStatus::NeedsEvidence);
         assert_eq!(rep_after.active_checks.len(), 1);
     }
+
+    #[test]
+    fn test_license_policy_strips_non_commercial_when_disabled() {
+        let items = vec![
+            LicensedItem { id: "usitc".into(), license_tier: LicenseTier::PublicDomain },
+            LicensedItem { id: "eurlex".into(), license_tier: LicenseTier::OpenAttribution },
+            LicensedItem { id: "portwatch".into(), license_tier: LicenseTier::NonCommercial },
+        ];
+        let clean = filter_by_license_policy(&items, false);
+        assert_eq!(clean.len(), 2);
+        assert!(clean.iter().all(|i| i.license_tier.is_commercial_clean()));
+
+        let with_nc = filter_by_license_policy(&items, true);
+        assert_eq!(with_nc.len(), 3);
+    }
+
+    #[test]
+    fn test_five_pillar_profile_preserves_unknown_gaps_and_pending_bill_isolation() {
+        let rep = evaluate_market(
+            "nyc",
+            "New York City",
+            &["nyc".into(), "nys".into(), "us".into()],
+            true,
+            &sample_battery(),
+            &base_facts(),
+            &[],
+            &core_rules(),
+        );
+        let profile = build_five_pillar_profile(&[rep], None, None, None, "2026-12-09");
+        assert_eq!(profile.scope_version, "grc-5pillar-v1");
+        assert_eq!(profile.regulatory_and_enforcement.status, PillarStatus::ActionRequired);
+        assert!(!profile.regulatory_and_enforcement.upcoming_proposals.is_empty());
+        assert!(!profile
+            .regulatory_and_enforcement
+            .active_findings
+            .iter()
+            .any(|f| f.contains("Int. 1189-2026")));
+        assert_eq!(profile.tariffs_and_origin.status, PillarStatus::Unknown);
+        assert!(profile.tariffs_and_origin.numerator.is_none());
+        assert_eq!(profile.supplier_and_entity.status, PillarStatus::Unknown);
+        assert!(profile.supplier_and_entity.numerator.is_none());
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LicenseTier {
+    PublicDomain,
+    OpenAttribution,
+    NonCommercial,
+}
+
+#[allow(dead_code)]
+impl LicenseTier {
+    pub fn is_commercial_clean(self) -> bool {
+        matches!(self, LicenseTier::PublicDomain | LicenseTier::OpenAttribution)
+    }
+}
+
+#[allow(dead_code)]
+pub trait HasLicenseTier {
+    fn license_tier(&self) -> LicenseTier;
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LicensedItem {
+    pub id: String,
+    pub license_tier: LicenseTier,
+}
+
+impl HasLicenseTier for LicensedItem {
+    fn license_tier(&self) -> LicenseTier {
+        self.license_tier
+    }
+}
+
+#[allow(dead_code)]
+pub fn filter_by_license_policy<T: HasLicenseTier + Clone>(
+    items: &[T],
+    include_non_commercial: bool,
+) -> Vec<T> {
+    if include_non_commercial {
+        return items.to_vec();
+    }
+    items
+        .iter()
+        .filter(|i| i.license_tier().is_commercial_clean())
+        .cloned()
+        .collect()
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillarStatus {
+    VerifiedClear,
+    ActionRequired,
+    AdvisorySignal,
+    SafetyOrSanctionBlock,
+    Unknown,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RiskPillarMeasure {
+    pub label: String,
+    pub status: PillarStatus,
+    pub numerator: Option<f64>,
+    pub denominator: Option<f64>,
+    pub measured_unit: String,
+    pub headline_value: String,
+    pub active_findings: Vec<String>,
+    pub upcoming_proposals: Vec<String>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FivePillarRiskProfile {
+    pub scope_version: String,
+    pub as_of_date: String,
+    pub regulatory_and_enforcement: RiskPillarMeasure,
+    pub tariffs_and_origin: RiskPillarMeasure,
+    pub geopolitical_and_corridor: RiskPillarMeasure,
+    pub supplier_and_entity: RiskPillarMeasure,
+    pub tech_ai_and_capital: RiskPillarMeasure,
+}
+
+#[allow(dead_code)]
+pub fn build_five_pillar_profile(
+    reports: &[MarketReport],
+    peak_stacked_duty_pct: Option<f64>,
+    peak_corridor_severity: Option<f64>,
+    screened_suppliers: Option<(usize, usize)>,
+    as_of_date: &str,
+) -> FivePillarRiskProfile {
+    let mut passed = 0usize;
+    let mut total = 0usize;
+    let mut active_findings = Vec::new();
+    let mut upcoming_proposals = Vec::new();
+    let mut safety_block = false;
+
+    for rep in reports {
+        if rep.safety_escalation {
+            safety_block = true;
+        }
+        for prop in &rep.upcoming_proposals {
+            upcoming_proposals.push(format!("{}: {}", rep.jurisdiction_name, prop));
+        }
+        for chk in &rep.active_checks {
+            total += 1;
+            if chk.outcome == CheckOutcome::Pass {
+                passed += 1;
+            } else {
+                active_findings.push(format!("{}: {}", rep.jurisdiction_name, chk.title));
+            }
+        }
+    }
+
+    let reg_status = if safety_block {
+        PillarStatus::SafetyOrSanctionBlock
+    } else if total == 0 {
+        PillarStatus::Unknown
+    } else if !active_findings.is_empty() {
+        PillarStatus::ActionRequired
+    } else {
+        PillarStatus::VerifiedClear
+    };
+
+    let regulatory_and_enforcement = RiskPillarMeasure {
+        label: "Regulatory & Enforcement".into(),
+        status: reg_status,
+        numerator: if total > 0 { Some(passed as f64) } else { None },
+        denominator: if total > 0 { Some(total as f64) } else { None },
+        measured_unit: "reviewed active checks passed".into(),
+        headline_value: if total > 0 {
+            format!("{passed} of {total} active checks passed")
+        } else {
+            "Unknown (no reviewed stops)".into()
+        },
+        active_findings,
+        upcoming_proposals,
+    };
+
+    let tariffs_and_origin = match peak_stacked_duty_pct {
+        Some(pct) => RiskPillarMeasure {
+            label: "Tariffs & Origin".into(),
+            status: if pct >= 20.0 {
+                PillarStatus::ActionRequired
+            } else {
+                PillarStatus::VerifiedClear
+            },
+            numerator: Some(pct),
+            denominator: Some(100.0),
+            measured_unit: "stacked duty %".into(),
+            headline_value: format!("{pct:.1}% peak stacked duty"),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+        None => RiskPillarMeasure {
+            label: "Tariffs & Origin".into(),
+            status: PillarStatus::Unknown,
+            numerator: None,
+            denominator: None,
+            measured_unit: "stacked duty %".into(),
+            headline_value: "Unknown (no HS/lane tariff matched)".into(),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+    };
+
+    let geopolitical_and_corridor = match peak_corridor_severity {
+        Some(sev) => RiskPillarMeasure {
+            label: "Geopolitical & Corridor".into(),
+            status: if sev >= 7.0 {
+                PillarStatus::ActionRequired
+            } else {
+                PillarStatus::AdvisorySignal
+            },
+            numerator: Some(sev),
+            denominator: Some(10.0),
+            measured_unit: "verified severity (0-10)".into(),
+            headline_value: format!("Peak corridor severity {sev:.1}/10"),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+        None => RiskPillarMeasure {
+            label: "Geopolitical & Corridor".into(),
+            status: PillarStatus::Unknown,
+            numerator: None,
+            denominator: None,
+            measured_unit: "verified severity (0-10)".into(),
+            headline_value: "Unknown (no active corridor notices)".into(),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+    };
+
+    let supplier_and_entity = match screened_suppliers {
+        Some((hits, count)) if count > 0 => RiskPillarMeasure {
+            label: "Supplier & Entity Screening".into(),
+            status: if hits > 0 {
+                PillarStatus::SafetyOrSanctionBlock
+            } else {
+                PillarStatus::VerifiedClear
+            },
+            numerator: Some(hits as f64),
+            denominator: Some(count as f64),
+            measured_unit: "CSL restricted hits".into(),
+            headline_value: format!("{hits} restricted-party hits"),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+        _ => RiskPillarMeasure {
+            label: "Supplier & Entity Screening".into(),
+            status: PillarStatus::Unknown,
+            numerator: None,
+            denominator: None,
+            measured_unit: "CSL restricted hits".into(),
+            headline_value: "Unknown (no suppliers provided)".into(),
+            active_findings: vec![],
+            upcoming_proposals: vec![],
+        },
+    };
+
+    let tech_ai_and_capital = RiskPillarMeasure {
+        label: "Tech, AI & Cross-Border Capital".into(),
+        status: PillarStatus::Unknown,
+        numerator: None,
+        denominator: None,
+        measured_unit: "export / OISP screening".into(),
+        headline_value: "Unknown (no ECCN or VC context provided)".into(),
+        active_findings: vec![],
+        upcoming_proposals: vec![],
+    };
+
+    FivePillarRiskProfile {
+        scope_version: "grc-5pillar-v1".into(),
+        as_of_date: as_of_date.into(),
+        regulatory_and_enforcement,
+        tariffs_and_origin,
+        geopolitical_and_corridor,
+        supplier_and_entity,
+        tech_ai_and_capital,
+    }
 }

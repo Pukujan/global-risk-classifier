@@ -9,9 +9,13 @@ import {
   SEED_REGULATORY_RECORDS,
 } from "./seedPipeline.js";
 import {
-  extractConceptsAndStandards,
   fetchSourceDocument,
 } from "./prefetchPipeline.js";
+import {
+  buildVerifiedLiveSearchQuery,
+  extractMultiDomainMetadata,
+  matchVerifiedOfficialUrl,
+} from "./verifiedPortals.js";
 import {
   checkRefreshCooldown,
   recordRefreshTimestamp,
@@ -248,6 +252,13 @@ async function runLiveTinyFishLookup(params: {
 
   if (!params.skipExternalCalls && cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)) {
     try {
+      const built = buildVerifiedLiveSearchQuery({
+        question: params.product.name,
+        products: [params.product],
+        stops: [{ id: params.jurisdiction.id, role: "sell" }],
+        includeSiteFilter: true,
+      });
+
       const res = await octoClient.callViaVaultProxy<{
         results?: Array<{ title?: string; url?: string; snippet?: string }>;
         data?: Array<{ title?: string; url?: string; snippet?: string }>;
@@ -257,26 +268,41 @@ async function runLiveTinyFishLookup(params: {
         authHeader: "X-API-Key",
         targetUrl: "https://api.search.tinyfish.ai/v1/search",
         body: {
-          query: `${params.jurisdiction.name} ${params.product.name} lithium-ion battery safety regulation official`,
-          limit: 3,
+          query: built.searchQuery,
+          limit: 5,
         },
         timeoutMs: 4500,
       });
 
-      const hits = res.data?.results ?? res.data?.data ?? [];
-      if (res.ok && hits.length > 0) {
+      const rawHits = res.data?.results ?? res.data?.data ?? [];
+      if (res.ok && rawHits.length > 0) {
+        // Rank verified official government portals first
+        const rankedHits = rawHits
+          .map((h) => ({
+            hit: h,
+            check: h.url ? matchVerifiedOfficialUrl(h.url) : { verified: false, domain: null, portal: null },
+          }))
+          .sort((a, b) => Number(b.check.verified) - Number(a.check.verified));
+
         const discovered: RawRegulatoryRecord[] = [];
-        for (const [idx, h] of hits.slice(0, 2).entries()) {
+        for (const [idx, item] of rankedHits.slice(0, 2).entries()) {
+          const h = item.hit;
           const hitUrl = h.url ?? "https://www.iso.org/standards.html";
           const fetched = await fetchSourceDocument(hitUrl);
-          const extracted = fetched.ok
-            ? extractConceptsAndStandards(fetched.text)
-            : { standards: [], conceptTags: ["product_classification"], excerpt: h.snippet ?? "" };
+          const rawText = fetched.ok && fetched.text ? fetched.text : h.snippet ?? "";
+          const extracted = extractMultiDomainMetadata(rawText, h.title ?? "");
+          const kind: RawRegulatoryRecord["kind"] =
+            extracted.inferredKind === "active_law" ||
+            extracted.inferredKind === "regulation" ||
+            extracted.inferredKind === "pending_bill" ||
+            extracted.inferredKind === "safety_alert"
+              ? extracted.inferredKind
+              : "agency_guidance";
 
           const rec: RawRegulatoryRecord = {
             id: `live-tf-${params.jurisdiction.id}-${Date.now()}-${idx}`,
-            title: h.title ?? `${params.jurisdiction.name} Product Safety Discovery`,
-            kind: "agency_guidance",
+            title: h.title ?? `${params.jurisdiction.name} ${params.product.name} Regulatory Discovery`,
+            kind,
             jurisdictionId: params.jurisdiction.id,
             jurisdictionName: params.jurisdiction.name,
             jurisdictionLevel: params.jurisdiction.level,
@@ -287,20 +313,28 @@ async function runLiveTinyFishLookup(params: {
             salesChannels: ["online", "retail", "b2b"],
             mandatory: false,
             effectiveDate: null,
-            statusText: "Unreviewed AI discovery — verify source",
+            statusText: item.check.verified
+              ? "Unreviewed AI discovery from verified official portal — confirm before enforcement"
+              : "Unreviewed AI discovery — verify primary source",
             summary:
-              extracted.excerpt ||
+              extracted.cleanPassage.slice(0, 480) ||
               `Official search discovery for ${params.product.name} in ${params.jurisdiction.name}.`,
             nextAction:
               "Have a compliance reviewer verify the cited source before using in live checkout.",
             sourceTitle: h.title ?? `${params.jurisdiction.name} Official Search`,
             sourceUrl: hitUrl,
-            publisher: "TinyFish Live Web Discovery",
-            quote: h.snippet ?? extracted.excerpt ?? "Discovered via TinyFish live search.",
+            publisher: item.check.portal?.primaryAgencies[0] ?? "TinyFish Live Web Discovery",
+            quote:
+              h.snippet ??
+              extracted.cleanPassage.slice(0, 320) ??
+              "Discovered via TinyFish live search.",
             perspective: "ai_research",
             conceptTags: extracted.conceptTags,
           };
-          await ingestRegulatoryRecord(rec);
+          await ingestRegulatoryRecord(rec, {
+            fullText: extracted.cleanPassage,
+            skipIfDuplicateHash: true,
+          });
           discovered.push(rec);
         }
         return { usedLiveApi: true, records: discovered };
@@ -311,9 +345,13 @@ async function runLiveTinyFishLookup(params: {
   }
 
   // Deterministic research-preview record when TinyFish upstream isn't reachable or skipped in tests
+  const isBatteryOrEbike =
+    params.product.type === "ebike" || params.product.type === "replacement_battery";
   const previewRecord: RawRegulatoryRecord = {
     id: `preview-${params.jurisdiction.id}-${params.product.type}`,
-    title: `${params.jurisdiction.name} · Micromobility & Lithium-Ion Battery Rules (Research Preview)`,
+    title: isBatteryOrEbike
+      ? `${params.jurisdiction.name} · Micromobility & Lithium-Ion Battery Rules (Research Preview)`
+      : `${params.jurisdiction.name} · ${params.product.name} Regulatory Rules (Research Preview)`,
     kind: "agency_guidance",
     jurisdictionId: params.jurisdiction.id,
     jurisdictionName: params.jurisdiction.name,
@@ -327,13 +365,17 @@ async function runLiveTinyFishLookup(params: {
     effectiveDate: null,
     statusText: "Unreviewed research preview",
     summary: `Initial regulatory lookup for ${params.product.name} in ${params.jurisdiction.name}. Formal checklist rules have not been owner-approved for this jurisdiction yet.`,
-    nextAction:
-      "Confirm local electrical safety, UN 38.3 transport rules, and submit this market for legal reviewer sign-off.",
+    nextAction: isBatteryOrEbike
+      ? "Confirm local electrical safety, UN 38.3 transport rules, and submit this market for legal reviewer sign-off."
+      : `Confirm local import tariffs, conformity standards, and export-control screening for ${params.product.name} in ${params.jurisdiction.name}.`,
     sourceTitle: `${params.jurisdiction.name} Regulatory Research Preview`,
-    sourceUrl: "https://unece.org/transport/dangerous-goods",
+    sourceUrl: isBatteryOrEbike
+      ? "https://unece.org/transport/dangerous-goods"
+      : "https://www.wto.org/english/tratop_e/tariffs_e/tariffs_e.htm",
     publisher: "Live Research Preview",
-    quote:
-      "Lithium-ion batteries and powered mobility equipment require local product safety conformity and UN 38.3 transport testing.",
+    quote: isBatteryOrEbike
+      ? "Lithium-ion batteries and powered mobility equipment require local product safety conformity and UN 38.3 transport testing."
+      : `Cross-border placement of ${params.product.name} requires verification of destination customs classification, conformity standards, and trade controls.`,
     perspective: "ai_research",
     conceptTags: ["product_classification"],
   };

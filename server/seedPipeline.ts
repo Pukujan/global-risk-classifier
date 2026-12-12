@@ -1,6 +1,14 @@
 import "dotenv/config";
+import crypto from "node:crypto";
 import { octoClient } from "./octoClient.js";
 import { storage } from "./storage.js";
+import {
+  extractMultiDomainMetadata,
+  getVerifiedPortalForJurisdiction,
+  matchVerifiedOfficialUrl,
+} from "./verifiedPortals.js";
+import { projectRegulatoryDocToGraph } from "./graphProjectors.js";
+import type { SilverRegulatoryDocument } from "./dataModel.js";
 import {
   validateAgainstLivingOntology,
   type CandidateConceptProposal,
@@ -1370,10 +1378,14 @@ export interface IngestResult {
   ragSynced: boolean;
   epistemicSynced: boolean;
   graphSynced: boolean;
+  contentHash?: string;
 }
 
+const ingestedContentHashes = new Set<string>();
+
 export async function ingestRegulatoryRecord(
-  record: RawRegulatoryRecord
+  record: RawRegulatoryRecord,
+  options?: { fullText?: string; skipIfDuplicateHash?: boolean }
 ): Promise<IngestResult> {
   const validation = validateAgainstLivingOntology(record);
   if (!validation.valid) {
@@ -1387,6 +1399,35 @@ export async function ingestRegulatoryRecord(
       graphSynced: false,
     };
   }
+
+  const rawBody = (options?.fullText?.trim() || `${record.summary}\n${record.quote}`).trim();
+  const extracted = extractMultiDomainMetadata(rawBody, record.title);
+  const fullPassage = extracted.cleanPassage;
+  const contentHash = crypto
+    .createHash("sha256")
+    .update(`${record.jurisdictionId}|${record.sourceUrl}|${fullPassage.slice(0, 4000)}`)
+    .digest("hex");
+
+  if (options?.skipIfDuplicateHash && ingestedContentHashes.has(contentHash)) {
+    return {
+      recordId: record.id,
+      valid: true,
+      errors: [],
+      candidatesCreated: [],
+      ragSynced: true,
+      epistemicSynced: true,
+      graphSynced: true,
+      contentHash,
+    };
+  }
+  ingestedContentHashes.add(contentHash);
+
+  const portalMatch =
+    matchVerifiedOfficialUrl(record.sourceUrl).portal ??
+    getVerifiedPortalForJurisdiction(record.jurisdictionId);
+  const licenseTier = portalMatch?.licenseTier ?? "open_attribution";
+  const attributionText =
+    portalMatch?.attributionText ?? `Source: ${record.publisher} (${record.sourceUrl})`;
 
   // Stage any unseen Living Ontology concepts into review_queue without mutating v1.yaml
   for (const cand of validation.candidateConcepts) {
@@ -1414,10 +1455,55 @@ export async function ingestRegulatoryRecord(
     });
   }
 
-  // 1. Upsert into OctoDB Entity Graph (`default` namespace)
+  // 1. Upsert into OctoDB Entity Graph (`default` namespace) + v2 Causal Graph Projector
   let graphSynced = false;
   try {
     await storage.upsertRegulatoryRecordInGraph(record);
+    const silverDoc: SilverRegulatoryDocument = {
+      docId: record.id,
+      snapshotId: `snap-${contentHash.slice(0, 12)}`,
+      contentHash,
+      jurisdictionId: record.jurisdictionId,
+      title: record.title,
+      instrumentKind:
+        record.kind === "active_law" ||
+        record.kind === "regulation" ||
+        record.kind === "pending_bill" ||
+        record.kind === "safety_alert" ||
+        record.kind === "agency_guidance"
+          ? record.kind
+          : extracted.inferredKind,
+      perspective:
+        record.perspective === "policy_owner" || record.perspective === "legal_counsel"
+          ? record.perspective
+          : "ai_research",
+      modality: extracted.modality,
+      scoreDomain: extracted.scoreDomain,
+      productDomains: record.appliesToProductTypes,
+      standardsExtracted: Array.from(
+        new Set([
+          ...(record.requiredStandardCode ? [record.requiredStandardCode] : []),
+          ...extracted.standards,
+        ])
+      ),
+      hsChapters: extracted.hsChapters,
+      cleanMarkdown: fullPassage,
+      verbatimQuote: record.quote,
+      publisher: record.publisher,
+      sourceUrl: record.sourceUrl,
+      introducedDate: record.introducedDate ?? null,
+      validFrom: record.effectiveDate ?? null,
+      validTo: null,
+      licenseTier,
+      attributionText,
+      ingestedAt: new Date().toISOString(),
+      ragSyncedAt: null,
+      graphSyncedAt: new Date().toISOString(),
+    };
+    const v2Batch = projectRegulatoryDocToGraph(silverDoc);
+    if (v2Batch.nodes.length > 0 || v2Batch.edges.length > 0) {
+      await octoClient.upsertGraph(v2Batch.nodes, v2Batch.edges, "default");
+    }
     graphSynced = true;
   } catch {
     graphSynced = false;
@@ -1475,17 +1561,40 @@ export async function ingestRegulatoryRecord(
     epistemicSynced = false;
   }
 
-  // 3. Best-effort Hybrid RAG ingest (falls back silently if embedding provider times out)
+  // 3. Full-text Hybrid RAG ingest (up to 10,000 normalized chars for OctoDB paragraph-aware-v2 chunking)
   let ragSynced = false;
   try {
+    const ragText = [
+      record.title,
+      `Jurisdiction: ${record.jurisdictionName}`,
+      `Kind: ${record.kind}`,
+      `Domain: ${extracted.scoreDomain} | Modality: ${extracted.modality}`,
+      `Effective: ${record.effectiveDate ?? "pending"}`,
+      `Standards: ${extracted.standards.join(", ") || record.requiredStandardCode || "general"}`,
+      fullPassage,
+      `Source: ${record.sourceUrl}`,
+      `Attribution: ${attributionText}`,
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 10_000);
+
     const ragRes = await octoClient.ingestRagDocument({
       externalId: record.id,
       title: record.title,
-      text: `${record.title}\nJurisdiction: ${record.jurisdictionName}\nKind: ${record.kind}\nEffective: ${record.effectiveDate ?? "pending"}\n${record.summary}\nSource: ${record.sourceUrl}`,
+      text: ragText,
       metadata: {
         jurisdictionId: record.jurisdictionId,
         kind: record.kind,
         perspective: record.perspective,
+        scoreDomain: extracted.scoreDomain,
+        modality: extracted.modality,
+        standards: extracted.standards,
+        hsChapters: extracted.hsChapters,
+        licenseTier,
+        attributionText,
+        contentHash,
+        sourceUrl: record.sourceUrl,
       },
     });
     ragSynced = ragRes.ok;
@@ -1501,7 +1610,71 @@ export async function ingestRegulatoryRecord(
     ragSynced,
     epistemicSynced,
     graphSynced,
+    contentHash,
   };
+}
+
+/**
+ * Non-blocking post-response write-back helper for Speed-2 live verified portal discoveries.
+ * Deduplicates by SHA-256 content hash and writes full cleaned passages (up to 10,000 chars)
+ * into OctoDB Qdrant RAG + ArcadeDB Graph + Epistemic Ledger (`ai_research` perspective).
+ */
+export async function ingestLiveDiscoveryAsync(params: {
+  title: string;
+  url: string;
+  fullText: string;
+  jurisdictionId: string;
+  jurisdictionName: string;
+  publisher: string;
+  productType?: RawRegulatoryRecord["appliesToProductTypes"][number];
+}): Promise<IngestResult | null> {
+  const urlCheck = matchVerifiedOfficialUrl(params.url);
+  if (!urlCheck.verified) return null;
+
+  const extracted = extractMultiDomainMetadata(params.fullText, params.title);
+  const hashPrefix = crypto
+    .createHash("sha256")
+    .update(`${params.jurisdictionId}|${params.url}`)
+    .digest("hex")
+    .slice(0, 12);
+
+  const kind: RawRegulatoryRecord["kind"] =
+    extracted.inferredKind === "active_law" ||
+    extracted.inferredKind === "regulation" ||
+    extracted.inferredKind === "pending_bill" ||
+    extracted.inferredKind === "safety_alert"
+      ? extracted.inferredKind
+      : "agency_guidance";
+
+  const rec: RawRegulatoryRecord = {
+    id: `live-${params.jurisdictionId}-${hashPrefix}`,
+    title: params.title.slice(0, 180),
+    kind,
+    jurisdictionId: params.jurisdictionId,
+    jurisdictionName: params.jurisdictionName,
+    jurisdictionLevel: params.jurisdictionId === "eu" ? "supranational" : "country",
+    parentJurisdictionId: urlCheck.portal?.parentId ?? null,
+    reviewedChecklist: false,
+    appliesToProductTypes: [params.productType ?? "custom"],
+    requiredStandardCode: extracted.standards[0] ?? null,
+    salesChannels: ["online", "retail", "b2b"],
+    mandatory: false,
+    effectiveDate: null,
+    statusText: "Live verified-portal discovery (ai_research — advisory)",
+    summary: extracted.cleanPassage.slice(0, 480),
+    nextAction: "Verify primary government citation before relying on live discovery in production.",
+    sourceTitle: params.title.slice(0, 140),
+    sourceUrl: params.url,
+    publisher: params.publisher,
+    quote: extracted.cleanPassage.slice(0, 320),
+    perspective: "ai_research",
+    conceptTags: extracted.conceptTags,
+  };
+
+  return ingestRegulatoryRecord(rec, {
+    fullText: extracted.cleanPassage,
+    skipIfDuplicateHash: true,
+  });
 }
 
 export async function runSeed(): Promise<void> {

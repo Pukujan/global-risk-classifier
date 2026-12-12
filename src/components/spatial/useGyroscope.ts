@@ -37,6 +37,16 @@ export function useGyroscope(initialEnabled = true): GyroController {
   const [hardwareSupported, setHardwareSupported] = useState(false);
   const [hardwareActive, setHardwareActive] = useState(false);
 
+  const baseline = useRef<{
+    beta: number;
+    gamma: number;
+    angle: number;
+  } | null>(null);
+  useEffect(() => {
+    baseline.current = null;
+    gyroRef.current.isHardware = false;
+    setHardwareActive(false);
+  }, [enabled]);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
@@ -56,9 +66,23 @@ export function useGyroscope(initialEnabled = true): GyroController {
       if (typeof e.beta !== "number" || typeof e.gamma !== "number") return;
       gyroRef.current.isHardware = true;
       setHardwareActive((prev) => (prev ? prev : true));
-      // Natural handheld tilt resting around ~42deg beta
-      targetRef.current.x = clamp(e.gamma / 38, -1, 1);
-      targetRef.current.y = clamp((e.beta - 42) / 38, -1, 1);
+      const angle = window.screen.orientation?.angle ?? window.orientation ?? 0;
+      if (!baseline.current || baseline.current.angle !== angle) {
+        baseline.current = { beta: e.beta, gamma: e.gamma, angle };
+      }
+      const dx = e.gamma - baseline.current.gamma;
+      const dy = ((e.beta - baseline.current.beta + 540) % 360) - 180;
+      const radians = (angle * Math.PI) / 180;
+      targetRef.current.x = clamp(
+        (dx * Math.cos(radians) + dy * Math.sin(radians)) / 38,
+        -1,
+        1,
+      );
+      targetRef.current.y = clamp(
+        (dy * Math.cos(radians) - dx * Math.sin(radians)) / 38,
+        -1,
+        1,
+      );
     };
 
     let raf = 0;
@@ -100,6 +124,11 @@ export function useGyroscope(initialEnabled = true): GyroController {
   }, []);
 
   const requestHardwarePermission = async (): Promise<boolean> => {
+    if (!window.isSecureContext || !window.DeviceOrientationEvent) return false;
+    baseline.current = null;
+    targetRef.current = { x: 0, y: 0 };
+    gyroRef.current.isHardware = false;
+    setHardwareActive(false);
     try {
       const ctor = window.DeviceOrientationEvent as unknown as {
         requestPermission?: () => Promise<"granted" | "denied">;
@@ -109,7 +138,6 @@ export function useGyroscope(initialEnabled = true): GyroController {
         const ok = result === "granted";
         if (ok) {
           setEnabled(true);
-          setHardwareActive(true);
         }
         return ok;
       }

@@ -145,6 +145,26 @@ export function VRGlobeRouteMap({
       .filter((p): p is NonNullable<typeof p> => p !== null);
   }, [routeStops, byId, metricsById]);
 
+  // Keep the actual pins at their coordinates. Move only the code badges.
+  const badges = useMemo(() => {
+    const placed: { x: number; y: number }[] = [];
+    return routePoints.map((pin) => {
+      for (const dy of [15, -15, 0, 32, -32, 49, -49]) {
+        for (const dx of [0, -27, 27, -54, 54]) {
+          const x = pin.x + dx;
+          const y = pin.y + dy;
+          if (x < 17 || x > WORLD_MAP_W - 17 || y < 8 || y > WORLD_MAP_H - 8) continue;
+          if (routePoints.some((p) => Math.abs(x - p.x) < 23 && Math.abs(y - p.y) < 14)) continue;
+          if (placed.some((p) => Math.abs(x - p.x) < 34 && Math.abs(y - p.y) < 16)) continue;
+          const badge = { x, y };
+          placed.push(badge);
+          return badge;
+        }
+      }
+      return null;
+    });
+  }, [routePoints]);
+
   const routeIdSet = useMemo(
     () => new Set(routeStops.map((s) => s.id)),
     [routeStops]
@@ -270,7 +290,8 @@ export function VRGlobeRouteMap({
         })}
 
         {/* Active Route Pins */}
-        {routePoints.map((pt) => {
+        {routePoints.map((pt, index) => {
+          const badge = badges[index];
           const color = ROLE_COLOR[pt.role];
           const isSel = selectedStopId === pt.id;
           return (
@@ -294,27 +315,18 @@ export function VRGlobeRouteMap({
                 stroke="#04080B"
                 strokeWidth={1.5}
               />
-              <rect
-                x={pt.x - 16}
-                y={pt.y + 7}
-                width={32}
-                height={13}
-                rx={3}
-                fill="rgba(4,8,11,0.88)"
-                stroke={isSel ? color : "rgba(148,197,232,0.28)"}
-                strokeWidth={0.8}
-              />
-              <text
-                x={pt.x}
-                y={pt.y + 16}
-                textAnchor="middle"
-                fill={isSel ? color : "#EBF4FA"}
-                fontSize={8.5}
-                fontWeight={700}
-                fontFamily="JetBrains Mono, monospace"
-              >
-                {pt.code}
-              </text>
+              <title>{pt.name}</title>
+              {badge && (
+                <>
+                  <line x1={pt.x} y1={pt.y} x2={badge.x} y2={badge.y} stroke={color} strokeWidth={0.9} pointerEvents="none" />
+                  <rect x={badge.x - 16} y={badge.y - 7} width={32} height={14}
+                    rx={4} fill="#040e18" stroke={color} strokeOpacity={isSel ? 1 : 0.6} strokeWidth={0.8} />
+                  <text x={badge.x} y={badge.y + 3.3} textAnchor="middle"
+                    fill={isSel ? color : "#EBF4FA"} fontSize={9.5} fontWeight={700} fontFamily="JetBrains Mono, monospace">
+                    {pt.code}
+                  </text>
+                </>
+              )}
             </g>
           );
         })}
@@ -832,12 +844,12 @@ export function VRBlueprintHologram({
         {components.slice(0, 3).map((comp, idx) => {
           const ov = hubOverrides[comp.id];
           const isSel = activePart?.id === comp.id;
-          const tariff = ov ? ov.tariffPct : comp.primaryTariffPct ?? 12;
+          const tariff = ov ? ov.tariffPct : comp.primaryTariffPct;
           const labelX = idx === 0 ? 356 : idx === 1 ? 86 : 362;
           const labelY = idx === 0 ? 34 : idx === 1 ? 38 : 150;
           const shortName =
             comp.component.length > 18
-              ? `${comp.component.slice(0, 17)}...`
+              ? `${comp.component.slice(0, 16).trimEnd()}…`
               : comp.component;
           return (
             <g
@@ -859,7 +871,7 @@ export function VRBlueprintHologram({
                 x={labelX - 68}
                 y={labelY + 3}
                 fill={isSel ? "#00F59B" : "#EBF4FA"}
-                fontSize={8.8}
+                fontSize={9.3}
                 fontWeight={600}
               >
                 {shortName}
@@ -868,11 +880,11 @@ export function VRBlueprintHologram({
                 x={labelX + 68}
                 y={labelY + 3}
                 textAnchor="end"
-                fill={tariff >= 20 ? "#FDE68A" : "#7DD3FC"}
+                fill={tariff == null ? "#9CABBC" : tariff >= 20 ? "#FDE68A" : "#7DD3FC"}
                 fontSize={8.5}
                 fontFamily="JetBrains Mono, monospace"
               >
-                ~{tariff}%
+                {tariff == null ? "N/A" : `~${tariff}%`}
               </text>
             </g>
           );
@@ -948,11 +960,11 @@ export function VROrbitalGraphVisual({
   const partNodes = comps.slice(0, 4).map((c, idx, arr) => {
     const angle = (idx / Math.max(1, arr.length)) * Math.PI * 2 - Math.PI / 2;
     const ov = hubOverrides[c.id];
-    const tariff = ov ? ov.tariffPct : c.primaryTariffPct ?? 12;
+    const tariff = ov ? ov.tariffPct : c.primaryTariffPct;
     return {
       id: c.id,
       label: c.component,
-      detail: `${ov ? ov.hubName : c.primaryOriginName} · ~${tariff}%`,
+      detail: `${ov ? ov.hubName : c.primaryOriginName} · ${tariff == null ? "Duty unavailable" : `~${tariff}%`}`,
       x: cx + Math.cos(angle) * 76,
       y: cy + Math.sin(angle) * 34,
     };
@@ -1066,17 +1078,17 @@ export function VROrbitalGraphVisual({
 
         {/* Product Core Node */}
         <g>
-          <circle cx={cx} cy={cy} r={22} fill="rgba(0,245,155,0.14)" stroke={ORBIT_ACCENT} strokeWidth={1.6} />
+          <circle cx={cx} cy={cy} r={22} fill="#06352f" stroke={ORBIT_ACCENT} strokeWidth={1.6} />
           <circle cx={cx} cy={cy} r={14} fill="none" stroke="rgba(235,244,250,0.4)" strokeDasharray="2 2" />
           <text
             x={cx}
             y={cy + 3}
             textAnchor="middle"
             fill="#EBF4FA"
-            fontSize={8.5}
+            fontSize={9.5}
             fontWeight={700}
           >
-            {productName.split(" ")[0].slice(0, 9)}
+            {productName.replace(/^Complete\s+/i, "").split(" ")[0].slice(0, 7)}
           </text>
         </g>
 
@@ -1106,10 +1118,10 @@ export function VROrbitalGraphVisual({
                 y={p.y < cy - 6 ? p.y - 11 : p.y + 18}
                 textAnchor="middle"
                 fill="#EBF4FA"
-                fontSize={8}
+                stroke="#030A11" strokeWidth={3} paintOrder="stroke" fontSize={9.5}
                 fontWeight={600}
               >
-                {p.label.split(" ")[0].slice(0, 10)}
+                {p.label.split(/[ ,]/)[0].slice(0, 12)}
               </text>
             </g>
           );
@@ -1141,7 +1153,7 @@ export function VROrbitalGraphVisual({
                 y={h.y - 10}
                 textAnchor="middle"
                 fill="#A7F3D0"
-                fontSize={8.2}
+                stroke="#030A11" strokeWidth={3} paintOrder="stroke" fontSize={9.5}
                 fontWeight={700}
               >
                 {h.label.split(" ")[0]}
@@ -1174,11 +1186,11 @@ export function VROrbitalGraphVisual({
               />
               {isSel && (
                 <text
-                  x={m.x}
-                  y={m.y - 10}
+                  x={Math.min(417, Math.max(43, m.x))}
+                  y={Math.max(12, m.y - 10)}
                   textAnchor="middle"
                   fill="#FECACA"
-                  fontSize={8}
+                  stroke="#030A11" strokeWidth={3} paintOrder="stroke" fontSize={9.5}
                   fontWeight={600}
                 >
                   {m.label.split(" ")[0]}

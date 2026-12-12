@@ -9,7 +9,7 @@ import type { ProductTemplate } from "../../server/catalog.js";
 import type { ComponentHubOverride } from "../components/spatial/hubCatalog.js";
 
 export type SpatialWorkspace = "globe" | "blueprint" | "graph" | "analytics";
-export type ActivePanel = "none" | "chat" | "location" | "projects";
+export type ActivePanel = "none" | "chat" | "location" | "projects" | "api";
 export type AppOverlay = "none" | "examples" | "route" | "ontology";
 
 /**
@@ -175,6 +175,7 @@ export type AppMachineEvent =
   | { type: "UPSERT_STOP_WITH_ROLE"; id: string; role: RouteStopRole }
   | { type: "REMOVE_STOP"; index: number }
   | { type: "OVERRIDE_PART_HUB"; partId: string; override: ComponentHubOverride }
+  | { type: "CLEAR_PART_HUB"; partId: string }
   | { type: "CLEAR_HUB_OVERRIDES" }
   | { type: "SET_PREVIEW_ROUTE"; stops: RouteStop[] | null }
   | { type: "ADOPT_ROUTE"; stops: RouteStop[] }
@@ -754,6 +755,13 @@ export const appMachine = setup({
           [event.partId]: event.override,
         },
       })),
+    },
+    CLEAR_PART_HUB: {
+      actions: assign(({context,event})=>{
+        const hubOverrides = {...context.hubOverrides};
+        delete hubOverrides[event.partId];
+        return {hubOverrides};
+      }),
     },
     CLEAR_HUB_OVERRIDES: {
       actions: assign({ hubOverrides: {} }),

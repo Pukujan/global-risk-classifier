@@ -28,3 +28,16 @@ Run before every merge or push:
 - `npm run check:guards` (0-second TypeScript AST guardrail check)
 - `npm run build` (TypeScript + Vite production build)
 - `npm test` (State-graph model checking, `fast-check` property fuzzing, metamorphic, hidden holdouts, and live integration)
+
+## 4. Shell & Node Tooling (all agents)
+
+- Node/npm live in `~/.local/node/bin` — not Homebrew, not `~/.nvm`, `~/.volta`, or `~/.asdf`.
+- The Gemini desktop app's **built-in Connected Folders sandbox** cannot execute node:
+  its PATH is only `/usr/bin:/bin:/usr/sbin:/sbin` and `~/.local/node` sits outside its
+  file scope unless that folder is explicitly connected.
+- **Gemini desktop app**: run all shell work in **Task mode (⌘.)** via the
+  **Mac Access** connector's `run_command` tool — it has Full Access to the disk and
+  resolves `node`/`npm`/`npx` natively. Plain chats fall back to the built-in sandbox.
+- **Any other shell / Connected Folders sandbox**: prefix commands with `PATH="/Users/pujanbajracharya/.local/node/bin:$PATH"` (use the explicit absolute path rather than `$HOME/.local/node/bin`, because the Gemini built-in sandbox rewrites `$HOME` to `/Users/pujanbajracharya/.gemini/users/user1`).
+- Never report build/test results from a shell that cannot execute node —
+  `command not found` is an environment failure, not a project failure.

@@ -13,6 +13,7 @@ import {
   Globe,
   GripHorizontal,
   Maximize2,
+  MoreHorizontal,
   MessageSquare,
   Network,
   Paperclip,
@@ -67,6 +68,7 @@ export interface VRChatTurnPreview {
 }
 
 export interface VRLiveDashboardData {
+  productPicker?: React.ReactNode;
   productName: string;
   hasProduct: boolean;
   routeLabel: string;
@@ -95,6 +97,9 @@ export interface VRLiveDashboardCallbacks {
   onCycleStopRole: (index: number) => void;
   onRemoveStop: (index: number) => void;
   onAddHubWithRole: (hubId: string, role: RouteStopRole) => void;
+  onResetPartHub: (partId:string)=>void;
+  expanded?:boolean;
+  compact?:boolean;
   onOverridePartHub: (partId: string, hubId: string) => void;
   onOpenSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
@@ -178,7 +183,7 @@ export type VRHeaderDragHandler = (
   depthMod: boolean
 ) => void;
 
-function DashboardHeader({
+export function DashboardHeader({
   icon,
   title,
   accentCls,
@@ -204,7 +209,7 @@ function DashboardHeader({
   return (
     <div
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest("button, a, input")) return;
+        if ((e.target as HTMLElement).closest("button, a, input, summary")) return;
         e.stopPropagation();
         if (!onDragMove) return;
         dragRef.current = { x: e.clientX, y: e.clientY };
@@ -232,7 +237,7 @@ function DashboardHeader({
         dragRef.current = null;
       }}
       className={`flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#94C5E8]/16 shrink-0 select-none ${
-        onDragMove ? "cursor-grab active:cursor-grabbing" : ""
+        onDragMove ? "touch-none cursor-grab active:cursor-grabbing" : ""
       }`}
     >
       <div className={`inline-flex items-center gap-1.5 text-xs font-semibold min-w-0 ${accentCls}`}>
@@ -243,37 +248,19 @@ function DashboardHeader({
         <span className="truncate">{title}</span>
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        {headerExtra}
-        {onToggleAutoScroll && (
-          <button
-            type="button"
-            aria-pressed={autoScroll}
-            onClick={onToggleAutoScroll}
-            className={`px-2 py-1 rounded-[6px] border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-              autoScroll
-                ? "border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B]"
-                : "border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA]"
-            }`}
-          >
-            {autoScroll ? <Pause size={10} /> : <Play size={10} />}
-            <span>Auto</span>
-          </button>
-        )}
-        {onFullScreen && (
-          <button
-            type="button"
-            aria-label={`Focus ${title}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onFullScreen();
-            }}
-            className="px-2 py-1 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:text-[#00F59B] hover:border-[#00F59B]/55 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <Maximize2 size={10} />
-            <span>Focus</span>
-          </button>
-        )}
+        {onFullScreen && <button type="button" aria-label={`Resize ${title}`} title="Expand or restore in lab" className="lab-resize p-2 rounded-full hover:bg-white/10" onClick={onFullScreen}><Maximize2 size={15}/></button>}
+        {(headerExtra || onToggleAutoScroll) &&
+        <details className="panel-actions relative" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}>
+          <summary className="cursor-pointer list-none p-2 rounded-full hover:bg-white/10" aria-label="View actions"><MoreHorizontal size={17}/></summary>
+          <div className="absolute z-50 top-full right-0 grid gap-1 p-1.5 rounded-xl min-w-44 bg-[#101e2b] border border-white/10 shadow-2xl"
+            onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}>
+            {headerExtra}
+            {onToggleAutoScroll && <button type="button" aria-pressed={autoScroll} onClick={onToggleAutoScroll}>
+              {autoScroll?<Pause size={14}/>:<Play size={14}/>}{autoScroll?"Pause scrolling":"Auto scroll"}
+            </button>}
+
+          </div>
+        </details>}
         <button
           type="button"
           aria-label={`Close ${title}`}
@@ -282,10 +269,9 @@ function DashboardHeader({
             e.stopPropagation();
             onCollapse();
           }}
-          className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/28 bg-[#0D1924]/90 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/60 hover:bg-[#3F1215]/60 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+          className="rounded-full p-2 text-slate-300 hover:bg-white/10"
         >
-          <X size={11} />
-          <span>Close</span>
+          <X size={16}/>
         </button>
       </div>
     </div>
@@ -635,7 +621,7 @@ export function VRBlueprintDashboard({
           ? components.map((comp) => {
               const ov = data.hubOverrides[comp.id];
               const isOpen = expandedPart === comp.id;
-              const tariff = ov ? ov.tariffPct : comp.primaryTariffPct ?? 12;
+              const tariff = ov ? ov.tariffPct : comp.primaryTariffPct;
               const originLabel = ov ? ov.hubName : comp.primaryOriginName;
               const transit = ov ? ov.transitDays : comp.primaryTransitDays ?? 22;
 
@@ -673,6 +659,7 @@ export function VRBlueprintDashboard({
                 >
                   <button
                     type="button"
+                    data-hand-part={comp.id}
                     onClick={() =>
                       setExpandedPart((prev) => (prev === comp.id ? null : comp.id))
                     }
@@ -684,7 +671,7 @@ export function VRBlueprintDashboard({
                       </div>
                       <div className="font-mono-code text-[10px] text-[#7DD3FC] flex items-center gap-2">
                         <span>{originLabel}</span>
-                        <span>~{tariff}%</span>
+                        <span>{tariff == null ? "N/A" : `~${tariff}%`}</span>
                         <span>~{transit}d</span>
                       </div>
                     </div>
@@ -931,13 +918,13 @@ export function VRGraphDashboard({
         {(layer === "all" || layer === "parts") &&
           comps.map((c) => {
             const ov = data.hubOverrides[c.id];
-            const tariff = ov ? ov.tariffPct : c.primaryTariffPct ?? 12;
+            const tariff = ov ? ov.tariffPct : c.primaryTariffPct;
             return (
               <MeterBar
                 key={c.id}
                 label={c.component}
-                value={Math.max(25, 100 - tariff * 2)}
-                detail={`${ov ? ov.hubName : c.primaryOriginName} ~${tariff}%`}
+                value={tariff ?? null}
+                detail={`${ov ? ov.hubName : c.primaryOriginName} ${tariff == null ? "Duty unavailable" : `~${tariff}%`}`}
                 tone="cyan"
                 onClick={() => callbacks.onFocusStation("blueprint")}
               />
@@ -978,7 +965,7 @@ export function VRAnalyticsDashboard({
   fillHeight?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(false);
   const [tab, setTab] = useState<"rules" | "incidents" | "upcoming">("rules");
   const hasActiveRoute = data.routeStops.length > 0;
   const [scope, setScope] = useState<"route" | "global">(

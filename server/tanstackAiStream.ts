@@ -1,3 +1,4 @@
+import {fleetBase} from "./fleetModels.js";
 import { chat } from "@tanstack/ai";
 import { openaiCompatibleText } from "@tanstack/ai-openai/compatible";
 import { getOctoConfig, octoClient } from "./octoClient.js";
@@ -101,6 +102,7 @@ async function createVaultTanStackAdapter(): Promise<{
  * so users only see clean human prose streaming live.
  */
 export async function streamWithTanStackAI(params: {
+  fleetModel?: string;
   systemPrompt: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   temperature?: number;
@@ -114,7 +116,14 @@ export async function streamWithTanStackAI(params: {
   choices: A2UIChoiceCard[];
   directive: StreamedSpatialDirective;
 }> {
-  const created = await createVaultTanStackAdapter();
+  const model = params.fleetModel;
+  const created = model ? {
+    modelUsed:model, provider:"litellm",
+    adapter:openaiCompatibleText(model,{name:"litellm",baseURL:fleetBase,apiKey:"none",
+      fetch:(input,init)=>fetch(input,{...init,
+        body: JSON.stringify({...JSON.parse(String(init?.body)),reasoning_effort:"low",max_tokens:3600}),
+        signal:AbortSignal.timeout(60000)})})
+  } : await createVaultTanStackAdapter();
   if (!created) {
     return {
       fullText: "",
@@ -256,69 +265,6 @@ export function extractDirectivesAndChoices(
 
   // Strip any incomplete trailing [[ block if truncated at token limit
   cleanText = cleanText.replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES)[\s\S]*$/i, "").trim();
-
-  // Smart Automatic A2UI Synthesizer:
-  // If the AI presented 2-4 distinct numbered/titled product or machine concepts in prose
-  // without emitting the explicit [[A2UI_CHOICES:...]] JSON tag, synthesize crisp A2UI cards
-  // directly from the AI's own recommendations so the user can load any of them into 3D immediately.
-  if (choices.length === 0 && cleanText.length > 180) {
-    const headingMatches = Array.from(
-      cleanText.matchAll(
-        /^(?:#{2,4}\s+(?:\d+\.\s*)?|\d+\.\s+\*\*|\*\*\d+\.\s+)([^\n*]{5,90}?)(?:\*\*)?(?::|\s*)$/gm
-      )
-    );
-    const seenTitles = new Set<string>();
-    for (let i = 0; i < headingMatches.length && choices.length < 3; i++) {
-      const m = headingMatches[i];
-      const rawTitle = (m[1] ?? "")
-        .replace(/^\d+\.\s*/, "")
-        .replace(/["*`#]/g, "")
-        .replace(/:\s*$/, "")
-        .trim();
-      if (
-        rawTitle.length < 5 ||
-        seenTitles.has(rawTitle.toLowerCase()) ||
-        /^(overview|summary|conclusion|why|how|key|what|next|note|sources|comparison|route|live research)/i.test(
-          rawTitle
-        )
-      ) {
-        continue;
-      }
-      // Skip the opening top-level title if there are multiple numbered/sub-headings underneath
-      if (i === 0 && headingMatches.length >= 3 && !/\d+\./.test(m[0])) {
-        continue;
-      }
-      seenTitles.add(rawTitle.toLowerCase());
-      const startIdx = (m.index ?? 0) + m[0].length;
-      const nextIdx = headingMatches[i + 1]?.index ?? cleanText.length;
-      const sectionBody = cleanText.slice(startIdx, Math.min(nextIdx, startIdx + 500));
-      const firstSentence =
-        sectionBody
-          .replace(/^[\s\-•*]+/gm, "")
-          .replace(/\*\*/g, "")
-          .split(/\n+/)
-          .map((line) => line.trim())
-          .find((line) => line.length >= 24 && !line.startsWith("#")) ?? "";
-      const summary =
-        firstSentence.length > 155
-          ? `${firstSentence.slice(0, 152).trimEnd()}...`
-          : firstSentence;
-      const shortProd = rawTitle
-        .replace(/\bfor\s+(?:smallholders?|india|climate resilience|indian farms?|agriculture)\b.*/i, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 48);
-
-      choices.push({
-        id: `a2ui-auto-${choices.length}-${shortProd.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 20)}`,
-        title: rawTitle,
-        tag: `Concept ${choices.length + 1}`,
-        summary,
-        keyAngle: "Click to generate 3D parts, sourcing hubs, and tariff breakdown",
-        productName: shortProd || rawTitle.slice(0, 48),
-      });
-    }
-  }
 
   return { cleanText, choices, directive };
 }

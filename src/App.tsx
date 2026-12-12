@@ -1,3 +1,5 @@
+import { HandDesk } from "./hands/HandDesk.js";
+import {ProductPicker} from "./components/spatial/ProductPicker.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -22,7 +24,7 @@ import {
   GitBranch,
   Globe,
   GripVertical,
-  LayoutGrid,
+  Glasses,
   MapPin,
   MessageSquare,
   Network,
@@ -34,6 +36,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import {
@@ -68,7 +71,9 @@ import {
 import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
+import { ApiMcpShowcasePanel } from "./components/spatial/ApiMcpShowcasePanel.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
+import type { ScoreDomain } from "../server/dataModel.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
 import type { StationId } from "./components/spatial/VRRoom360.js";
 import type {
@@ -369,6 +374,9 @@ export default function App() {
   const urlSessionId = useRouterState({
     select: (s) => (s.location.search as { session?: string })?.session ?? null,
   });
+  const urlScoreDomain = useRouterState({
+    select: (s) => (s.location.search as { domain?: ScoreDomain })?.domain,
+  });
   const { workspace, overviewOpen } = pathToSpatialView(pathname);
 
   const [machineState, send] = useMachine(appMachine);
@@ -376,7 +384,7 @@ export default function App() {
     activePanel,
     panelSide,
     mobileEdge,
-    chatFullscreen,
+    chatFullscreen: requestedChatFullscreen,
     overlay,
     activeSessionId,
     selectedProducts,
@@ -422,14 +430,30 @@ export default function App() {
     const targetPath = spatialViewToPath(workspace, overviewOpen) as AppRoutePath;
     void navigate({
       to: targetPath,
-      search: sid ? { session: sid } : {},
+      search: (prev) => {
+        if (sid && sid === prev.session) return prev;
+        const next = { ...prev, session: sid ?? undefined };
+        return next.session || next.domain || next.product || next.room ? next : {};
+      },
       replace: true,
+    });
+  };
+
+  const setUrlScoreDomain = (domain?: ScoreDomain) => {
+    const targetPath = spatialViewToPath(workspace, overviewOpen) as AppRoutePath;
+    void navigate({
+      to: targetPath,
+      search: (prev) => {
+        const next = { ...prev, domain };
+        return next.session || next.domain || next.product || next.room ? next : {};
+      },
     });
   };
 
   const [isCompact, setIsCompact] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
+  const chatFullscreen = requestedChatFullscreen || (isCompact && activePanel === "chat" && !overviewOpen);
   const [uploadedDocContext, setUploadedDocContext] = useState<string>("");
   const [uploadingFiles, setUploadingFiles] = useState<boolean>(false);
   const [chatDragOver, setChatDragOver] = useState<boolean>(false);
@@ -535,25 +559,29 @@ export default function App() {
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
   });
 
-  const supplyChainQuery = useQuery<SupplyChainAnalysis | null>({
+  const categoryQuery = useQuery<SupplyChainAnalysis | null>({
     queryKey: [
       "supply-chain",
       activeSessionId ?? "unsaved",
-      selectedProducts.map((p) => `${p.type}:${p.name}`).join(","),
+      selectedProducts.map((p) => `${p.id}:${p.type}:${p.name}`).join(","),
       routeStops.map((s) => `${s.id}:${s.role}`).join(","),
     ],
     enabled: selectedProducts.length > 0,
-    queryFn: async () => {
+    staleTime: 300_000,
+    queryFn: async ({signal}) => {
       if (selectedProducts.length === 0) return null;
       const res = await fetch("/api/supply-chain/analyze", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           products: selectedProducts,
+          exactProduct: selectedProducts[0]?.id?.startsWith("choice-"),
           routeStops,
           facts,
         }),
       });
+      if (!res.ok) throw new Error("Blueprint unavailable");
       const json = (await res.json()) as
         | (SupplyChainAnalysis & { empty?: boolean })
         | { empty?: boolean; supplyChain?: null };
@@ -561,6 +589,42 @@ export default function App() {
       return json as SupplyChainAnalysis;
     },
   });
+
+  const category = selectedProducts[0]?.name;
+  const focusProduct = useRouterState({select: state =>
+    category && state.location.search.category === category ? state.location.search.product : undefined});
+  const focusedSpec: ProductSpec | undefined = focusProduct ? selectedProducts.find(p=>p.name===focusProduct) ?? {
+    type: "custom", id: "custom-" + focusProduct, name: focusProduct, isStandalone: true, salesChannel: facts.salesChannel
+  } : undefined;
+  const detailQuery = useQuery<SupplyChainAnalysis | null>({
+    queryKey: ["supply-chain", "detail", activeSessionId, category, focusedSpec, routeStops],
+    enabled: selectedProducts.length > 0 && !!focusedSpec,
+    staleTime: 300_000,
+    queryFn: async ({signal}) => {
+      if (!focusedSpec) return null;
+      const res = await fetch("/api/supply-chain/analyze", {
+        signal, method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({products:[focusedSpec], exactProduct:true, routeStops, facts})
+      });
+      if(!res.ok) throw new Error("Blueprint unavailable");
+      return res.json();
+    }
+  });
+  const supplyChainQuery = focusedSpec ? detailQuery : categoryQuery;
+  const firstProduct = categoryQuery.data?.productCategory || category;
+  const latestChoices = followUps.at(-1)?.choices ?? [];
+  const productPicker = category && firstProduct ? <ProductPicker category={category}
+    current={supplyChainQuery.data?.productCategory || focusProduct || firstProduct}
+    options={[...new Set([firstProduct, ...(categoryQuery.data?.productOptions ?? []),
+      ...selectedProducts.slice(1).map(p=>p.name), ...latestChoices.map(c=>c.productName), ...(focusProduct ? [focusProduct] : [])])]}
+    retry={supplyChainQuery.isError || supplyChainQuery.data?.unavailable ? () => void supplyChainQuery.refetch() : undefined}
+    onChoose={name=>{
+      if(name === (focusProduct || firstProduct)) return;
+      send({type:"CLEAR_HUB_OVERRIDES"});
+      void navigate({to: pathname as AppRoutePath, search:prev=>({...prev,
+        category:name===firstProduct ? undefined : category,
+        product:name===firstProduct ? undefined : name})});
+    }}/> : null;
 
   const ontologyQuery = useQuery<OntologyData>({
     queryKey: ["ontology"],
@@ -630,6 +694,10 @@ export default function App() {
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (overviewOpen && ["1","2","3","4"].includes(e.key)) {
+        requestVrStation((["globe","blueprint","graph","analytics"] as const)[Number(e.key)-1]);
+        return;
+      }
       if (e.key === "1") goToWorkspace("globe");
       if (e.key === "2") goToWorkspace("blueprint");
       if (e.key === "3") goToWorkspace("graph");
@@ -658,7 +726,7 @@ export default function App() {
       const el = e.target as HTMLElement | null;
       if (!el) return;
       if (
-        el.closest('[data-spatial-panel="true"]') ||
+        el.closest('button, input, select, [role="button"], [data-spatial-panel="true"]') ||
         el.closest('[role="dialog"]') ||
         el.closest('[data-globe-controls="true"]') ||
         el.closest('[data-spatial-dock="true"]') ||
@@ -717,9 +785,11 @@ export default function App() {
   }, [routeKey, productsKey]);
 
   // Single source of truth: NEVER inject fake starter E-bike when selectedProducts is empty
-  const effectiveProducts = selectedProducts;
+  const displayedProduct = focusedSpec ?? (categoryQuery.data?.productOptions?.length && firstProduct
+    ? { ...selectedProducts[0], type:"custom" as const, id:"custom-"+firstProduct, name:firstProduct } : undefined);
+  const effectiveProducts = displayedProduct ? [displayedProduct] : selectedProducts;
   const hasProduct = selectedProducts.length > 0;
-  const activeProductName = selectedProducts[0]?.name ?? null;
+  const activeProductName = effectiveProducts[0]?.name ?? null;
 
   const routeTriggerLabel = useMemo(() => {
     if (routeStops.length === 0) return "No route";
@@ -1159,7 +1229,9 @@ export default function App() {
             switchWorkspace: nextWorkspace,
             openVrRoom: nextVrRoom,
           });
-          if (nextVrRoom === true) {
+          if (overviewOpen) {
+            // Keep chat suggestions in the active lab.
+          } else if (nextVrRoom === true) {
             void navigate({ to: "/vr", search: (prev) => prev });
           } else if (nextWorkspace) {
             void navigate({
@@ -1684,7 +1756,7 @@ export default function App() {
       liveRecalls: complianceAnalyticsQuery.data?.totals.incidents ?? 0,
       upcomingCount: complianceAnalyticsQuery.data?.totals.upcoming ?? 0,
       latestChatLine:
-        latest?.userText || "Ask about any product, materials, or trade route",
+        latest?.userText || "Ask about a product, material or trade route",
     };
   }, [
     hasProduct,
@@ -1701,6 +1773,7 @@ export default function App() {
 
   const vrLiveData: VRLiveDashboardData = useMemo(
     () => ({
+      productPicker,
       productName: cockpitStats.productName,
       hasProduct,
       routeLabel: routeTriggerLabel,
@@ -1728,6 +1801,7 @@ export default function App() {
       uploadingFiles,
     }),
     [
+      productPicker,
       cockpitStats.productName,
       hasProduct,
       routeTriggerLabel,
@@ -1773,7 +1847,7 @@ export default function App() {
     onStartCopilotTour: (steps) => startCopilotTour(steps),
     onLoadChoiceInBlueprint: (choice) => {
       const nextProd: ProductSpec = {
-        id: `prod-custom-${choice.productName
+        id: `choice-${choice.productName
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")}`,
         name: choice.productName,
@@ -1806,6 +1880,7 @@ export default function App() {
     onCycleStopRole: (idx) => send({ type: "CYCLE_ROLE", index: idx }),
     onRemoveStop: (idx) => send({ type: "REMOVE_STOP", index: idx }),
     onAddHubWithRole: (hubId, role) => handleDropHubOnRoute(hubId, role),
+    onResetPartHub: (partId) => send({type:"CLEAR_PART_HUB",partId}),
     onOverridePartHub: (partId, hubId) => handleOverridePartHub(partId, hubId),
     onOpenSession: (id) => {
       const found = sessions.find((s) => s.id === id);
@@ -1830,6 +1905,7 @@ export default function App() {
       rightOccupied={rightOccupied}
       isCompact={isCompact}
       gyroRootRef={gyro.rootRef}
+      requestMotion={gyro.requestHardwarePermission}
       gyroRef={gyro.gyroRef}
       gyroEnabled={gyro.enabled}
       gestureCue={
@@ -1872,6 +1948,9 @@ export default function App() {
 
           {workspace === "blueprint" && (
             <BlueprintWorkspace
+              key={focusProduct ?? category}
+              productPicker={productPicker}
+              onOpenResearch={() => send({ type: "OPEN_CHAT" })}
               supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               loading={hasProduct && supplyChainQuery.isFetching && !supplyChainQuery.data}
               isCompact={isCompact}
@@ -1905,6 +1984,9 @@ export default function App() {
 
           {workspace === "graph" && (
             <GraphWorkspace
+              loading={supplyChainQuery.isFetching && !supplyChainQuery.data}
+              productPicker={productPicker}
+              onOpenResearch={() => send({ type: "OPEN_CHAT" })}
               supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               routeStops={routeStops}
               previewStops={previewStops}
@@ -1931,6 +2013,9 @@ export default function App() {
               analytics={complianceAnalyticsQuery.data ?? null}
               supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               locations={locationMetrics}
+              selectedDomain={urlScoreDomain}
+              onSelectDomain={setUrlScoreDomain}
+              onOpenApiPanel={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskRule={(q) => handleAsk("llm", q)}
             />
@@ -1971,19 +2056,31 @@ export default function App() {
       }
     >
 
+      <HandDesk
+        data={vrLiveData}
+        page={overviewOpen ? "vr" : workspace}
+        open={(target) => {
+          if (target === "vr") setVrOverview(true);
+          else if (overviewOpen) requestVrStation(target);
+          else if (target === "chat") send({ type: "OPEN_CHAT" });
+          else goToWorkspace(target);
+        }}
+        ask={(question) => void handleAsk("llm", question)}
+      />
       {/* =====================================================================
           UNIFIED DARK SPATIAL TOP COMMAND BAR + VIRTUAL DESKTOP SWITCHER
          ===================================================================== */}
-      {!chatFullscreen && (
+      {!chatFullscreen && !overviewOpen && (
         <header
           ref={topBarRef}
-          className="fixed top-0 inset-x-0 h-[54px] z-[75] spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
+          className="workspace-bar fixed top-0 inset-x-0 h-[54px] z-[75] spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
         >
           {/* Left: Projects + Examples + Active Route */}
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              aria-label="Projects"
+              aria-label="Projects" title="Projects"
+              aria-pressed={!overviewOpen && activePanel === "projects"}
               onClick={() => {
                 if (overviewOpen) {
                   requestVrStation("projects");
@@ -2004,6 +2101,7 @@ export default function App() {
 
             <button
               type="button"
+              aria-label="Examples" title="Examples"
               aria-expanded={overlay === "examples"}
               onClick={() =>
                 send({ type: "TOGGLE_OVERLAY", overlay: "examples" })
@@ -2021,6 +2119,7 @@ export default function App() {
 
             <button
               type="button"
+              aria-label={`Edit route · ${routeTriggerLabel}`} title="Edit route"
               aria-expanded={overlay === "route"}
               onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
               className={`h-9 px-2 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1 cursor-pointer transition-colors min-w-0 max-w-[96px] md:max-w-[125px] lg:max-w-[180px] overflow-hidden ${
@@ -2030,7 +2129,7 @@ export default function App() {
               }`}
             >
               <span className="truncate font-mono-code text-[11px] min-w-0">
-                {routeTriggerLabel}
+                {routeStops.length ? routeTriggerLabel : "Add route"}
               </span>
               <ChevronDown size={13} className="shrink-0" />
             </button>
@@ -2048,6 +2147,9 @@ export default function App() {
                 <button
                   key={tab.id}
                   type="button"
+                  data-hand-page={tab.id}
+                  aria-label={tab.label}
+                  title={overviewOpen ? `Focus ${tab.label}` : tab.label}
                   aria-pressed={active}
                   onClick={() => {
                     if (overviewOpen) {
@@ -2062,7 +2164,7 @@ export default function App() {
                       : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
                   }`}
                 >
-                  <Icon size={14} />
+                  <Icon size={16} />
                   <span className="hidden sm:inline">{tab.label}</span>
                 </button>
               );
@@ -2070,7 +2172,9 @@ export default function App() {
             <span className="h-4 w-px bg-[#94C5E8]/18 mx-0.5" />
             <button
               type="button"
-              aria-label="3D VR Room Overview"
+              data-hand-page="vr"
+              aria-label={overviewOpen ? "Exit 360° VR" : "Enter 360° VR"}
+              title={overviewOpen ? "Exit 360° VR" : "Enter 360° VR"}
               aria-pressed={overviewOpen}
               onClick={() => setVrOverview(!overviewOpen)}
               className={`h-8 px-2 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
@@ -2079,8 +2183,8 @@ export default function App() {
                   : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
               }`}
             >
-              <LayoutGrid size={14} />
-              <span className="hidden xl:inline">360° VR</span>
+              <Glasses size={17} />
+              <span className="hidden sm:inline">{overviewOpen ? "Exit VR" : "360° VR"}</span>
             </button>
           </nav>
 
@@ -2089,6 +2193,7 @@ export default function App() {
             <button
               type="button"
               aria-label={gyro.enabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
+              title={gyro.enabled ? "Disable gyroscope" : "Enable gyroscope"}
               aria-pressed={gyro.enabled}
               onClick={handleToggleGyro}
               className={`h-9 w-9 rounded-[8px] border hidden md:flex items-center justify-center cursor-pointer transition-colors ${
@@ -2102,6 +2207,24 @@ export default function App() {
 
             <button
               type="button"
+              aria-label="Inspect /v1 API and MCP"
+              title="Inspect /v1 Open Risk API & MCP"
+              aria-pressed={!overviewOpen && activePanel === "api"}
+              onClick={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
+              className={`h-9 px-2.5 rounded-[8px] border font-mono-code text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                activePanel === "api"
+                  ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
+                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
+              }`}
+            >
+              <Terminal size={14} className="text-[#00F59B]" />
+              <span className="hidden md:inline">/v1 API</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Research chat" title="Research chat"
+              aria-pressed={!overviewOpen && activePanel === "chat"}
               onClick={() => {
                 if (overviewOpen) {
                   requestVrStation("chat");
@@ -2131,7 +2254,7 @@ export default function App() {
 
             <button
               type="button"
-              aria-label="Share brief"
+              aria-label="Share brief" title={shareCopied ? "Copied" : "Copy brief"}
               onClick={handleCopyShareBrief}
               className="h-9 w-9 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 hidden sm:flex items-center justify-center cursor-pointer transition-colors"
             >
@@ -2308,7 +2431,7 @@ export default function App() {
           icon={<MessageSquare size={15} />}
           placement={panelPlacement}
           fullscreen={chatFullscreen}
-          canFullscreen
+          canFullscreen={!isCompact}
           headerExtra={
             <div className="flex items-center gap-1.5">
               {hasProduct && (
@@ -2336,7 +2459,7 @@ export default function App() {
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
-          onToggleFullscreen={() => send({ type: "TOGGLE_FULLSCREEN" })}
+          onToggleFullscreen={() => send(isCompact ? {type:"CLOSE_PANEL"} : { type: "TOGGLE_FULLSCREEN" })}
           onClose={() => send({ type: "CLOSE_PANEL" })}
         >
           <input
@@ -2410,6 +2533,9 @@ export default function App() {
               )}
 
               {followUps.map((turn, idx) => {
+                const visual = turn.visual?.type === "whiteboard" &&
+                  (turn.visual.whiteboard?.nodes.length ?? 0) < 3 &&
+                  !/\b(draw|diagram|sketch|whiteboard|visuali[sz]e|flowchart)\b/i.test(turn.userText) ? undefined : turn.visual;
                 const isLatest = idx === followUps.length - 1;
                 const turnStops =
                   turn.roleStops && turn.roleStops.length > 0
@@ -2427,7 +2553,7 @@ export default function App() {
                 return (
                   <div key={turn.id} className="grid gap-3">
                     <div className="flex justify-end">
-                      <div className="max-w-[88%] rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 px-3 py-2 text-sm text-[#EBF4FA]">
+                      <div className="max-w-[88%] rounded-2xl rounded-br-md border border-sky-200/15 bg-sky-300/10 px-4 py-3 text-sm leading-relaxed text-sky-50 break-words">
                         {turn.userText}
                       </div>
                     </div>
@@ -2435,7 +2561,7 @@ export default function App() {
                     {turn.folded ? (
                       <FoldedTurnPill
                         icon="list"
-                        title={turn.visual?.title ?? turn.userText}
+                        title={visual?.title ?? "Previous answer"}
                         actionLabel="Open"
                         onExpand={() =>
                           setFollowUps((prev) =>
@@ -2514,27 +2640,8 @@ export default function App() {
                               <A2UIChoiceDeck
                                 choices={turn.choices}
                                 onLoadInBlueprint={(choice) => {
-                                  const nextProd: ProductSpec = {
-                                    id: `prod-custom-${choice.productName
-                                      .toLowerCase()
-                                      .replace(/[^a-z0-9]+/g, "-")}`,
-                                    name: choice.productName,
-                                    type: "custom",
-                                    isStandalone: true,
-                                    salesChannel: facts.salesChannel,
-                                  };
-                                  send({
-                                    type: "APPLY_CHAT_ACTIONS",
-                                    setProducts: [nextProd],
-                                    switchWorkspace: "blueprint",
-                                  });
-                                  setGestureCue(
-                                    `3D Blueprint → ${choice.productName}`
-                                  );
-                                  window.setTimeout(
-                                    () => setGestureCue(null),
-                                    2200
-                                  );
+                                  vrCallbacks.onLoadChoiceInBlueprint(choice);
+                                  goToWorkspace("blueprint");
                                 }}
                                 onDeepDive={(choice) => {
                                   const nextProd: ProductSpec = {
@@ -2559,9 +2666,9 @@ export default function App() {
                                 }}
                               />
                             )}
-                            {turn.visual && (
+                            {visual && (
                               <div className="rounded-[10px] overflow-hidden bg-[#FAF9F6] text-[#111110] p-1">
-                                <VisualBlockView block={turn.visual} />
+                                <VisualBlockView block={visual} />
                               </div>
                             )}
                           </>
@@ -2738,7 +2845,7 @@ export default function App() {
                   value={askInput}
                   onChange={(e) => setAskInput(e.target.value)}
                   placeholder=" "
-                  aria-label="Ask"
+                  aria-label="Research a product, material or trade route"
                   className="peer w-full h-9 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
                 />
                 <label
@@ -3399,6 +3506,45 @@ export default function App() {
         </SpatialPanelHost>
       )}
 
+      {/* Open /v1 Risk Data API & 5-Tool MCP Showcase Drawer */}
+      {!overviewOpen && activePanel === "api" && (
+        <SpatialPanelHost
+          title="Open /v1 Risk Data API & MCP"
+          icon={<Terminal size={15} />}
+          placement={panelPlacement}
+          onFlip={() =>
+            send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
+          }
+          onClose={() => send({ type: "CLOSE_PANEL" })}
+        >
+          <ApiMcpShowcasePanel
+            activeProducts={effectiveProducts}
+            routeStops={routeStops}
+            asOfDate={facts.asOfDate}
+            selectedDomain={urlScoreDomain}
+            onSelectDomain={setUrlScoreDomain}
+            onApplyPresetToWorkspace={({ productName, stops }) => {
+              send({
+                type: "SET_PRODUCTS",
+                products: [
+                  {
+                    id: `prod-custom-${productName
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")}`,
+                    name: productName,
+                    type: "custom",
+                    isStandalone: true,
+                    salesChannel: facts.salesChannel,
+                  },
+                ],
+              });
+              send({ type: "SET_ROUTE", stops });
+              goToWorkspace("globe");
+            }}
+          />
+        </SpatialPanelHost>
+      )}
+
       {/* Floating Preview Route Controls on Globe */}
       {workspace === "globe" && !overviewOpen && previewStops && previewStops.length > 0 && !chatFullscreen && (
         <div className="fixed top-[94px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
@@ -3431,23 +3577,24 @@ export default function App() {
         <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30">
           <form
             onSubmit={handleSubmitAsk}
-            className="rounded-[10px] spatial-glass p-1.5 flex items-center gap-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.65)] focus-within:border-[#00F59B]/55"
+            className="research-entry spatial-glass flex items-center gap-2 p-1.5"
           >
-            <Search size={16} className="text-[#90A8BC] ml-1.5 shrink-0" />
+            <Search size={18} className="text-sky-200 ml-2.5 shrink-0" />
             <div className="relative flex-1 min-w-0">
               <input
                 id="bottom-ask-input"
                 value={askInput}
                 onChange={(e) => setAskInput(e.target.value)}
                 placeholder=" "
-                aria-label="Ask"
+                aria-label="Research a product, material or trade route"
                 className="peer w-full h-10 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
               />
               <label
                 htmlFor="bottom-ask-input"
                 className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-full"
               >
-                Ask about any product, materials, or trade route
+                <span className="sm:hidden">Research a product or route</span>
+                <span className="hidden sm:inline">Ask about a product, material or trade route</span>
               </label>
             </div>
             <button

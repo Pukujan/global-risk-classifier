@@ -95,21 +95,12 @@ export function FoldedTurnPill({
   onExpand: () => void;
 }) {
   return (
-    <div className="rounded-[8px] border-[1.5px] border-[#111110]/20 bg-[#F1EFE9] px-3.5 py-2.5 flex items-center justify-between gap-2 fade-slide-in">
-      <div className="flex items-center gap-2.5 min-w-0">
-        {icon === "globe" ? (
-          <Globe size={15} className="text-[#0B4F3A] shrink-0" />
-        ) : (
-          <Layers size={15} className="text-[#103252] shrink-0" />
-        )}
-        <span className="text-sm font-medium text-[#111110] truncate">
-          {title}
-        </span>
-      </div>
-      <Button type="button" variant="secondary" size="xs" onClick={onExpand}>
-        <span>{actionLabel}</span>
-      </Button>
-    </div>
+    <button type="button" onClick={onExpand}
+      className="group flex w-full items-center gap-2.5 py-2 text-left text-sm text-slate-300 hover:text-sky-100">
+      {icon === "globe" ? <Globe size={15}/> : <Layers size={15}/>}
+      <span className="truncate">{title}</span>
+      <span className="ml-auto flex items-center gap-1 text-xs text-sky-200">{actionLabel}<ArrowRight size={13}/></span>
+    </button>
   );
 }
 
@@ -513,28 +504,33 @@ export function ReadyPromptBar({
     ];
 
     return (
-      <div className="grid gap-2.5 fade-slide-in">
-        <div className="text-xs text-[#90A8BC]">
-          Start a fresh research thread — ask about any product, supply chain, or country:
+      <section className="grid gap-5 py-2 fade-slide-in">
+        <div>
+          <h3 className="text-[22px] leading-tight font-semibold tracking-tight text-sky-50">
+            What are you researching?
+          </h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+            Describe a product and where you plan to sell it, or attach a parts list.
+          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {starterChips.map((chip, idx) => (
-            <button
-              key={chip.label}
-              type="button"
-              disabled={busyQuery}
-              onClick={() => onAskChip("llm", chip.prompt)}
-              className={`px-3 py-1.5 rounded-[8px] border text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45 ${
-                idx === 0
-                  ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24"
-                  : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#EBF4FA] hover:border-[#38BDF8]/60"
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
+        <div>
+          <h4 className="mb-2 text-xs font-medium text-sky-200">Try an example</h4>
+          <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))]">
+            {starterChips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                disabled={busyQuery}
+                onClick={() => onAskChip("llm", chip.prompt)}
+                className="group flex items-center justify-between gap-3 text-left rounded-xl border border-sky-100/10 bg-sky-200/5 px-3.5 py-3 text-[13px] font-medium cursor-pointer transition-colors hover:bg-sky-200/10 hover:border-sky-200/35 disabled:opacity-45"
+              >
+                {chip.label}
+                <ArrowRight size={15} className="shrink-0 text-sky-200/60 group-hover:text-sky-100"/>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      </section>
     );
   }
 

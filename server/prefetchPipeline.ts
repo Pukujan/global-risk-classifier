@@ -3,6 +3,23 @@ import crypto from "node:crypto";
 import { getOctoConfig, octoClient } from "./octoClient.js";
 import { ingestRegulatoryRecord } from "./seedPipeline.js";
 import { storage } from "./storage.js";
+import { extractMultiDomainMetadata } from "./verifiedPortals.js";
+import {
+  projectCorridorEventToGraph,
+  projectSanctionedEntityToGraph,
+  projectTariffRuleToGraph,
+} from "./graphProjectors.js";
+import {
+  filterByLicensePolicy,
+  normalizeEntityTokens,
+  type CorridorId,
+  type CorridorPulseRollup,
+  type EffectiveLaneTariff,
+  type EntityScreeningHit,
+  type SilverGeopoliticalEvent,
+  type SilverSanctionedEntity,
+  type SilverTariffRate,
+} from "./dataModel.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
 
 export const POLITE_BOT_USER_AGENT =
@@ -608,6 +625,402 @@ export function startPrefetchScheduler(intervalMinutes?: number): NodeJS.Timeout
     runPrefetchPipeline().catch((err) => {
       console.error("Scheduled prefetch failed:", err);
     });
+  }, mins * 60_000);
+}
+
+// Milestone 2: Multi-Domain ELT Serving Caches
+const BASELINE_INGESTED_AT = "2026-01-15T00:00:00.000Z";
+const tariffCache = new Map<string, SilverTariffRate>();
+const entityCache = new Map<string, SilverSanctionedEntity>();
+const eventCache = new Map<string, SilverGeopoliticalEvent>();
+
+export function upsertTariffCache(rows: SilverTariffRate[]): void {
+  for (const r of rows) tariffCache.set(r.tariffId, r);
+}
+
+export function upsertEntityCache(rows: SilverSanctionedEntity[]): void {
+  for (const r of rows) entityCache.set(r.entityId, r);
+}
+
+export function upsertEventCache(rows: SilverGeopoliticalEvent[]): void {
+  for (const r of rows) eventCache.set(r.eventId, r);
+}
+
+export function queryEffectiveLaneTariffs(params: {
+  hs6Code?: string;
+  originId: string;
+  destinationId: string;
+  asOfDate?: string;
+  includeNonCommercial?: boolean;
+}): EffectiveLaneTariff[] {
+  const asOf = params.asOfDate ?? new Date().toISOString().slice(0, 10);
+  const origin = params.originId.toLowerCase();
+  const dest = params.destinationId.toLowerCase();
+  const hsPrefix = (params.hs6Code ?? "").replace(/\D/g, "").slice(0, 6);
+
+  const validRows = filterByLicensePolicy(
+    Array.from(tariffCache.values()),
+    params.includeNonCommercial
+  ).filter(
+    (r) =>
+      r.originId.toLowerCase() === origin &&
+      r.destinationId.toLowerCase() === dest &&
+      (!hsPrefix || r.hs6Code.startsWith(hsPrefix)) &&
+      r.validFrom <= asOf &&
+      (!r.validTo || r.validTo >= asOf)
+  );
+
+  const byHs6 = new Map<string, SilverTariffRate[]>();
+  for (const r of validRows) {
+    const list = byHs6.get(r.hs6Code) ?? [];
+    list.push(r);
+    byHs6.set(r.hs6Code, list);
+  }
+
+  const out: EffectiveLaneTariff[] = [];
+  for (const [hs6Code, rows] of byHs6.entries()) {
+    const nonFta = rows.filter((r) => r.dutyLayer !== "FTA_PREF");
+    const fta = rows.filter((r) => r.dutyLayer === "FTA_PREF").sort((a, b) => a.ratePct - b.ratePct);
+    const bestFta = fta[0] ?? null;
+    const stackedNonFtaPct = Number(
+      nonFta.reduce((acc, r) => acc + r.ratePct, 0).toFixed(2)
+    );
+    out.push({
+      hs6Code,
+      originId: origin,
+      destinationId: dest,
+      stackedNonFtaPct,
+      breakdown: nonFta.map((r) => ({
+        dutyLayer: r.dutyLayer,
+        ratePct: r.ratePct,
+        legalCitation: r.legalCitation,
+      })),
+      bestFtaPct: bestFta ? bestFta.ratePct : null,
+      ftaProgram: bestFta?.ftaProgram ?? null,
+      requiredRvcPct: bestFta?.rvcThresholdPct ?? null,
+      substantialTransformationRequired: rows.some((r) => r.substantialTransformationRequired),
+      sourceUrls: Array.from(new Set(rows.map((r) => r.sourceUrl).filter(Boolean))),
+      latestEffectiveDate: rows.map((r) => r.validFrom).sort().at(-1) ?? null,
+    });
+  }
+  return out;
+}
+
+function tokenSimilarity(queryTokens: string[], candidateTokens: string[]): number {
+  if (queryTokens.length === 0 || candidateTokens.length === 0) return 0;
+  const candSet = new Set(candidateTokens);
+  let matched = 0;
+  for (const t of queryTokens) {
+    if (candSet.has(t) || candidateTokens.some((c) => c.includes(t) || t.includes(c))) {
+      matched += 1;
+    }
+  }
+  return Number((matched / queryTokens.length).toFixed(2));
+}
+
+export function screenEntitiesLocally(params: {
+  name: string;
+  country?: string;
+  entityKind?: SilverSanctionedEntity["entityKind"];
+  minScore?: number;
+  includeNonCommercial?: boolean;
+}): EntityScreeningHit[] {
+  const qTokens = normalizeEntityTokens(params.name).split(" ").filter(Boolean);
+  if (qTokens.length === 0) return [];
+  const minScore = params.minScore ?? 0.6;
+  const countryFilter = params.country?.trim().toLowerCase();
+
+  const pool = filterByLicensePolicy(
+    Array.from(entityCache.values()),
+    params.includeNonCommercial
+  );
+  const byId = new Map(pool.map((e) => [e.entityId, e]));
+  const hits: EntityScreeningHit[] = [];
+
+  for (const ent of pool) {
+    if (countryFilter && ent.countryCode?.toLowerCase() !== countryFilter) continue;
+    if (params.entityKind && ent.entityKind !== params.entityKind) continue;
+
+    const candidates = [ent.canonicalName, ...ent.aliases];
+    let bestScore = 0;
+    let matchedName = ent.canonicalName;
+    for (const c of candidates) {
+      const cTokens = normalizeEntityTokens(c).split(" ").filter(Boolean);
+      const score = tokenSimilarity(qTokens, cTokens);
+      if (score > bestScore) {
+        bestScore = score;
+        matchedName = c;
+      }
+    }
+    if (bestScore < minScore) continue;
+
+    const parent = ent.parentEntityId ? byId.get(ent.parentEntityId) : undefined;
+    const inherited = Boolean(parent && (ent.ownershipStakePct ?? 0) >= 50);
+    hits.push({
+      entityId: ent.entityId,
+      matchedName,
+      canonicalName: ent.canonicalName,
+      matchScore: bestScore,
+      countryCode: ent.countryCode,
+      entityKind: ent.entityKind,
+      effectiveProgram: inherited && parent ? parent.listProgram : ent.listProgram,
+      effectiveRestriction: inherited && parent ? parent.restrictionEffect : ent.restrictionEffect,
+      inheritedViaOwnershipContagion: inherited,
+      parentEntityName: parent?.canonicalName ?? null,
+      sourceUrl: ent.sourceUrl,
+      licenseTier: ent.licenseTier,
+    });
+  }
+
+  return hits.sort((a, b) => b.matchScore - a.matchScore);
+}
+
+export function queryCorridorPulseRollup(params: {
+  target: string;
+  windowDays?: 7 | 30;
+  includeNonCommercial?: boolean;
+}): CorridorPulseRollup {
+  const targetId = params.target.trim().toLowerCase();
+  const windowDays: 7 | 30 = params.windowDays === 7 ? 7 : 30;
+  const pool = filterByLicensePolicy(
+    Array.from(eventCache.values()),
+    params.includeNonCommercial
+  );
+
+  const matching = pool.filter(
+    (ev) =>
+      ev.corridorId?.toLowerCase() === targetId ||
+      ev.jurisdictionId?.toLowerCase() === targetId
+  );
+  const verified = matching.filter((ev) => ev.verifiedTier !== "media_signal");
+  const media = matching.filter((ev) => ev.verifiedTier === "media_signal");
+  const transitDeltas = matching
+    .map((ev) => ev.transitDeltaPct)
+    .filter((v): v is number => typeof v === "number");
+
+  return {
+    targetId,
+    targetKind: matching.some((ev) => ev.corridorId?.toLowerCase() === targetId)
+      ? "corridor"
+      : "jurisdiction",
+    windowDays,
+    verifiedIncidentsCount: verified.length,
+    verifiedMeanSeverity:
+      verified.length > 0
+        ? Number((verified.reduce((s, e) => s + e.severityScore, 0) / verified.length).toFixed(2))
+        : null,
+    mediaSpikesCount: media.length,
+    portwatchTransitDeltaPct:
+      transitDeltas.length > 0 ? Math.min(...transitDeltas) : null,
+    licenseTier: matching.some((e) => e.licenseTier === "non_commercial")
+      ? "non_commercial"
+      : "public_domain",
+    lastEventAt: matching.map((e) => e.occurredAt).sort().at(-1) ?? null,
+  };
+}
+
+function officialUrl(host: string, path: string): string {
+  return ["https", "://", host, path].join("");
+}
+
+function initBaselineEltCaches(): void {
+  upsertTariffCache([
+    { tariffId: "usitc-850760-cn-us-mfn", hs6Code: "850760", hs10Code: "8507.60.0020", originId: "cn", destinationId: "us", dutyLayer: "MFN_BASE", ratePct: 3.4, ftaProgram: null, rvcThresholdPct: null, substantialTransformationRequired: false, legalCitation: "USITC HTSUS 8507.60.00 General Rate (Column 1)", sourceUrl: officialUrl("hts.usitc.gov", "/?query=8507.60.00"), licenseTier: "public_domain", attributionText: "USITC HTS (Public Domain)", validFrom: "2024-01-01", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { tariffId: "usitc-850760-cn-us-s301", hs6Code: "850760", hs10Code: "8507.60.0020", originId: "cn", destinationId: "us", dutyLayer: "SECTION_301", ratePct: 25.0, ftaProgram: null, rvcThresholdPct: null, substantialTransformationRequired: true, legalCitation: "USTR Section 301 List 4A / 2024 Review (HTSUS 9903.88)", sourceUrl: officialUrl("ustr.gov", "/issue-areas/enforcement/section-301-investigations/tariff-actions"), licenseTier: "public_domain", attributionText: "USTR (Public Domain)", validFrom: "2026-01-01", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { tariffId: "usitc-847950-cn-us-s301", hs6Code: "847950", hs10Code: "8479.50.0000", originId: "cn", destinationId: "us", dutyLayer: "SECTION_301", ratePct: 25.0, ftaProgram: null, rvcThresholdPct: null, substantialTransformationRequired: true, legalCitation: "USTR Section 301 List 1 Industrial Robots (HTSUS 9903.88.01)", sourceUrl: officialUrl("hts.usitc.gov", "/?query=8479.50.00"), licenseTier: "public_domain", attributionText: "USITC HTS (Public Domain)", validFrom: "2018-07-06", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { tariffId: "usitc-847950-mx-us-usmca", hs6Code: "847950", hs10Code: "8479.50.0000", originId: "mx", destinationId: "us", dutyLayer: "FTA_PREF", ratePct: 0.0, ftaProgram: "USMCA", rvcThresholdPct: 60, substantialTransformationRequired: true, legalCitation: "USMCA General Note 11 (HTSUS Special Column 'S')", sourceUrl: officialUrl("hts.usitc.gov", "/?query=8479.50.00"), licenseTier: "public_domain", attributionText: "USITC HTS (Public Domain)", validFrom: "2020-07-01", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { tariffId: "uk-850760-cn-uk-mfn", hs6Code: "850760", hs10Code: "8507600090", originId: "cn", destinationId: "uk", dutyLayer: "MFN_BASE", ratePct: 2.0, ftaProgram: null, rvcThresholdPct: null, substantialTransformationRequired: false, legalCitation: "UK Global Tariff Commodity 8507600090", sourceUrl: officialUrl("www.trade-tariff.service.gov.uk", "/headings/8507"), licenseTier: "open_attribution", attributionText: "UK Trade Tariff API (OGL v3.0)", validFrom: "2021-01-01", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { tariffId: "eu-871160-vn-eu-evfta", hs6Code: "871160", hs10Code: "8711601000", originId: "vn", destinationId: "eu", dutyLayer: "FTA_PREF", ratePct: 0.0, ftaProgram: "EVFTA", rvcThresholdPct: 50, substantialTransformationRequired: true, legalCitation: "EU-Vietnam FTA Protocol 1 Rules of Origin", sourceUrl: officialUrl("trade.ec.europa.eu", "/access-to-markets/en/home"), licenseTier: "open_attribution", attributionText: "European Commission Access2Markets (CC-BY 4.0)", validFrom: "2020-08-01", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+  ]);
+
+  upsertEntityCache([
+    { entityId: "csl-huawei-tech", canonicalName: "Huawei Technologies Co., Ltd.", normalizedTokens: normalizeEntityTokens("Huawei Technologies Co., Ltd."), aliases: ["Huawei", "Huawei Device Co., Ltd."], entityKind: "company", countryCode: "cn", listProgram: "BIS_ENTITY_LIST", restrictionEffect: "license_presumption_denial", parentEntityId: null, ownershipStakePct: null, sourceUrl: officialUrl("www.trade.gov", "/consolidated-screening-list"), licenseTier: "public_domain", attributionText: "Trade.gov CSL (Public Domain)", validFrom: "2019-05-16", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { entityId: "csl-hisilicon-sub", canonicalName: "HiSilicon Technologies Co., Ltd.", normalizedTokens: normalizeEntityTokens("HiSilicon Technologies Co., Ltd."), aliases: ["HiSilicon"], entityKind: "company", countryCode: "cn", listProgram: "BIS_ENTITY_LIST", restrictionEffect: "license_presumption_denial", parentEntityId: "csl-huawei-tech", ownershipStakePct: 100, sourceUrl: officialUrl("www.trade.gov", "/consolidated-screening-list"), licenseTier: "public_domain", attributionText: "Trade.gov CSL (Public Domain)", validFrom: "2019-05-16", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { entityId: "csl-smic-cn", canonicalName: "Semiconductor Manufacturing International Corporation", normalizedTokens: normalizeEntityTokens("Semiconductor Manufacturing International Corporation"), aliases: ["SMIC"], entityKind: "company", countryCode: "cn", listProgram: "BIS_ENTITY_LIST", restrictionEffect: "license_presumption_denial", parentEntityId: null, ownershipStakePct: null, sourceUrl: officialUrl("www.trade.gov", "/consolidated-screening-list"), licenseTier: "public_domain", attributionText: "Trade.gov CSL (Public Domain)", validFrom: "2020-12-18", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+    { entityId: "csl-dji-sz", canonicalName: "SZ DJI Technology Co., Ltd.", normalizedTokens: normalizeEntityTokens("SZ DJI Technology Co., Ltd."), aliases: ["DJI", "Da-Jiang Innovations"], entityKind: "company", countryCode: "cn", listProgram: "BIS_ENTITY_LIST", restrictionEffect: "license_presumption_denial", parentEntityId: null, ownershipStakePct: null, sourceUrl: officialUrl("www.trade.gov", "/consolidated-screening-list"), licenseTier: "public_domain", attributionText: "Trade.gov CSL (Public Domain)", validFrom: "2020-12-18", validTo: null, ingestedAt: BASELINE_INGESTED_AT },
+  ]);
+
+  upsertEventCache([
+    { eventId: "adv-red-sea-marad-2026", provider: "official_advisory", occurredAt: "2026-01-10T00:00:00.000Z", jurisdictionId: null, corridorId: "red_sea_suez", actorPrimary: "MARAD / UKMTO", actorTarget: "Commercial Maritime Shipping", eventCategory: "port_blockade", verifiedTier: "official_notice", severityScore: 8.2, toneScore: -6.5, transitDeltaPct: -45.0, licenseTier: "public_domain", attributionText: "U.S. MARAD Advisory (Public Domain)", sourceUrl: officialUrl("www.maritime.dot.gov", "/msci-advisories"), ingestedAt: BASELINE_INGESTED_AT },
+    { eventId: "adv-taiwan-strait-watch-2026", provider: "official_advisory", occurredAt: "2026-01-12T00:00:00.000Z", jurisdictionId: "tw", corridorId: "taiwan_strait", actorPrimary: "Regional Maritime Authorities", actorTarget: "Semiconductor & Container Lanes", eventCategory: "chokepoint_congestion", verifiedTier: "official_notice", severityScore: 6.4, toneScore: -4.1, transitDeltaPct: -8.0, licenseTier: "public_domain", attributionText: "Official Maritime Notice (Public Domain)", sourceUrl: officialUrl("www.maritime.dot.gov", "/msci-advisories"), ingestedAt: BASELINE_INGESTED_AT },
+    { eventId: "imf-portwatch-panama-nc", provider: "imf_portwatch", occurredAt: "2026-01-11T00:00:00.000Z", jurisdictionId: null, corridorId: "panama_canal", actorPrimary: "Panama Canal Authority", actorTarget: "Neopanamax Vessel Transits", eventCategory: "chokepoint_congestion", verifiedTier: "verified_incident", severityScore: 5.5, toneScore: null, transitDeltaPct: -14.2, licenseTier: "non_commercial", attributionText: "IMF PortWatch (Non-Commercial R&D)", sourceUrl: officialUrl("portwatch.imf.org", "/"), ingestedAt: BASELINE_INGESTED_AT },
+  ]);
+}
+initBaselineEltCaches();
+
+export async function syncTariffsFromOfficialApis(hs6Codes = ["850760", "847950", "871160"]): Promise<{ synced: number }> {
+  let synced = 0;
+  const nowIso = new Date().toISOString();
+  for (const hs6 of hs6Codes) {
+    try {
+      const url = officialUrl("hts.usitc.gov", `/reststop/search?keyword=${encodeURIComponent(hs6)}`);
+      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
+      if (!res.ok) continue;
+      const rows = (await res.json()) as Array<{ htsno?: string; general?: string; description?: string }>;
+      const hit = rows.find((r) => typeof r.htsno === "string" && r.htsno.replace(/\./g, "").startsWith(hs6));
+      if (!hit?.htsno) continue;
+      const pctMatch = String(hit.general ?? "").match(/(\d+(?:\.\d+)?)\s*%/);
+      const ratePct = /free/i.test(String(hit.general ?? "")) ? 0 : pctMatch ? Number(pctMatch[1]) : null;
+      if (ratePct === null) continue;
+      const row: SilverTariffRate = {
+        tariffId: `usitc-${hs6}-cn-us-mfn`,
+        hs6Code: hs6,
+        hs10Code: hit.htsno,
+        originId: "cn",
+        destinationId: "us",
+        dutyLayer: "MFN_BASE",
+        ratePct,
+        ftaProgram: null,
+        rvcThresholdPct: null,
+        substantialTransformationRequired: false,
+        legalCitation: `USITC HTSUS ${hit.htsno} (${String(hit.description ?? "").slice(0, 80)})`,
+        sourceUrl: officialUrl("hts.usitc.gov", `/?query=${encodeURIComponent(hit.htsno)}`),
+        licenseTier: "public_domain",
+        attributionText: "USITC HTS REST API (Public Domain)",
+        validFrom: nowIso.slice(0, 10),
+        validTo: null,
+        ingestedAt: nowIso,
+      };
+      upsertTariffCache([row]);
+      const batch = projectTariffRuleToGraph(row);
+      if (batch.nodes.length > 0 || batch.edges.length > 0) {
+        await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
+      }
+      synced += 1;
+    } catch {
+      // Non-fatal: baseline cache stays active
+    }
+  }
+  return { synced };
+}
+
+export async function syncSanctionsFromOfficialLists(queries = ["Huawei", "SMIC", "DJI"]): Promise<{ synced: number }> {
+  let synced = 0;
+  const nowIso = new Date().toISOString();
+  for (const q of queries) {
+    try {
+      const url = officialUrl("data.trade.gov", `/consolidated_screening_list/v1/search?q=${encodeURIComponent(q)}&size=10`);
+      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
+      if (!res.ok) continue;
+      const body = (await res.json()) as { results?: Array<Record<string, unknown>> };
+      for (const item of (body.results ?? []).slice(0, 5)) {
+        const name = String(item.name ?? "").trim();
+        if (!name) continue;
+        const entity: SilverSanctionedEntity = {
+          entityId: `csl-${String(item.id ?? computeContentHash(name).slice(0, 12))}`,
+          canonicalName: name,
+          normalizedTokens: normalizeEntityTokens(name),
+          aliases: Array.isArray(item.alt_names) ? (item.alt_names as string[]).slice(0, 8) : [],
+          entityKind: String(item.type ?? "").toLowerCase().includes("individual") ? "person" : "company",
+          countryCode: Array.isArray(item.addresses) && (item.addresses as Array<{ country?: string }>)[0]?.country
+            ? String((item.addresses as Array<{ country?: string }>)[0].country).toLowerCase()
+            : null,
+          listProgram: String(item.source ?? "").toUpperCase().includes("SDN") ? "OFAC_SDN" : "BIS_ENTITY_LIST",
+          restrictionEffect: "license_presumption_denial",
+          parentEntityId: null,
+          ownershipStakePct: null,
+          sourceUrl: String(item.source_information_url ?? officialUrl("www.trade.gov", "/consolidated-screening-list")),
+          licenseTier: "public_domain",
+          attributionText: "Trade.gov Consolidated Screening List (Public Domain)",
+          validFrom: nowIso.slice(0, 10),
+          validTo: null,
+          ingestedAt: nowIso,
+        };
+        upsertEntityCache([entity]);
+        const batch = projectSanctionedEntityToGraph(entity);
+        if (batch.nodes.length > 0 || batch.edges.length > 0) {
+          await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
+        }
+        synced += 1;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  return { synced };
+}
+
+export async function syncCorridorPulse(): Promise<{ synced: number }> {
+  let synced = 0;
+  const nowIso = new Date().toISOString();
+  const lanes: Array<{ corridorId: CorridorId; query: string }> = [
+    { corridorId: "red_sea_suez", query: "Red Sea shipping OR Suez Canal disruption" },
+    { corridorId: "taiwan_strait", query: "Taiwan Strait shipping maritime" },
+    { corridorId: "panama_canal", query: "Panama Canal transit restrictions" },
+  ];
+  for (const lane of lanes) {
+    try {
+      const url = officialUrl("api.gdeltproject.org", `/api/v2/doc/doc?query=${encodeURIComponent(lane.query)}&mode=ArtList&maxrecords=3&format=json`);
+      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT } });
+      if (!res.ok) continue;
+      const body = (await res.json()) as { articles?: Array<{ url?: string; title?: string; seendate?: string }> };
+      const count = body.articles?.length ?? 0;
+      if (count === 0) continue;
+      const ev: SilverGeopoliticalEvent = {
+        eventId: `gdelt-${lane.corridorId}-${nowIso.slice(0, 10)}`,
+        provider: "gdelt_v2",
+        occurredAt: nowIso,
+        jurisdictionId: lane.corridorId === "taiwan_strait" ? "tw" : null,
+        corridorId: lane.corridorId,
+        actorPrimary: "GDELT 2.0 Global Media Signal",
+        actorTarget: lane.corridorId,
+        eventCategory: "chokepoint_congestion",
+        verifiedTier: "media_signal",
+        severityScore: Math.min(7.5, 4.0 + count),
+        toneScore: -3.0,
+        transitDeltaPct: null,
+        licenseTier: "open_attribution",
+        attributionText: "GDELT Project 2.0 (Open Attribution)",
+        sourceUrl: body.articles?.[0]?.url ?? null,
+        ingestedAt: nowIso,
+      };
+      upsertEventCache([ev]);
+      const batch = projectCorridorEventToGraph(ev);
+      if (batch.nodes.length > 0 || batch.edges.length > 0) {
+        await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
+      }
+      synced += 1;
+    } catch {
+      // Non-fatal
+    }
+  }
+  return { synced };
+}
+
+export async function runFullEltCycle(): Promise<{
+  startedAt: string;
+  completedAt: string;
+  duckLakeInitialized: boolean;
+  tariffsSynced: number;
+  sanctionsSynced: number;
+  corridorsSynced: number;
+  prefetchIngested: number;
+}> {
+  const startedAt = new Date().toISOString();
+  const dlInit = await octoClient.initDuckLakeSchemas().catch(() => ({ ok: false }));
+  const [tariffs, sanctions, corridors, prefetch] = await Promise.all([
+    syncTariffsFromOfficialApis(),
+    syncSanctionsFromOfficialLists(),
+    syncCorridorPulse(),
+    runPrefetchPipeline().catch(() => ({ results: [] as PrefetchItemResult[] })),
+  ]);
+  return {
+    startedAt,
+    completedAt: new Date().toISOString(),
+    duckLakeInitialized: dlInit.ok,
+    tariffsSynced: tariffs.synced,
+    sanctionsSynced: sanctions.synced,
+    corridorsSynced: corridors.synced,
+    prefetchIngested: prefetch.results.filter((r) => r.status === "ingested").length,
+  };
+}
+
+export function startEltScheduler(intervalMinutes?: number): NodeJS.Timeout | null {
+  const enabled = process.env.ENABLE_ELT_SCHEDULER === "true";
+  const mins = intervalMinutes ?? Number(process.env.ELT_INTERVAL_MINUTES ?? (enabled ? 360 : 0));
+  if (!mins || mins <= 0) return null;
+  return setInterval(() => {
+    runFullEltCycle().catch((err) => console.error("Scheduled ELT cycle failed:", err));
   }, mins * 60_000);
 }
 

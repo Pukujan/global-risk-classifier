@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, Pause, Play, RotateCcw } from "lucide-react";
-import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
+import type {
+  JurisdictionSummary,
+  RouteStop,
+  RouteStopRole,
+} from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import {
@@ -95,10 +99,16 @@ export function MultiChain2DGraph({
   compact?: boolean;
   onSelectNodeAsk?: (question: string) => void;
   onLocateOrigin?: (jurisdictionId: string) => void;
-  onFocusNode?: (node: { id: string; label: string; originId?: string }) => void;
+  onFocusNode?: (node: {
+    id: string;
+    label: string;
+    originId?: string;
+  }) => void;
   onOverridePartHub?: (partId: string, hubId: string) => void;
   onDropHubOnRoute?: (hubId: string, role: RouteStopRole) => void;
 }) {
+  const [overview, setOverview] = useState(false);
+  const [traceId, setTraceId] = useState("");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -107,7 +117,12 @@ export function MultiChain2DGraph({
   const [zoom, setZoom] = useState<number>(compact ? 0.62 : 0.92);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 18, y: 12 });
   const [autoPan, setAutoPan] = useState(false);
-  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const dragRef = useRef<{
+    x: number;
+    y: number;
+    px: number;
+    py: number;
+  } | null>(null);
   const hoverPauseRef = useRef(false);
 
   const showDropNotice = (msg: string) => {
@@ -133,7 +148,9 @@ export function MultiChain2DGraph({
     } else if (onOverridePartHub && supplyChain?.components?.[0]) {
       const first = supplyChain.components[0];
       onOverridePartHub(first.id, preset.id);
-      showDropNotice(`${first.component} → ${preset.name} (~${preset.tariffPct}%)`);
+      showDropNotice(
+        `${first.component} → ${preset.name} (~${preset.tariffPct}%)`,
+      );
     }
   };
 
@@ -159,20 +176,20 @@ export function MultiChain2DGraph({
       const originName = ov
         ? ov.hubName
         : comp.primaryOriginName.split("/")[0].trim();
-      const tariff = ov ? ov.tariffPct : comp.primaryTariffPct ?? 12;
+      const tariff = ov ? ov.tariffPct : comp.primaryTariffPct;
 
       colItems[1].push({
         id: comp.id,
         col: 1,
         label: comp.component,
-        sub: `${originName} · ~${tariff}%`,
+        sub: `${originName} · ${tariff == null ? "Duty unavailable" : `~${tariff}%`}`,
         tone: ov ? "accent" : "cyan",
         originId,
         question: `Explain sourcing hubs, tariffs, and risks for ${comp.component} in ${prodName}`,
       });
 
       for (const m of comp.rawMaterials) {
-        const key = m.name.toLowerCase();
+        const key = m.name.toLowerCase() + ":" + m.originId;
         let matId = seenMat.get(key);
         if (!matId) {
           matId = `mat-${seenMat.size}`;
@@ -186,8 +203,8 @@ export function MultiChain2DGraph({
               m.riskLevel === "high"
                 ? "danger"
                 : m.riskLevel === "medium"
-                ? "warn"
-                : "neutral",
+                  ? "warn"
+                  : "neutral",
             originId: m.originId,
             question: `Explain raw material supply risk and alternatives for ${m.name} sourced from ${m.origin}`,
           });
@@ -205,7 +222,7 @@ export function MultiChain2DGraph({
         origNodeId = `orig-${originId}`;
         seenOrigin.set(originId, origNodeId);
         const hubComp = supplyChain?.hubComparisons.find(
-          (h) => h.jurisdictionId === originId
+          (h) => h.jurisdictionId === originId,
         );
         colItems[2].push({
           id: origNodeId,
@@ -213,7 +230,7 @@ export function MultiChain2DGraph({
           label: `${originName} (Made)`,
           sub: hubComp
             ? `Score ${hubComp.overallScore}/100 · ~${hubComp.transitDaysToUs}d`
-            : `Origin · ~${tariff}% est.`,
+            : `Origin · ${tariff == null ? "Duty unavailable" : `~${tariff}% est.`}`,
           tone: "cyan",
           originId,
           question: `What export rules and factory advantages apply to making ${prodName} in ${originName}?`,
@@ -246,31 +263,6 @@ export function MultiChain2DGraph({
       }
     }
 
-    // Add top recommended alternate assembly hubs into Column 2 for multi-chain comparison
-    for (const hub of (supplyChain?.hubComparisons ?? []).slice(0, 3)) {
-      if (!seenOrigin.has(hub.jurisdictionId)) {
-        const origNodeId = `orig-${hub.jurisdictionId}`;
-        seenOrigin.set(hub.jurisdictionId, origNodeId);
-        colItems[2].push({
-          id: origNodeId,
-          col: 2,
-          label: `${hub.name} (Alt Hub)`,
-          sub: `Score ${hub.overallScore} · ~${hub.estimatedTariffPct}% · ~${hub.transitDaysToUs}d`,
-          tone: "neutral",
-          originId: hub.jurisdictionId,
-          question: `Compare ${hub.name} as an alternate assembly hub for ${prodName}`,
-        });
-        if (comps[0]) {
-          links.push({
-            id: `${comps[0].id}->${origNodeId}`,
-            from: comps[0].id,
-            to: origNodeId,
-            color: "rgba(148,197,232,0.45)",
-          });
-        }
-      }
-    }
-
     // Column 3: Transit Hubs (or Direct Corridor node if none)
     const transits = routeStops.filter((s) => s.role === "transit");
     const transitIds: string[] = [];
@@ -284,7 +276,9 @@ export function MultiChain2DGraph({
           id: tId,
           col: 3,
           label: `${name} (Transit)`,
-          sub: m ? `${m.totalRules} rules · Bonded hub` : "Bonded customs transit",
+          sub: m
+            ? `${m.totalRules} rules · Bonded hub`
+            : "Bonded customs transit",
           tone: "warn",
           originId: st.id,
           question: `Explain transit and customs screening rules passing through ${name}`,
@@ -316,7 +310,7 @@ export function MultiChain2DGraph({
 
     // Column 4: Target Sell Markets & Active Rules
     const sells = routeStops.filter((s) => s.role === "sell");
-    const targetSells = sells.length > 0 ? sells : routeStops.slice(-1);
+    const targetSells = sells;
     for (const st of targetSells) {
       const sId = `sell-${st.id}`;
       const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
@@ -346,7 +340,7 @@ export function MultiChain2DGraph({
         colItems[4].push({
           id: rId,
           col: 4,
-          label: topRule.title.slice(0, 32),
+          label: topRule.title,
           sub: `${topRule.code} · ${name}`,
           tone: "warn",
           originId: st.id,
@@ -375,8 +369,10 @@ export function MultiChain2DGraph({
 
     const positioned: ChainNode[] = [];
     colItems.forEach((items, colIdx) => {
-      const colHeight = items.length * nodeH + Math.max(0, items.length - 1) * rowGap;
-      const startY = topPad + Math.max(0, (totalH - topPad - 24 - colHeight) / 2);
+      const colHeight =
+        items.length * nodeH + Math.max(0, items.length - 1) * rowGap;
+      const startY =
+        topPad + Math.max(0, (totalH - topPad - 24 - colHeight) / 2);
       items.forEach((item, rowIdx) => {
         positioned.push({
           ...item,
@@ -396,13 +392,10 @@ export function MultiChain2DGraph({
     };
   }, [supplyChain, routeStops, byId, metricsById, hubOverrides]);
 
-  const nodeById = useMemo(
-    () => new Map(nodes.map((n) => [n.id, n])),
-    [nodes]
-  );
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
   // Highlight entire connected upstream + downstream chain when hovering or selecting any node
-  const focusId = hoveredId || selectedId;
+  const focusId = selectedId || hoveredId;
   const activeChainIds = useMemo(() => {
     if (!focusId) return null;
     const visited = new Set<string>([focusId]);
@@ -452,10 +445,200 @@ export function MultiChain2DGraph({
     return () => cancelAnimationFrame(raf);
   }, [autoPan, canvasW, zoom]);
 
-  const activeNode = selectedId ? nodeById.get(selectedId) ?? null : null;
+  const activeNode = selectedId ? (nodeById.get(selectedId) ?? null) : null;
+
+  const parts = nodes.filter((n) => n.col === 1);
+  const traced = parts.find((n) => n.id === traceId) ?? parts[0];
+  const showTrace = traced && !overview;
+  const mapRef = useRef<HTMLDivElement>(null);
+  const fitMap = useMemo(
+    () => () => {
+      const el = mapRef.current;
+      if (!el) return;
+      const h = Math.max(90, el.clientHeight - 68);
+      const scale = Math.max(
+        0.2,
+        Math.min(1.4, el.clientWidth / canvasW, h / canvasH),
+      );
+      setZoom(scale);
+      setPan({
+        x: (el.clientWidth - canvasW * scale) / 2,
+        y: (h - canvasH * scale) / 2,
+      });
+    },
+    [canvasW, canvasH],
+  );
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const observer = new ResizeObserver(fitMap);
+    observer.observe(mapRef.current);
+    return () => observer.disconnect();
+  }, [fitMap, showTrace]);
+  const focusNode = (node: ChainNode) => {
+    if (node.col === 1 && onFocusNode) return onFocusNode(node);
+    const el = mapRef.current;
+    if (!el) return;
+    setAutoPan(false);
+    setZoom(1.25);
+    setPan({
+      x: el.clientWidth / 2 - (node.x + node.w / 2) * 1.25,
+      y: el.clientHeight / 2 - (node.y + node.h / 2) * 1.25,
+    });
+  };
+  const changeView = () => {
+    setOverview((v) => !v);
+    setSelectedId(null);
+    setHoveredId(null);
+    setAutoPan(false);
+  };
+  if (showTrace) {
+    const inputs = nodes.filter(
+      (n) =>
+        n.col === 0 && edges.some((e) => e.from === n.id && e.to === traced.id),
+    );
+    const origin = nodes.filter(
+      (n) =>
+        n.col === 2 && edges.some((e) => e.from === traced.id && e.to === n.id),
+    );
+    const route = nodes.filter(
+      (n) =>
+        (n.col >= 3 ||
+          (n.col === 2 &&
+            routeStops.some(
+              (stop) => stop.role === "origin" && stop.id === n.originId,
+            ))) &&
+        n.id !== "transit-direct" &&
+        !n.id.startsWith("rule-"),
+    );
+    const selected = activeNode ?? traced;
+    return (
+      <div
+        className="h-full flex flex-col overflow-auto overscroll-contain @container rounded-xl border border-sky-100/10 bg-[#071320]/95 text-slate-100"
+        onWheel={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 p-3 border-b border-white/10">
+          <span className="text-xs text-sky-200">Trace a component</span>
+          <button
+            type="button"
+            className="rounded-lg border border-sky-200/30 px-3 py-2 text-xs hover:bg-sky-300/15"
+            onClick={changeView}
+          >
+            Full map ↗
+          </button>
+        </div>
+        <div className="grid flex-1 @2xl:grid-cols-[minmax(180px,26%)_1fr]">
+          <div className="flex overflow-auto @2xl:flex-col gap-1 p-2 bg-white/[.025]">
+            {parts.map((part, i) => (
+              <button
+                type="button"
+                key={part.id}
+                aria-pressed={part === traced}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleHubDropOnNode(
+                    part,
+                    e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
+                      e.dataTransfer.getData("text/plain"),
+                  );
+                }}
+                onClick={() => {
+                  setTraceId(part.id);
+                  setSelectedId(null);
+                }}
+                className="flex gap-2 text-left items-start text-sm rounded-lg p-3 min-w-40 text-slate-300 hover:bg-sky-200/10 aria-pressed:bg-sky-300/15 aria-pressed:text-sky-100"
+              >
+                <span className="font-mono text-sky-300 text-xs pt-0.5">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                {part.label}
+              </button>
+            ))}
+          </div>
+          <div className="p-4 min-w-0">
+            <h3 className="text-base font-medium mb-1">{traced.label}</h3>
+            <p className="text-sm text-slate-400 mb-4">
+              {
+                supplyChain?.components.find((c) => c.id === traced.id)
+                  ?.shareNote
+              }
+            </p>
+            {(
+              [
+                ["Raw materials", inputs],
+                ["Component origin", origin],
+                ["Project route", route],
+              ] as const
+            ).map(([title, group]) => {
+              if (!group.length) return null;
+              return (
+                <section
+                  key={String(title)}
+                  className="relative ml-1 pl-5 pb-4 border-l border-sky-300/25"
+                >
+                  <span className="absolute -left-1 top-1 size-2 rounded-full bg-sky-300" />
+                  <h4 className="text-xs text-sky-200 mb-2">{String(title)}</h4>
+                  <div className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,210px),1fr))]">
+                    {group.map((n) => (
+                      <button
+                        type="button"
+                        key={n.id}
+                        aria-pressed={n.id === selected.id}
+                        onClick={() =>
+                          setSelectedId(n.id === selectedId ? null : n.id)
+                        }
+                        className="rounded-xl text-left border border-slate-600/60 px-3 py-2 bg-slate-800/50 hover:border-sky-200 aria-pressed:border-emerald-300"
+                      >
+                        <span className="block text-sm">{n.label}</span>
+                        <span
+                          className="text-xs"
+                          style={{ color: TONE_STYLE[n.tone].text }}
+                        >
+                          {n.sub}
+                          {n.col === 0 ? " risk" : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+            {dropBanner && <p role="status">{dropBanner}</p>}
+          </div>
+        </div>
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-2 p-3 border-t border-white/10 bg-[#0c1c2b] text-xs [&>button]:px-3 [&>button]:py-2 [&>button]:rounded-lg [&>button]:bg-sky-200/10 [&>button:hover]:bg-sky-200/25">
+          <span className="flex-1 font-medium min-w-24">{selected.label}</span>
+          {selected.col === 1 && onFocusNode && (
+            <button type="button" onClick={() => onFocusNode(selected)}>
+              Inspect
+            </button>
+          )}
+          {selected.originId && onLocateOrigin && (
+            <button
+              type="button"
+              onClick={() => onLocateOrigin(selected.originId!)}
+            >
+              Globe
+            </button>
+          )}
+          {onSelectNodeAsk && (
+            <button
+              type="button"
+              onClick={() => onSelectNodeAsk(selected.question)}
+            >
+              Explain
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
+      ref={mapRef}
       onMouseEnter={() => {
         hoverPauseRef.current = true;
       }}
@@ -468,14 +651,18 @@ export function MultiChain2DGraph({
         e.stopPropagation();
         if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
           const factor = Math.exp(-e.deltaY * 0.0014);
-          setZoom((z) => Math.max(0.38, Math.min(1.85, Number((z * factor).toFixed(3)))));
+          setZoom((z) =>
+            Math.max(0.38, Math.min(1.85, Number((z * factor).toFixed(3)))),
+          );
         } else {
           setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
         }
       }}
       onPointerDown={(e) => {
-        if ((e.target as Element | null)?.closest("button, [data-chain-node]")) return;
+        if ((e.target as Element | null)?.closest("button, [data-chain-node]"))
+          return;
         e.stopPropagation();
+        setSelectedId(null);
         dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -513,7 +700,9 @@ export function MultiChain2DGraph({
           e.dataTransfer.getData(SPATIAL_HUB_MIME) ||
           e.dataTransfer.getData("text/plain") ||
           "";
-        const targetNode = dropTargetId ? nodeById.get(dropTargetId) ?? null : null;
+        const targetNode = dropTargetId
+          ? (nodeById.get(dropTargetId) ?? null)
+          : null;
         setDropCanvasActive(false);
         setDropTargetId(null);
         if (hubId) handleHubDropOnNode(targetNode, hubId);
@@ -525,8 +714,19 @@ export function MultiChain2DGraph({
       {/* Subtle 2D Blueprint Grid */}
       <svg className="pointer-events-none absolute inset-0 w-full h-full opacity-25">
         <defs>
-          <pattern id="multichain-grid" width="28" height="28" patternUnits="userSpaceOnUse">
-            <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#38BDF8" strokeOpacity="0.24" strokeWidth="0.7" />
+          <pattern
+            id="multichain-grid"
+            width="28"
+            height="28"
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d="M 28 0 L 0 0 0 28"
+              fill="none"
+              stroke="#38BDF8"
+              strokeOpacity="0.24"
+              strokeWidth="0.7"
+            />
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill="url(#multichain-grid)" />
@@ -534,7 +734,9 @@ export function MultiChain2DGraph({
 
       {/* Interactive Pannable / Zoomable 2D Multi-Chain SVG */}
       <svg className="w-full h-full block">
-        <g transform={`translate(${pan.x.toFixed(1)}, ${pan.y.toFixed(1)}) scale(${zoom})`}>
+        <g
+          transform={`translate(${pan.x.toFixed(1)}, ${pan.y.toFixed(1)}) scale(${zoom})`}
+        >
           {/* Column Swimlane Headers */}
           {COL_HEADERS.map((hdr, idx) => (
             <g key={hdr} transform={`translate(${24 + idx * 248}, 18)`}>
@@ -597,6 +799,17 @@ export function MultiChain2DGraph({
               <g
                 key={n.id}
                 data-chain-node="true"
+                role="button"
+                tabIndex={0}
+                aria-label={n.label}
+                aria-pressed={isSel}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSelectedId(n.id);
+                  }
+                }}
                 transform={`translate(${n.x}, ${n.y})`}
                 opacity={lit ? 1 : 0.24}
                 className="cursor-pointer"
@@ -623,17 +836,16 @@ export function MultiChain2DGraph({
                 }}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  if (selectedId === n.id && onFocusNode) {
-                    onFocusNode({
-                      id: n.id,
-                      label: n.label,
-                      originId: n.originId,
-                    });
+                  if (selectedId === n.id) {
+                    focusNode(n);
                   } else {
                     setSelectedId(n.id);
                   }
                 }}
               >
+                <title>
+                  {n.label} · {n.sub}
+                </title>
                 <rect
                   width={n.w}
                   height={n.h}
@@ -674,8 +886,17 @@ export function MultiChain2DGraph({
       )}
 
       {/* Bottom Floating Mini Controls & Selected Node Action Strip */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
+      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="pointer-events-auto flex items-center gap-1 rounded-[8px] spatial-glass px-2 py-1">
+          {traced && (
+            <button
+              type="button"
+              onClick={changeView}
+              className="text-xs text-sky-200 p-2"
+            >
+              ← Trace
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAutoPan((v) => !v)}
@@ -692,8 +913,9 @@ export function MultiChain2DGraph({
             type="button"
             aria-label="Reset 2D chain view"
             onClick={() => {
-              setZoom(compact ? 0.62 : 0.92);
-              setPan({ x: 18, y: 12 });
+              setAutoPan(false);
+              setSelectedId(null);
+              fitMap();
             }}
             className="h-6 w-6 rounded-[5px] text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
           >
@@ -709,22 +931,16 @@ export function MultiChain2DGraph({
             <span className="text-[11px] font-semibold text-[#EBF4FA] truncate max-w-[160px]">
               {activeNode.label}
             </span>
-            {onFocusNode && (
+            {
               <button
                 type="button"
-                onClick={() =>
-                  onFocusNode({
-                    id: activeNode.id,
-                    label: activeNode.label,
-                    originId: activeNode.originId,
-                  })
-                }
+                onClick={() => focusNode(activeNode)}
                 className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Maximize2 size={10} />
                 <span>Focus</span>
               </button>
-            )}
+            }
             {activeNode.originId && onLocateOrigin && (
               <button
                 type="button"

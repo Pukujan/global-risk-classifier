@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Area,
   AreaChart,
@@ -6,6 +8,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -26,15 +29,21 @@ import {
   MapPin,
   MessageSquare,
   ShieldCheck,
+  Terminal,
   TrendingUp,
   X,
 } from "lucide-react";
+import { SCORE_DOMAIN_META } from "../../routeUtils.js";
+import type {
+  ApiEnvelope,
+  ScoreDomain,
+  V1RegulationsSearchResponse,
+} from "../../../server/dataModel.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import {
   MeterBar,
-  MetricGauge,
   ORBIT_ACCENT,
   ORBIT_CYAN,
   ORBIT_DANGER,
@@ -114,7 +123,7 @@ function ExpandableNoticeCard({
           <span className={`text-xs font-semibold leading-snug ${titleCls}`}>
             {title}
           </span>
-          <span className={`font-mono-code text-[11px] ${subCls}`}>
+          <span className={`font-mono-code text-xs ${subCls}`}>
             {subtitle}
           </span>
         </div>
@@ -131,7 +140,7 @@ function ExpandableNoticeCard({
             <p className={`m-0 text-xs leading-relaxed ${bodyCls}`}>{detail}</p>
           )}
           {sourceTitle && (
-            <div className="text-[11px] text-[#90A8BC]">
+            <div className="text-xs text-[#90A8BC]">
               Source: <span className="text-[#EBF4FA]">{sourceTitle}</span>
             </div>
           )}
@@ -140,7 +149,7 @@ function ExpandableNoticeCard({
               <button
                 type="button"
                 onClick={() => onOpenFeedReader(feedKey)}
-                className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <BookOpen size={11} />
                 <span>All live notices</span>
@@ -149,7 +158,7 @@ function ExpandableNoticeCard({
             <button
               type="button"
               onClick={onExplain}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <MessageSquare size={11} />
               <span>Explain in Chat</span>
@@ -159,7 +168,7 @@ function ExpandableNoticeCard({
                 href={sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1"
               >
                 <span>Visit source website</span>
                 <ExternalLink size={11} />
@@ -176,12 +185,18 @@ export function AnalyticsWorkspace({
   analytics,
   supplyChain,
   locations,
+  selectedDomain,
+  onSelectDomain,
+  onOpenApiPanel,
   onLocateOrigin,
   onAskRule,
 }: {
   analytics: ComplianceAnalyticsData | null;
   supplyChain: SupplyChainAnalysis | null;
   locations: LocationAnalyticsItem[];
+  selectedDomain?: ScoreDomain;
+  onSelectDomain?: (domain?: ScoreDomain) => void;
+  onOpenApiPanel?: () => void;
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskRule: (question: string) => void;
 }) {
@@ -193,49 +208,56 @@ export function AnalyticsWorkspace({
   >("none");
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [readerOpen, setReaderOpen] = useState(false);
-  const [readerLoading, setReaderLoading] = useState(false);
-  const [readerData, setReaderData] = useState<FormattedFeedResponse | null>(
-    null
-  );
+  const [readerKey, setReaderKey] = useState<OpenFeedKey | null>(null);
+  const readerTrigger = useRef<HTMLElement | null>(null);
+  const feed = useQuery<FormattedFeedResponse>({
+    queryKey: ["official-notices", readerKey],
+    enabled: readerKey !== null,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/sources/feed?key=${readerKey}`, { signal });
+      if (!response.ok) throw new Error("Could not load official notices");
+      return response.json();
+    },
+    retry: 1,
+  });
+  const readerData = feed.data;
+  const portalUrl = readerData?.portalUrl || (readerKey && {
+    fedreg: "https://www.federalregister.gov/documents/search",
+    cpsc: "https://www.cpsc.gov/Recalls",
+    legistar: "https://council.nyc.gov/legislation/",
+  }[readerKey]);
   const [expandedNoticeKey, setExpandedNoticeKey] = useState<string | null>(
     null
   );
+  const activeDomainMeta = SCORE_DOMAIN_META.find((d) => d.id === selectedDomain);
+  const domainFeed = useQuery<ApiEnvelope<V1RegulationsSearchResponse>>({
+    queryKey: ["analytics-v1-domain", selectedDomain],
+    enabled: Boolean(selectedDomain && activeDomainMeta),
+    queryFn: async ({ signal }) => {
+      const qs = new URLSearchParams({
+        q: activeDomainMeta?.defaultQuery ?? "compliance",
+        limit: "8",
+      });
+      if (selectedDomain) qs.set("domain", selectedDomain);
+      const response = await fetch(`/v1/regulations/search?${qs.toString()}`, {
+        signal,
+      });
+      if (!response.ok) throw new Error("Could not load /v1 domain feed");
+      return response.json();
+    },
+    staleTime: 60_000,
+  });
 
   const toggleNotice = (key: string) => {
     setExpandedNoticeKey((prev) => (prev === key ? null : key));
   };
 
-  const handleOpenFeedReader = async (feedKey: OpenFeedKey) => {
-    setReaderOpen(true);
-    setReaderLoading(true);
-    setReaderData(null);
-    try {
-      const res = await fetch(`/api/sources/feed?key=${feedKey}`);
-      const json = (await res.json()) as FormattedFeedResponse;
-      setReaderData(json);
-    } catch {
-      setReaderData({
-        feedTitle: "Official Source Feed",
-        portalUrl:
-          feedKey === "fedreg"
-            ? "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery"
-            : feedKey === "cpsc"
-            ? "https://www.cpsc.gov/Recalls"
-            : "https://council.nyc.gov/legislation/",
-        items: [],
-      });
-    } finally {
-      setReaderLoading(false);
-    }
+  const handleOpenFeedReader = (feedKey: OpenFeedKey) => {
+    readerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReaderKey(feedKey);
   };
 
-  const totals = analytics?.totals ?? {
-    activeRules: 0,
-    incidents: 0,
-    upcoming: 0,
-    reviewedMarkets: 0,
-  };
+  const totals = analytics?.totals;
 
   const toggleDrill = (tab: Exclude<DrillTab, "none">) => {
     setActiveDrill((prev) => (prev === tab ? "none" : tab));
@@ -284,70 +306,236 @@ export function AnalyticsWorkspace({
   const kpiCards: Array<{
     id: Exclude<DrillTab, "none">;
     label: string;
-    value: number;
+    value: number | undefined;
+    icon: typeof Globe;
     accentCls: string;
   }> = [
     {
       id: "rules",
       label: "Active rules",
-      value: totals.activeRules,
-      accentCls: "text-[#00F59B]",
+      value: totals?.activeRules,
+      icon: ShieldCheck,
+      accentCls: "text-[#6CE6C2]",
     },
     {
       id: "incidents",
       label: "Safety incidents",
-      value: totals.incidents,
-      accentCls: "text-[#F87171]",
+      value: totals?.incidents,
+      icon: AlertTriangle,
+      accentCls: "text-[#FDA4A4]",
     },
     {
       id: "upcoming",
       label: "Upcoming bills",
-      value: totals.upcoming,
-      accentCls: "text-[#F59E0B]",
+      value: totals?.upcoming,
+      icon: CalendarClock,
+      accentCls: "text-[#FCD07A]",
     },
     {
       id: "markets",
       label: "Reviewed markets",
-      value: totals.reviewedMarkets,
-      accentCls: "text-[#38BDF8]",
+      value: totals?.reviewedMarkets,
+      icon: Globe,
+      accentCls: "text-[#8AD6FF]",
     },
   ];
 
   return (
-    <div className="fixed inset-0 bg-[#04080B] pt-[62px] pb-4 px-3 sm:px-5 overflow-y-auto">
-      <div className="max-w-6xl mx-auto grid gap-4">
-        {/* Clickable Top KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {kpiCards.map((card) => {
-            const isOpen = activeDrill === card.id;
-            return (
+    <div className="fixed inset-0 bg-[#050C16] bg-[radial-gradient(ellipse_at_24%_0%,#112C42,transparent_58%)] pt-[78px] pb-24 px-3 sm:px-6 overflow-y-auto overscroll-contain [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-sky-300">
+      <div className="max-w-6xl mx-auto grid grid-cols-1 gap-5">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid gap-0.5">
+            <h1 className="m-0 text-2xl sm:text-3xl font-semibold tracking-tight text-[#F2F9FF]">
+              Risk &amp; compliance
+            </h1>
+            <p className="m-0 text-sm text-[#ACC5D9]">
+              {totals ? "Select a metric or 7-domain slice for details." : "No compliance data to display."}
+            </p>
+          </div>
+          {onOpenApiPanel && (
+            <button
+              type="button"
+              onClick={onOpenApiPanel}
+              className="px-3 py-2 rounded-[9px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Terminal size={14} />
+              <span>Inspect /v1 API &amp; MCP</span>
+            </button>
+          )}
+        </header>
+
+        {onSelectDomain && (
+          <section
+            aria-label="7-Domain regulatory filter"
+            className="rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-3.5 sm:p-4 grid gap-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#90A8BC]">
+                7-Domain Risk Benchmark Filter (URL-Synced · /v1/regulations/search)
+              </span>
+              {selectedDomain && (
+                <button
+                  type="button"
+                  onClick={() => onSelectDomain(undefined)}
+                  className="text-xs font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                >
+                  Clear domain filter
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
               <button
-                key={card.id}
                 type="button"
-                aria-expanded={isOpen}
-                onClick={() => toggleDrill(card.id)}
-                className={`text-left rounded-[10px] border px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                  isOpen
-                    ? "border-[#00F59B] bg-[#00F59B]/12"
-                    : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/55 hover:bg-[#0D1924]"
+                aria-pressed={!selectedDomain}
+                onClick={() => onSelectDomain(undefined)}
+                className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-semibold cursor-pointer transition-colors ${
+                  !selectedDomain
+                    ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                    : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
                 }`}
               >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-medium text-[#90A8BC] truncate">
-                    {card.label}
-                  </div>
-                  <div
-                    className={`mt-0.5 font-mono-code text-lg font-semibold ${card.accentCls}`}
+                All 7 Domains
+              </button>
+              {SCORE_DOMAIN_META.map((dom) => {
+                const active = selectedDomain === dom.id;
+                return (
+                  <button
+                    key={dom.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectDomain(active ? undefined : dom.id)}
+                    className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      active
+                        ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                        : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
+                    }`}
                   >
-                    {card.value}
-                  </div>
+                    <span>{dom.shortLabel}</span>
+                    {dom.wedgeBadge && (
+                      <span className="font-mono-code text-[10px] px-1.5 py-0.2 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/45 text-[#FDE68A]">
+                        {dom.wedgeBadge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedDomain && activeDomainMeta && (
+              <div className="rounded-[10px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2.5 fade-slide-in">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    {activeDomainMeta.fullLabel}
+                  </span>
+                  <span className="font-mono-code text-[11px] text-[#7DD3FC]">
+                    Active: {domainFeed.data?.data.activeRules.length ?? 0} · Isolated Bills: {domainFeed.data?.data.pendingProposals.length ?? 0}
+                  </span>
                 </div>
-                <span className="text-[#90A8BC] shrink-0">
-                  {isOpen ? (
-                    <ChevronDown size={15} className="text-[#00F59B]" />
-                  ) : (
-                    <ChevronRight size={15} />
-                  )}
+                {domainFeed.isPending ? (
+                  <div className="text-xs text-[#90A8BC]">Loading /v1 domain statutes...</div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {(domainFeed.data?.data.activeRules ?? []).slice(0, 6).map((rule) => (
+                      <div
+                        key={rule.docId}
+                        className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/85 p-2.5 grid gap-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                            {rule.title}
+                          </span>
+                          <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                            {rule.jurisdictionId.toUpperCase()}
+                          </span>
+                        </div>
+                        <p className="m-0 text-[11px] text-[#C2D6E6] line-clamp-2">
+                          {rule.excerpt}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                          <span className="font-mono-code text-[#90A8BC]">
+                            {rule.modality} · {rule.perspective}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskRule(
+                                  `Explain ${rule.title} in ${rule.jurisdictionId.toUpperCase()} under ${activeDomainMeta.shortLabel}`
+                                )
+                              }
+                              className="text-[#00F59B] hover:underline font-medium cursor-pointer"
+                            >
+                              Explain
+                            </button>
+                            {rule.sourceUrl && (
+                              <a
+                                href={rule.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[#38BDF8] hover:underline inline-flex items-center gap-0.5"
+                              >
+                                <span>Source</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    {(domainFeed.data?.data.pendingProposals ?? []).slice(0, 2).map((bill) => (
+                      <div
+                        key={bill.docId}
+                        className="rounded-[8px] border border-[#F59E0B]/35 bg-[#3B2609]/45 p-2.5 grid gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#FDE68A]">
+                            {bill.title}
+                          </span>
+                          <span className="font-mono-code text-[10px] text-[#FCD34D] shrink-0">
+                            PENDING BILL
+                          </span>
+                        </div>
+                        <p className="m-0 text-[11px] text-[#FEF3C7]/90 line-clamp-2">
+                          {bill.excerpt}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {(domainFeed.data?.unknownGaps ?? []).map((gap, idx) => (
+                  <div key={idx} className="text-xs text-[#90A8BC]">
+                    {gap}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          {kpiCards.map(({ id, label, value, accentCls, icon: Icon }) => {
+            const isOpen = activeDrill === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={value == null}
+                aria-expanded={isOpen}
+                onClick={() => toggleDrill(id)}
+                className={`group text-left rounded-2xl border p-3 sm:p-4 flex flex-col justify-between gap-3 cursor-pointer transition-colors disabled:cursor-default ${
+                  isOpen
+                    ? "border-sky-300/70 bg-[#14324B]"
+                    : "border-sky-200/15 bg-[#0C1B2C]/90 enabled:hover:border-sky-200/45 enabled:hover:bg-[#11263A]"
+                }`}
+              >
+                <span className="inline-flex gap-2 items-center text-xs sm:text-sm font-medium text-[#C9DEED]">
+                  <Icon aria-hidden size={16} className={`shrink-0 ${accentCls}`} />
+                  {label}
+                </span>
+                <span className="w-full flex items-center justify-between">
+                  <span className="tabular-nums text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+                    {value?.toLocaleString() ?? "—"}
+                  </span>
+                  {value != null && <ChevronDown aria-hidden size={16} className={`text-sky-200 motion-safe:transition-transform ${isOpen ? "rotate-180" : ""}`} />}
                 </span>
               </button>
             );
@@ -355,8 +543,8 @@ export function AnalyticsWorkspace({
         </div>
 
         {/* Interactive Drill-Down Panel for Clicked KPI Card */}
-        {activeDrill !== "none" && (
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-3 fade-slide-in">
+        {totals && activeDrill !== "none" && (
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start fade-slide-in">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {activeDrill === "rules" && (
@@ -371,7 +559,7 @@ export function AnalyticsWorkspace({
                 {activeDrill === "markets" && (
                   <Globe size={15} className="text-[#38BDF8]" />
                 )}
-                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
+                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
                   {activeDrill === "rules"
                     ? `All Active Rules (${analytics?.activeRulesList.length ?? 0})`
                     : activeDrill === "incidents"
@@ -402,11 +590,11 @@ export function AnalyticsWorkspace({
                       <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
                         {rule.title}
                       </span>
-                      <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[5px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                      <span className="font-mono-code text-[11px] px-1.5 py-0.5 rounded-[5px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
                         {rule.code}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#90A8BC]">
                       <span>{rule.jurisdictionName}</span>
                       <div className="flex items-center gap-2.5 shrink-0">
                         <button
@@ -440,7 +628,7 @@ export function AnalyticsWorkspace({
             {activeDrill === "incidents" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-1">
                 {(analytics?.incidents ?? []).length === 0 ? (
-                  <div className="text-xs text-[#90A8BC]">None active</div>
+                  <div className="text-xs text-[#90A8BC]">{totals ? "None active" : "Incident data unavailable"}</div>
                 ) : (
                   (analytics?.incidents ?? []).map((inc) => {
                     const key = `kpi-inc-${inc.id}`;
@@ -472,7 +660,7 @@ export function AnalyticsWorkspace({
             {activeDrill === "upcoming" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[42vh] overflow-y-auto pr-1">
                 {(analytics?.futureOutlook ?? []).length === 0 ? (
-                  <div className="text-xs text-[#90A8BC]">None tracked</div>
+                  <div className="text-xs text-[#90A8BC]">{totals ? "None tracked" : "Legislation data unavailable"}</div>
                 ) : (
                   (analytics?.futureOutlook ?? []).map((f) => {
                     const key = `kpi-up-${f.id}`;
@@ -514,11 +702,11 @@ export function AnalyticsWorkspace({
                       <span className="text-xs font-semibold text-[#EBF4FA] truncate">
                         {loc.name.split(",")[0]}
                       </span>
-                      <span className="font-mono-code text-[10px] text-[#38BDF8] shrink-0">
+                      <span className="font-mono-code text-[11px] text-[#38BDF8] shrink-0">
                         {loc.code}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 font-mono-code text-[10px] text-[#90A8BC]">
+                    <div className="flex items-center gap-2 font-mono-code text-[11px] text-[#90A8BC]">
                       <span>{loc.totalRules} rules</span>
                       <span>{loc.incidentsCount} alerts</span>
                     </div>
@@ -529,18 +717,18 @@ export function AnalyticsWorkspace({
           </section>
         )}
 
-        {/* Regulatory History & Outlook Timeline (2019–2027) */}
+        {/* Regulatory history and outlook */}
         {historyTimeline.length > 0 && (
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <TrendingUp size={15} className="text-[#00F59B]" />
-                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
-                  Regulatory History &amp; Outlook (2019–2027)
+                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
+                  Regulatory history &amp; outlook
                 </h2>
               </div>
 
-              <div className="flex items-center gap-1 rounded-[8px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-0.5">
+              <div className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-0.5">
                 {(
                   [
                     ["cumulative", "Cumulative"],
@@ -553,7 +741,7 @@ export function AnalyticsWorkspace({
                     type="button"
                     aria-pressed={historyMode === id}
                     onClick={() => setHistoryMode(id)}
-                    className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                    className={`px-2.5 py-2 rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
                       historyMode === id
                         ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/45"
                         : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
@@ -565,13 +753,14 @@ export function AnalyticsWorkspace({
               </div>
             </div>
 
-            <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2.5">
+            <div className="h-64 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2.5">
               <ResponsiveContainer width="100%" height="100%">
                 {historyMode === "cumulative" ? (
                   <AreaChart
                     data={historyTimeline}
                     margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
                   >
+                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                     <CartesianGrid
                       stroke="#94C5E8"
                       strokeOpacity={0.12}
@@ -584,7 +773,7 @@ export function AnalyticsWorkspace({
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                       allowDecimals={false}
@@ -622,6 +811,7 @@ export function AnalyticsWorkspace({
                     data={historyTimeline}
                     margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
                   >
+                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                     <CartesianGrid
                       stroke="#94C5E8"
                       strokeOpacity={0.12}
@@ -634,7 +824,7 @@ export function AnalyticsWorkspace({
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                       allowDecimals={false}
@@ -670,6 +860,7 @@ export function AnalyticsWorkspace({
                     data={historyTimeline}
                     margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
                   >
+                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                     <CartesianGrid
                       stroke="#94C5E8"
                       strokeOpacity={0.12}
@@ -682,7 +873,7 @@ export function AnalyticsWorkspace({
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                       allowDecimals={false}
@@ -721,6 +912,7 @@ export function AnalyticsWorkspace({
 
             {/* Clickable Year Selector for Inspecting Exact Historical Milestones */}
             <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-[#ACC5D9] mr-1">Milestones</span>
               {historyTimeline.map((pt) => {
                 const isSel = selectedYear === pt.year;
                 const count = pt.events.length;
@@ -734,7 +926,7 @@ export function AnalyticsWorkspace({
                         prev === pt.year ? null : pt.year
                       )
                     }
-                    className={`px-2.5 py-1 rounded-[7px] border font-mono-code text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    className={`px-2.5 py-2 rounded-[7px] border font-mono-code text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
                       isSel
                         ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
                         : pt.isForecast
@@ -742,8 +934,8 @@ export function AnalyticsWorkspace({
                         : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#BDD0E0] hover:border-[#38BDF8]/55"
                     }`}
                   >
-                    <span>{pt.year}</span>
-                    <span className="text-[10px] opacity-75">({count})</span>
+                    <span>{pt.year}{pt.isForecast ? " forecast" : ""}</span>
+                    <span className="text-[11px] opacity-75">({count})</span>
                   </button>
                 );
               })}
@@ -760,7 +952,7 @@ export function AnalyticsWorkspace({
                   <button
                     type="button"
                     onClick={() => setSelectedYear(null)}
-                    className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                    className="text-xs text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
                   >
                     Close
                   </button>
@@ -780,7 +972,7 @@ export function AnalyticsWorkspace({
                             {ev.title}
                           </span>
                           <span
-                            className={`font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border shrink-0 ${
+                            className={`font-mono-code text-[11px] px-1.5 py-0.5 rounded-[4px] border shrink-0 ${
                               ev.kind === "incident"
                                 ? "border-[#F87171]/45 bg-[#3F1215]/70 text-[#FECACA]"
                                 : ev.kind === "upcoming"
@@ -791,7 +983,7 @@ export function AnalyticsWorkspace({
                             {ev.code}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                        <div className="flex items-center justify-between gap-2 text-xs text-[#90A8BC]">
                           <span className="truncate">
                             {ev.jurisdictionName} ({ev.date})
                           </span>
@@ -832,23 +1024,32 @@ export function AnalyticsWorkspace({
 
         {/* Hub Scorecard + Rules by Region */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
-                Assembly Hub Comparison
+              <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
+                Assembly hub comparison
               </h2>
-              <span className="font-mono-code text-[11px] text-[#00F59B]">
-                {supplyChain?.productCategory ?? "Active product"}
-              </span>
+              {supplyChain?.productCategory && (
+                <span className="text-xs text-sky-200 text-right">{supplyChain.productCategory}</span>
+              )}
             </div>
 
+            {hubChart.length === 0 && (
+              <div className="rounded-xl border border-dashed border-sky-200/20 bg-sky-200/[0.025] px-5 py-9 text-center">
+                <MapPin aria-hidden size={24} className="text-sky-200 mx-auto mb-3" />
+                <p className="m-0 text-sm text-[#C2D6E6]">
+                  {supplyChain ? "No comparable assembly hubs are available for this product." : "Research a product to compare hub scores, duties and transit times."}
+                </p>
+              </div>
+            )}
             {hubChart.length > 0 && (
-              <div className="h-44 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+              <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={hubChart}
                     margin={{ top: 8, right: 12, left: -20, bottom: 0 }}
                   >
+                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
                     <CartesianGrid
                       stroke="#94C5E8"
                       strokeOpacity={0.12}
@@ -862,7 +1063,7 @@ export function AnalyticsWorkspace({
                     />
                     <YAxis
                       domain={[0, 100]}
-                      tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
                     />
@@ -926,10 +1127,10 @@ export function AnalyticsWorkspace({
             </div>
           </section>
 
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-3 content-start">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
-                Global Regulatory Density
+              <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
+                Regulatory coverage
               </h2>
               {(selectedRegion || selectedCategory || densityView !== "none") && (
                 <button
@@ -939,87 +1140,36 @@ export function AnalyticsWorkspace({
                     setSelectedCategory(null);
                     setDensityView("none");
                   }}
-                  className="text-[11px] font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                  className="text-xs font-medium text-[#38BDF8] hover:underline cursor-pointer"
                 >
                   Clear filter
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                aria-pressed={densityView === "rules"}
-                onClick={() =>
-                  setDensityView((prev) =>
-                    prev === "rules" && !selectedRegion && !selectedCategory
-                      ? "none"
-                      : "rules"
-                  )
-                }
-                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
-                  densityView === "rules"
-                    ? "border-[#00F59B]/60 bg-[#00F59B]/10"
-                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
-                }`}
-              >
-                <MetricGauge
-                  value={totals.activeRules}
-                  max={Math.max(30, totals.activeRules)}
-                  label="Active rules"
-                  tone="accent"
-                  size={84}
-                />
-              </button>
-              <button
-                type="button"
-                aria-pressed={densityView === "incidents"}
-                onClick={() =>
-                  setDensityView((prev) =>
-                    prev === "incidents" ? "none" : "incidents"
-                  )
-                }
-                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
-                  densityView === "incidents"
-                    ? "border-[#F87171]/60 bg-[#3F1215]/45"
-                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
-                }`}
-              >
-                <MetricGauge
-                  value={totals.incidents}
-                  max={Math.max(10, totals.incidents)}
-                  label="Live recalls"
-                  tone="danger"
-                  size={84}
-                />
-              </button>
-              <button
-                type="button"
-                aria-pressed={densityView === "upcoming"}
-                onClick={() =>
-                  setDensityView((prev) =>
-                    prev === "upcoming" ? "none" : "upcoming"
-                  )
-                }
-                className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
-                  densityView === "upcoming"
-                    ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
-                    : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
-                }`}
-              >
-                <MetricGauge
-                  value={totals.upcoming}
-                  max={Math.max(10, totals.upcoming)}
-                  label="Upcoming"
-                  tone="warn"
-                  size={84}
-                />
-              </button>
-            </div>
+            {totals ? (
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-sky-200/10 bg-[#050D17] p-1">
+                {kpiCards.map(({ id, label, value, accentCls }) => {
+                  if (id === "markets") return null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={densityView === id}
+                      onClick={() => setDensityView((previous) => previous === id ? "none" : id)}
+                      className="cursor-pointer rounded-lg py-2 px-1 text-xs text-[#BCD3E6] hover:bg-white/5 aria-pressed:bg-sky-200/15 aria-pressed:text-white"
+                    >
+                      {label}
+                      <span className={`block text-lg font-semibold tabular-nums ${accentCls}`}>{value}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : <p className="m-0 text-sm text-[#ACC5D9]">Coverage data unavailable</p>}
 
             {regionChart.length > 0 && (
               <div className="grid gap-2">
-                <div className="h-44 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+                <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={regionChart}
@@ -1037,7 +1187,7 @@ export function AnalyticsWorkspace({
                         tickLine={false}
                       />
                       <YAxis
-                        tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                        tick={{ fill: "#9CB4C9", fontSize: 11 }}
                         axisLine={false}
                         tickLine={false}
                         allowDecimals={false}
@@ -1068,13 +1218,13 @@ export function AnalyticsWorkspace({
                           setDensityView("rules");
                         }}
                       >
-                        {regionChart.map((entry, idx) => {
+                        {regionChart.map((entry) => {
                           const active =
                             !selectedRegion || selectedRegion === entry.region;
                           return (
                             <Cell
                               key={entry.region}
-                              fill={idx % 2 === 0 ? ORBIT_CYAN : ORBIT_ACCENT}
+                              fill={selectedRegion === entry.region ? ORBIT_ACCENT : ORBIT_CYAN}
                               fillOpacity={active ? 1 : 0.28}
                             />
                           );
@@ -1098,14 +1248,14 @@ export function AnalyticsWorkspace({
                           );
                           setDensityView("rules");
                         }}
-                        className={`px-2.5 py-1.5 rounded-[7px] border text-[11px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                        className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                           isSel
                             ? "border-[#38BDF8] bg-[#38BDF8]/16 text-[#BAE6FD]"
                             : "border-[#94C5E8]/16 bg-[#0D1924]/70 text-[#C2D6E6] hover:border-[#38BDF8]/45"
                         }`}
                       >
                         <span className="truncate">{entry.region}</span>
-                        <span className="font-mono-code text-[10px] opacity-80">
+                        <span className="font-mono-code text-[11px] opacity-80">
                           {entry.rules}
                         </span>
                       </button>
@@ -1136,7 +1286,7 @@ export function AnalyticsWorkspace({
                           : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
                       }`}
                     >
-                      <div className="text-[11px] text-[#90A8BC] truncate">
+                      <div className="text-xs text-[#A8C0D3]">
                         {c.category}
                       </div>
                       <div
@@ -1152,7 +1302,7 @@ export function AnalyticsWorkspace({
               </div>
             )}
 
-            {/* Inline Live Drill-Down Inside Global Regulatory Density */}
+            {/* Inline Live Drill-Down Inside Regulatory coverage */}
             {densityView !== "none" && (
               <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2 fade-slide-in">
                 <div className="flex items-center justify-between gap-2">
@@ -1170,7 +1320,7 @@ export function AnalyticsWorkspace({
                   <button
                     type="button"
                     onClick={() => setDensityView("none")}
-                    className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                    className="text-xs text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
                   >
                     Hide
                   </button>
@@ -1190,11 +1340,11 @@ export function AnalyticsWorkspace({
                             <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
                               {rule.title}
                             </span>
-                            <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                            <span className="font-mono-code text-[11px] px-1.5 py-0.5 rounded-[4px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
                               {rule.code}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#90A8BC]">
+                          <div className="flex items-center justify-between gap-2 text-xs text-[#90A8BC]">
                             <span className="truncate">
                               {rule.jurisdictionName}
                             </span>
@@ -1246,7 +1396,7 @@ export function AnalyticsWorkspace({
                 {densityView === "incidents" && (
                   <div className="grid gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {(analytics?.incidents ?? []).length === 0 ? (
-                      <div className="text-xs text-[#90A8BC]">None active</div>
+                      <div className="text-xs text-[#90A8BC]">{totals ? "None active" : "Incident data unavailable"}</div>
                     ) : (
                       (analytics?.incidents ?? []).map((inc) => {
                         const key = `den-inc-${inc.id}`;
@@ -1278,7 +1428,7 @@ export function AnalyticsWorkspace({
                 {densityView === "upcoming" && (
                   <div className="grid gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                     {(analytics?.futureOutlook ?? []).length === 0 ? (
-                      <div className="text-xs text-[#90A8BC]">None tracked</div>
+                      <div className="text-xs text-[#90A8BC]">{totals ? "None tracked" : "Legislation data unavailable"}</div>
                     ) : (
                       (analytics?.futureOutlook ?? []).map((f) => {
                         const key = `den-up-${f.id}`;
@@ -1313,15 +1463,15 @@ export function AnalyticsWorkspace({
 
         {/* Saved Research Activity Timeline */}
         {activityHistory.length > 0 && (
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-3">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <History size={15} className="text-[#38BDF8]" />
-                <h2 className="text-sm font-semibold text-[#EBF4FA] m-0">
-                  Your Saved Research Activity
+                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
+                  Saved research activity
                 </h2>
               </div>
-              <span className="font-mono-code text-[11px] text-[#90A8BC]">
+              <span className="font-mono-code text-xs text-[#90A8BC]">
                 {activityHistory.reduce((acc, d) => acc + d.guides, 0)} saved guides
               </span>
             </div>
@@ -1343,7 +1493,7 @@ export function AnalyticsWorkspace({
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fill: "#7C8E9E", fontSize: 10 }}
+                    tick={{ fill: "#9CB4C9", fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
                     allowDecimals={false}
@@ -1371,13 +1521,13 @@ export function AnalyticsWorkspace({
 
         {/* Live Incidents & Upcoming Bills Feeds */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-2.5 content-start">
-            <h3 className="text-sm font-semibold text-[#EBF4FA] m-0 flex items-center gap-2">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+            <h3 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
               <AlertTriangle size={14} className="text-[#F87171]" />
-              <span>Live Safety Incidents</span>
+              <span>Safety incidents</span>
             </h3>
             {(analytics?.incidents ?? []).length === 0 ? (
-              <div className="text-xs text-[#90A8BC]">None active</div>
+              <div className="text-xs text-[#90A8BC]">{totals ? "None active" : "Incident data unavailable"}</div>
             ) : (
               (analytics?.incidents ?? []).slice(0, 6).map((inc) => {
                 const key = `feed-inc-${inc.id}`;
@@ -1405,13 +1555,13 @@ export function AnalyticsWorkspace({
             )}
           </section>
 
-          <section className="rounded-[12px] spatial-glass p-4 grid gap-2.5 content-start">
-            <h3 className="text-sm font-semibold text-[#EBF4FA] m-0 flex items-center gap-2">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+            <h3 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
               <CalendarClock size={14} className="text-[#F59E0B]" />
-              <span>Upcoming Legislation &amp; Outlook</span>
+              <span>Upcoming legislation &amp; outlook</span>
             </h3>
             {(analytics?.futureOutlook ?? []).length === 0 ? (
-              <div className="text-xs text-[#90A8BC]">None tracked</div>
+              <div className="text-xs text-[#90A8BC]">{totals ? "None tracked" : "Legislation data unavailable"}</div>
             ) : (
               (analytics?.futureOutlook ?? []).slice(0, 6).map((f) => {
                 const key = `feed-up-${f.id}`;
@@ -1441,38 +1591,37 @@ export function AnalyticsWorkspace({
         </div>
       </div>
 
-      {/* Cleanly Printed Official Open-Data Source Reader Modal */}
-      {readerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Official Source Reader"
-          onClick={() => setReaderOpen(false)}
-          className="fixed inset-0 z-50 bg-[#04080B]/78 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center fade-slide-in"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[84vh] rounded-[12px] spatial-glass shadow-[0_32px_90px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
+      <Dialog.Root open={readerKey !== null} onOpenChange={(open) => { if (!open) setReaderKey(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[150] bg-[#04080B]/80 backdrop-blur-sm" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            onKeyDown={(event) => event.stopPropagation()}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              readerTrigger.current?.focus();
+            }}
+            className="fixed z-[151] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] max-w-3xl max-h-[84dvh] rounded-2xl border border-sky-200/20 bg-[#091625] shadow-2xl flex flex-col overflow-hidden"
           >
-            <header className="px-4 py-3 border-b border-[#94C5E8]/16 bg-[#081118]/95 flex items-center justify-between gap-3 shrink-0">
+            <header className="px-4 py-3 border-b border-[#94C5E8]/16 bg-[#081118]/95 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/35 bg-[#00F59B]/12 text-[#00F59B] flex items-center justify-center shrink-0">
                   <BookOpen size={15} />
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
+                  <Dialog.Title className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
                     {readerData?.feedTitle ?? "Official Source Feed"}
-                  </h2>
-                  <span className="text-[11px] text-[#90A8BC]">
-                    Live formatted official notices
+                  </Dialog.Title>
+                  <span className="text-xs text-[#90A8BC]">
+                    Official notices
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {readerData?.portalUrl && (
+                {portalUrl && (
                   <a
-                    href={readerData.portalUrl}
+                    href={portalUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="h-8 px-2.5 rounded-[7px] border border-[#38BDF8]/40 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1"
@@ -1483,7 +1632,7 @@ export function AnalyticsWorkspace({
                 )}
                 <button
                   type="button"
-                  onClick={() => setReaderOpen(false)}
+                  onClick={() => setReaderKey(null)}
                   className="h-8 px-2.5 rounded-[7px] border border-[#94C5E8]/24 bg-[#0D1924] text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/50 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <X size={13} />
@@ -1493,7 +1642,7 @@ export function AnalyticsWorkspace({
             </header>
 
             <div className="flex-1 overflow-y-auto p-4 grid gap-3 content-start">
-              {readerLoading ? (
+              {feed.isPending ? (
                 <div className="py-10 grid place-items-center gap-2.5">
                   <div className="h-1.5 w-48 rounded-full bg-[#0D1924] border border-[#94C5E8]/18 overflow-hidden">
                     <div className="h-full w-2/3 rounded-full bg-[#00F59B] animate-pulse" />
@@ -1502,7 +1651,11 @@ export function AnalyticsWorkspace({
                 </div>
               ) : (readerData?.items ?? []).length === 0 ? (
                 <div className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/70 p-4 text-xs text-[#90A8BC]">
-                  Feed unavailable
+                  {feed.isError ? (
+                    <button type="button" className="cursor-pointer text-sky-200 underline underline-offset-4" onClick={() => void feed.refetch()}>
+                      Feed unavailable. Try again
+                    </button>
+                  ) : "No notices available"}
                 </div>
               ) : (
                 (readerData?.items ?? []).map((doc) => (
@@ -1512,14 +1665,14 @@ export function AnalyticsWorkspace({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono-code text-[10px] font-semibold px-2 py-0.5 rounded-[5px] border border-[#00F59B]/40 bg-[#00F59B]/12 text-[#00F59B]">
+                        <span className="font-mono-code text-[11px] font-semibold px-2 py-0.5 rounded-[5px] border border-[#00F59B]/40 bg-[#00F59B]/12 text-[#00F59B]">
                           {doc.docType}
                         </span>
-                        <span className="font-mono-code text-[11px] text-[#90A8BC]">
+                        <span className="font-mono-code text-xs text-[#90A8BC]">
                           {doc.publishedDate}
                         </span>
                       </div>
-                      <span className="text-[11px] font-medium text-[#7DD3FC]">
+                      <span className="text-xs font-medium text-[#7DD3FC]">
                         {doc.agency}
                       </span>
                     </div>
@@ -1539,7 +1692,7 @@ export function AnalyticsWorkspace({
                         href={doc.webUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="px-2.5 py-1.5 rounded-[7px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                        className="px-2.5 py-1.5 rounded-[7px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1"
                       >
                         <span>Official page</span>
                         <ExternalLink size={11} />
@@ -1549,7 +1702,7 @@ export function AnalyticsWorkspace({
                           href={doc.pdfUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="px-2.5 py-1.5 rounded-[7px] border border-[#94C5E8]/25 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-[7px] border border-[#94C5E8]/25 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1"
                         >
                           <FileText size={11} />
                           <span>Official PDF</span>
@@ -1558,12 +1711,12 @@ export function AnalyticsWorkspace({
                       <button
                         type="button"
                         onClick={() => {
-                          setReaderOpen(false);
+                          setReaderKey(null);
                           onAskRule(
                             `Explain "${doc.title}" (${doc.agency}, ${doc.publishedDate}) in plain English and how it affects my products.`
                           );
                         }}
-                        className="px-2.5 py-1.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <MessageSquare size={11} />
                         <span>Explain in Chat</span>
@@ -1573,9 +1726,9 @@ export function AnalyticsWorkspace({
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

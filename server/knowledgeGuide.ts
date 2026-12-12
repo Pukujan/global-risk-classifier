@@ -1,11 +1,17 @@
-import { JURISDICTION_ATLAS } from "./catalog.js";
-import { getOctoConfig, octoClient } from "./octoClient.js";
+import { JURISDICTION_ATLAS, resolveJurisdictionChain } from "./catalog.js";
+import { getOctoConfig, octoClient, type OctoClient } from "./octoClient.js";
+import { fetchSourceDocument } from "./prefetchPipeline.js";
+import {
+  buildVerifiedLiveSearchQuery,
+  matchVerifiedOfficialUrl,
+} from "./verifiedPortals.js";
 import type {
   ClarifyingFacts,
   ColdStartSnippet,
   GraphWalkStop,
   MarketAssessmentReport,
   ProductSpec,
+  RagChunkSnippet,
   RouteStop,
   RouteStopRole,
   VisualBlock,
@@ -685,9 +691,10 @@ export function buildVisualKnowledgeResponse(params: {
   reports: MarketAssessmentReport[];
   facts: ClarifyingFacts;
   liveSnippets?: ColdStartSnippet[];
+  ragChunks?: RagChunkSnippet[];
 }): {
   prose: string;
-  visual: VisualBlock;
+  visual?: VisualBlock;
   sources: Array<{ title: string; url: string }>;
   roleStops: VisualStopSummary[];
 } {
@@ -711,6 +718,12 @@ export function buildVisualKnowledgeResponse(params: {
         seenUrls.add(s.url);
         sources.push({ title: s.title, url: s.url });
       }
+    }
+  }
+  for (const chunk of params.ragChunks ?? []) {
+    if (chunk.sourceUrl && !seenUrls.has(chunk.sourceUrl)) {
+      seenUrls.add(chunk.sourceUrl);
+      sources.push({ title: chunk.title, url: chunk.sourceUrl });
     }
   }
   for (const snip of params.liveSnippets ?? []) {
@@ -828,7 +841,7 @@ export function buildVisualKnowledgeResponse(params: {
     };
   }
 
-  // 4. Default: Interactive Route Whiteboard + Calm Role-Aware Prose
+  // Route diagrams are useful for multi-stage flows or explicit visual requests.
   const nodes: VisualWhiteboardNode[] = [];
   const edges: VisualWhiteboardEdge[] = [];
 
@@ -931,11 +944,11 @@ export function buildVisualKnowledgeResponse(params: {
 
   return {
     prose,
-    visual: {
+    visual: nodes.length >= 3 || (nodes.length > 0 && /\b(draw|diagram|sketch|whiteboard|visuali[sz]e|flowchart)\b/i.test(q)) ? {
       type: "whiteboard",
-      title: "Route whiteboard",
+      title: "Route diagram",
       whiteboard: { nodes, edges },
-    },
+    } : undefined,
     sources,
     roleStops,
   };
@@ -950,28 +963,43 @@ function clipSnippet(text: string, maxLen = 260): string {
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
+export interface HydratedColdStartSnippet extends ColdStartSnippet {
+  fullText?: string;
+  jurisdictionId?: string;
+  verifiedOfficial?: boolean;
+}
+
 /**
- * Fast, non-blocking live lookup on official public feeds (Federal Register, CPSC Recalls,
- * and optional TinyFish search) for custom products or unreviewed stops. Never throws.
+ * Speed-2 query-aware live lookup on verified official portals (Federal Register, CPSC Recalls,
+ * and TinyFish official-portal search) driven by the caller's actual `question` + product + stops.
+ * Hydrates full cleaned text on verified official hits for post-response OctoDB write-back. Never throws.
  */
 export async function runColdStartWebLookup(params: {
   products: ProductSpec[];
   roleStops: VisualStopSummary[];
   question?: string;
-}): Promise<ColdStartSnippet[]> {
-  const customProds = params.products.filter((p) => p.type === "custom" && p.name.trim());
-  const unreviewedStops = params.roleStops.filter((s) => s.coverage === "unreviewed");
-  const primaryProduct = customProds[0]?.name.trim() || params.products[0]?.name.trim() || "";
-  if (!primaryProduct && unreviewedStops.length === 0) return [];
+}): Promise<HydratedColdStartSnippet[]> {
+  const stops: RouteStop[] = params.roleStops.map((s) => ({
+    id: s.jurisdictionId,
+    role: s.role,
+  }));
+  const primaryProduct = params.products[0]?.name.trim() || "";
+  const rawQuestion = (params.question ?? "").trim();
+  if (!primaryProduct && !rawQuestion && stops.length === 0) return [];
 
-  const stopPhrase = unreviewedStops[0]?.name.split(",")[0]?.trim() ?? "";
-  const searchTerm =
-    customProds.length > 0
-      ? primaryProduct
-      : [stopPhrase, primaryProduct].filter(Boolean).join(" ");
+  const queryPlan = buildVerifiedLiveSearchQuery({
+    question: rawQuestion,
+    products: params.products,
+    stops,
+    includeSiteFilter: true,
+  });
 
   const US_IDS = new Set(["us", "nyc", "nys", "ca", "tx", "nj"]);
-  const hasUsStop = params.roleStops.some((s) => US_IDS.has(s.jurisdictionId));
+  const hasUsStop =
+    params.roleStops.some((s) => US_IDS.has(s.jurisdictionId)) ||
+    /\b(us|u\.s\.|usa|section\s*(?:232|301)|cpsc|bis|ofac|cfius|coins\s+act|uflpa|fcc)\b/i.test(
+      rawQuestion
+    );
 
   const GENERIC_WORDS = new Set([
     "machinery",
@@ -991,8 +1019,12 @@ export async function runColdStartWebLookup(params: {
     "custom",
     "technology",
     "industrial",
+    "anything",
+    "research",
+    "regulation",
+    "compliance",
   ]);
-  const distinctiveWords = (primaryProduct || "")
+  const distinctiveWords = `${rawQuestion} ${primaryProduct}`
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, " ")
     .split(/\s+/)
@@ -1000,20 +1032,20 @@ export async function runColdStartWebLookup(params: {
   const cpscKeyword = distinctiveWords[0] ?? "";
 
   const isSnippetRelevant = (title: string, snippet: string): boolean => {
-    if (distinctiveWords.length === 0) return false;
+    if (distinctiveWords.length === 0) return true;
     const hay = `${title} ${snippet}`.toLowerCase();
     return distinctiveWords.some((w) => hay.includes(w));
   };
 
   const controller = new AbortController();
-  const outerAbortTimer = setTimeout(() => controller.abort(), 4700);
+  const outerAbortTimer = setTimeout(() => controller.abort(), 5200);
 
-  const fedRegTask = async (): Promise<ColdStartSnippet[]> => {
-    if (!hasUsStop || distinctiveWords.length === 0) return [];
+  const fedRegTask = async (): Promise<HydratedColdStartSnippet[]> => {
+    if (!hasUsStop || !queryPlan.federalRegisterTerm) return [];
     try {
       const url = `https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=${encodeURIComponent(
-        searchTerm
-      )}&per_page=3`;
+        queryPlan.federalRegisterTerm
+      )}&per_page=4`;
       const res = await fetch(url, {
         headers: { "User-Agent": COLD_START_UA, Accept: "application/json" },
         signal: controller.signal,
@@ -1024,32 +1056,34 @@ export async function runColdStartWebLookup(params: {
           title?: string;
           html_url?: string;
           abstract?: string;
+          body_html_url?: string;
           type?: string;
           publication_date?: string;
         }>;
       };
       return (json.results ?? [])
-        .filter(
-          (d) =>
-            d.title &&
-            d.html_url &&
-            isSnippetRelevant(d.title, d.abstract || "")
-        )
+        .filter((d) => d.title && d.html_url && isSnippetRelevant(d.title, d.abstract || ""))
         .slice(0, 2)
-        .map((d) => ({
-          title: `Federal Register · ${d.title}`,
-          url: String(d.html_url),
-          snippet: clipSnippet(
-            [d.type, d.publication_date, d.abstract || d.title].filter(Boolean).join(" — ")
-          ),
-          source: "U.S. Federal Register Open API",
-        }));
+        .map((d) => {
+          const fullBody = [d.type, d.publication_date, d.title, d.abstract]
+            .filter(Boolean)
+            .join(" — ");
+          return {
+            title: `Federal Register · ${d.title}`,
+            url: String(d.html_url),
+            snippet: clipSnippet(fullBody, 380),
+            fullText: fullBody,
+            jurisdictionId: "us",
+            verifiedOfficial: true,
+            source: "U.S. Federal Register Open API",
+          };
+        });
     } catch {
       return [];
     }
   };
 
-  const cpscTask = async (): Promise<ColdStartSnippet[]> => {
+  const cpscTask = async (): Promise<HydratedColdStartSnippet[]> => {
     if (!hasUsStop || !cpscKeyword) return [];
     try {
       const url = `https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=${encodeURIComponent(
@@ -1068,27 +1102,26 @@ export async function runColdStartWebLookup(params: {
       }>;
       if (!Array.isArray(arr)) return [];
       return arr
-        .filter(
-          (r) =>
-            r.Title &&
-            r.URL &&
-            isSnippetRelevant(r.Title, r.Description || "")
-        )
+        .filter((r) => r.Title && r.URL && isSnippetRelevant(r.Title, r.Description || ""))
         .slice(0, 1)
-        .map((r) => ({
-          title: `CPSC Recall Notice · ${r.Title}`,
-          url: String(r.URL),
-          snippet: clipSnippet(
-            [r.RecallDate, r.Description || r.Title].filter(Boolean).join(" — ")
-          ),
-          source: "U.S. CPSC Recalls Open Data",
-        }));
+        .map((r) => {
+          const fullBody = [r.RecallDate, r.Title, r.Description].filter(Boolean).join(" — ");
+          return {
+            title: `CPSC Recall Notice · ${r.Title}`,
+            url: String(r.URL),
+            snippet: clipSnippet(fullBody, 360),
+            fullText: fullBody,
+            jurisdictionId: "us",
+            verifiedOfficial: true,
+            source: "U.S. CPSC Recalls Open Data",
+          };
+        });
     } catch {
       return [];
     }
   };
 
-  const tinyFishTask = async (): Promise<ColdStartSnippet[]> => {
+  const tinyFishTask = async (): Promise<HydratedColdStartSnippet[]> => {
     const cfg = getOctoConfig();
     if (!cfg.vaultItemTinyFish || !(cfg.vaultGrant || cfg.leaseTinyFish)) return [];
     try {
@@ -1101,22 +1134,52 @@ export async function runColdStartWebLookup(params: {
         authHeader: "X-API-Key",
         targetUrl: "https://api.search.tinyfish.ai/v1/search",
         body: {
-          query: `${searchTerm} product safety import compliance official`,
-          limit: 2,
+          query: queryPlan.searchQuery,
+          limit: 4,
         },
         timeoutMs: 4200,
       });
       const hits = res.data?.results ?? res.data?.data ?? [];
       if (!res.ok || hits.length === 0) return [];
-      return hits
+
+      const ranked = hits
         .filter((h) => h.title && h.url)
-        .slice(0, 2)
-        .map((h) => ({
-          title: String(h.title),
-          url: String(h.url),
-          snippet: clipSnippet(h.snippet || String(h.title)),
-          source: "TinyFish Live Search",
-        }));
+        .map((h) => {
+          const urlStr = String(h.url);
+          const check = matchVerifiedOfficialUrl(urlStr);
+          return { hit: h, check };
+        })
+        .sort((a, b) => Number(b.check.verified) - Number(a.check.verified))
+        .slice(0, 3);
+
+      const hydrated: HydratedColdStartSnippet[] = [];
+      for (const [idx, item] of ranked.entries()) {
+        const urlStr = String(item.hit.url);
+        let fullText = String(item.hit.snippet || item.hit.title || "");
+        // Polite full-page fetch on the top verified official portal hit
+        if (idx === 0 && item.check.verified) {
+          try {
+            const doc = await fetchSourceDocument(urlStr);
+            if (doc.ok && doc.text.length > fullText.length) {
+              fullText = doc.text.slice(0, 10_000);
+            }
+          } catch {
+            // Keep search snippet if direct page fetch fails
+          }
+        }
+        hydrated.push({
+          title: String(item.hit.title),
+          url: urlStr,
+          snippet: clipSnippet(fullText || String(item.hit.title), 380),
+          fullText,
+          jurisdictionId: item.check.portal?.jurisdictionId ?? stops[stops.length - 1]?.id ?? "us",
+          verifiedOfficial: item.check.verified,
+          source: item.check.verified
+            ? `Verified Official Portal (${item.check.domain ?? "gov"})`
+            : "TinyFish Live Search",
+        });
+      }
+      return hydrated;
     } catch {
       return [];
     }
@@ -1125,10 +1188,10 @@ export async function runColdStartWebLookup(params: {
   try {
     const lookupPromise = Promise.allSettled([
       tinyFishTask(),
-      cpscTask(),
       fedRegTask(),
+      cpscTask(),
     ]).then((settled) => {
-      const collected: ColdStartSnippet[] = [];
+      const collected: HydratedColdStartSnippet[] = [];
       const seenUrls = new Set<string>();
       for (const item of settled) {
         if (item.status !== "fulfilled") continue;
@@ -1139,11 +1202,14 @@ export async function runColdStartWebLookup(params: {
           }
         }
       }
-      return collected.slice(0, 2);
+      collected.sort(
+        (a, b) => Number(Boolean(b.verifiedOfficial)) - Number(Boolean(a.verifiedOfficial))
+      );
+      return collected.slice(0, 4);
     });
 
-    const timeoutPromise = new Promise<ColdStartSnippet[]>((resolve) =>
-      setTimeout(() => resolve([]), 5000)
+    const timeoutPromise = new Promise<HydratedColdStartSnippet[]>((resolve) =>
+      setTimeout(() => resolve([]), 5500)
     );
 
     return await Promise.race([lookupPromise, timeoutPromise]);
@@ -1151,6 +1217,339 @@ export async function runColdStartWebLookup(params: {
     return [];
   } finally {
     clearTimeout(outerAbortTimer);
+  }
+}
+
+function sanitizeRagSourceUrl(rawUrl: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("federalregister.gov/api/")) {
+    return "https://www.federalregister.gov/documents/search?conditions%5Bterm%5D=lithium-ion+bicycle+battery";
+  }
+  if (lower.includes("saferproducts.gov/restwebservices")) {
+    return "https://www.cpsc.gov/Recalls";
+  }
+  if (lower.includes("legistar.com") || lower.includes("legistar.council.nyc.gov")) {
+    return "https://council.nyc.gov/legislation/";
+  }
+  return trimmed;
+}
+
+function cleanRagPassageText(rawContent: string, title: string): {
+  passage: string;
+  extractedUrl: string | null;
+} {
+  let extractedUrl: string | null = null;
+  const lines = rawContent
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const kept: string[] = [];
+
+  for (const line of lines) {
+    const srcMatch = line.match(/^Source:\s*(https?:\/\/\S+)/i);
+    if (srcMatch) {
+      extractedUrl = sanitizeRagSourceUrl(srcMatch[1]);
+      continue;
+    }
+    if (line.toLowerCase() === title.trim().toLowerCase()) continue;
+    if (/^(Jurisdiction|Kind):\s*/i.test(line)) continue;
+    kept.push(line);
+  }
+
+  return {
+    passage: clipSnippet(kept.join(" "), 420),
+    extractedUrl,
+  };
+}
+
+export function buildRagSearchQuery(params: {
+  question: string;
+  products: ProductSpec[];
+  stops: RouteStop[];
+}): string {
+  const base = params.question.trim();
+  const lower = base.toLowerCase();
+  const extras: string[] = [];
+
+  for (const prod of params.products) {
+    const name = prod.name.trim();
+    if (name && !lower.includes(name.toLowerCase())) {
+      extras.push(name);
+    }
+  }
+
+  for (const stop of params.stops) {
+    const loc = JURISDICTION_ATLAS.find((j) => j.id === stop.id);
+    const shortName = loc?.name.split(",")[0]?.trim() ?? "";
+    if (shortName && !lower.includes(shortName.toLowerCase())) {
+      extras.push(shortName);
+    }
+  }
+
+  return [base, ...extras].filter(Boolean).join(" ").slice(0, 320).trim();
+}
+
+export function filterAndRankRagMatches(params: {
+  matches: Array<Record<string, unknown>>;
+  question: string;
+  products: ProductSpec[];
+  stops: RouteStop[];
+  maxChunks?: number;
+}): RagChunkSnippet[] {
+  const maxChunks = params.maxChunks ?? 4;
+  const queryAndProdText = `${params.question} ${params.products
+    .map((p) => p.name)
+    .join(" ")}`.toLowerCase();
+
+  const wantsBatteryOrBike =
+    isBatteryOrMobility(params.products) ||
+    /\b(e-?bike|bicycle|micromobility|scooter|ul\s*2849|ul\s*2271|un\s*38\.3|ccc|battery|batteries|lithium|charger)\b/.test(
+      queryAndProdText
+    );
+  const wantsSemi =
+    isSemiconductor(params.products) ||
+    /\b(semiconductor|chip|chips|gpu|wafer|asic|fpga|fefta|shtc|eccn|dual-use|compute)\b/.test(
+      queryAndProdText
+    );
+
+  const allowedJurisdictions = new Set<string>();
+  for (const stop of params.stops) {
+    for (const id of resolveJurisdictionChain(stop.id)) {
+      allowedJurisdictions.add(id.toLowerCase());
+    }
+  }
+  if (allowedJurisdictions.has("eu")) {
+    allowedJurisdictions.add("eu");
+  }
+
+  const candidates: Array<RagChunkSnippet & { effectiveRank: number }> = [];
+
+  for (const raw of params.matches) {
+    const rawTitle = String(raw.title ?? "").trim();
+    const rawContent = String(raw.content ?? raw.text ?? "").trim();
+    if (!rawTitle || rawContent.length < 25) continue;
+
+    const lowerTitle = rawTitle.toLowerCase();
+    const lowerContent = rawContent.toLowerCase();
+
+    // Drop health-probe documents, unreviewed placeholder stubs, and bot walls
+    if (
+      lowerTitle === "probe doc" ||
+      lowerTitle.startsWith("probe ") ||
+      lowerTitle.includes("(research preview)") ||
+      lowerContent.includes("unreviewed research preview") ||
+      lowerContent.includes("verify that you're not a robot") ||
+      lowerContent.includes("javascript is disabled")
+    ) {
+      continue;
+    }
+
+    const meta =
+      raw.metadata && typeof raw.metadata === "object"
+        ? (raw.metadata as Record<string, unknown>)
+        : {};
+    const jurisdictionId =
+      typeof meta.jurisdictionId === "string" && meta.jurisdictionId.trim()
+        ? meta.jurisdictionId.trim().toLowerCase()
+        : null;
+    const kind =
+      typeof meta.kind === "string" && meta.kind.trim()
+        ? meta.kind.trim()
+        : null;
+    const perspective =
+      typeof meta.perspective === "string" && meta.perspective.trim()
+        ? meta.perspective.trim()
+        : "policy_owner";
+
+    // Enforce route-jurisdiction hierarchy isolation when active stops exist
+    const inAllowedJurisdiction =
+      !jurisdictionId ||
+      allowedJurisdictions.size === 0 ||
+      allowedJurisdictions.has(jurisdictionId);
+    if (!inAllowedJurisdiction) continue;
+
+    // Enforce zero cross-domain contamination (M9 / M11)
+    const combinedHay = `${lowerTitle} ${lowerContent}`;
+    if (
+      !wantsBatteryOrBike &&
+      /\b(e-?bike|powered bicycle|electric bicycle|micromobility|ul\s*2849|ul\s*2271)\b/.test(
+        combinedHay
+      )
+    ) {
+      continue;
+    }
+    if (
+      !wantsSemi &&
+      /\b(semiconductor|foundry wafer|3a090|4a090|shtc|cowos)\b/.test(combinedHay)
+    ) {
+      continue;
+    }
+
+    const rerankScore =
+      typeof raw.rerankScore === "number" && Number.isFinite(raw.rerankScore)
+        ? raw.rerankScore
+        : null;
+    const similarity =
+      typeof raw.similarity === "number" && Number.isFinite(raw.similarity)
+        ? raw.similarity
+        : null;
+    const lexicalScore =
+      typeof raw.lexicalScore === "number" && Number.isFinite(raw.lexicalScore)
+        ? raw.lexicalScore
+        : null;
+
+    // Cross-encoder rerank & hybrid similarity threshold
+    if (rerankScore !== null) {
+      const strongHybridMatch =
+        (lexicalScore !== null && lexicalScore >= 24) ||
+        (similarity !== null && similarity >= 0.45);
+      if (rerankScore < -2.5 && !(inAllowedJurisdiction && strongHybridMatch && rerankScore > -4.2)) {
+        continue;
+      }
+    } else if ((similarity ?? 0) < 0.34 && (lexicalScore ?? 0) < 18) {
+      continue;
+    }
+
+    const { passage, extractedUrl } = cleanRagPassageText(rawContent, rawTitle);
+    if (!passage) continue;
+
+    const metaUrl =
+      typeof meta.sourceUrl === "string" ? sanitizeRagSourceUrl(meta.sourceUrl) : null;
+    const cleanTitle = rawTitle
+      .replace(/\s*\(Live Snapshot\)/gi, "")
+      .replace(/\s*Open (Data Feed|API)/gi, "")
+      .trim();
+
+    const authorityBonus =
+      perspective === "policy_owner" || perspective === "legal_counsel" ? 0.15 : 0;
+    const baseRank =
+      rerankScore !== null
+        ? rerankScore
+        : (similarity ?? 0) * 4 + ((lexicalScore ?? 0) > 0 ? 0.5 : 0);
+
+    candidates.push({
+      chunkId: String(raw.chunkId ?? raw.id ?? `rag_${candidates.length}`),
+      documentId: String(raw.documentId ?? cleanTitle.toLowerCase()),
+      title: cleanTitle,
+      content: passage,
+      jurisdictionId,
+      kind,
+      perspective,
+      sourceUrl: extractedUrl ?? metaUrl,
+      rerankScore,
+      similarity,
+      lexicalScore,
+      effectiveRank: baseRank + authorityBonus,
+    });
+  }
+
+  candidates.sort((a, b) => b.effectiveRank - a.effectiveRank);
+
+  const deduped: RagChunkSnippet[] = [];
+  const seenDocs = new Set<string>();
+  const seenTitles = new Set<string>();
+
+  for (const item of candidates) {
+    const titleKey = item.title.toLowerCase();
+    if (seenDocs.has(item.documentId) || seenTitles.has(titleKey)) continue;
+    seenDocs.add(item.documentId);
+    seenTitles.add(titleKey);
+    const { effectiveRank: _rank, ...cleanChunk } = item;
+    deduped.push(cleanChunk);
+    if (deduped.length >= maxChunks) break;
+  }
+
+  return deduped;
+}
+
+export function formatRagContextBlock(chunks: RagChunkSnippet[]): string {
+  if (chunks.length === 0) return "";
+  return [
+    "",
+    "[OctoDB Hybrid RAG — Reranked Regulatory Passages]",
+    "Ground statutory specifics in these retrieved OctoDB passages while respecting stop roles ('Made here' vs 'Transit' vs 'Sell here') and treating unreviewed snapshots as advisory context only:",
+    ...chunks.map((c, idx) => {
+      const authorityTag =
+        c.perspective === "policy_owner" || c.perspective === "legal_counsel"
+          ? "Authoritative Policy Rule"
+          : "Live Feed Snapshot — advisory, unreviewed";
+      const scoreTag =
+        c.rerankScore !== null ? `, rerank=${c.rerankScore.toFixed(2)}` : "";
+      const srcTag = c.sourceUrl ? ` (${c.sourceUrl})` : "";
+      return `${idx + 1}. [${authorityTag}${scoreTag}] ${c.title}${srcTag} — ${c.content}`;
+    }),
+  ].join("\n");
+}
+
+export async function retrieveRerankedRagChunks(params: {
+  question: string;
+  products: ProductSpec[];
+  stops: RouteStop[];
+  topK?: number;
+  maxChunks?: number;
+  timeoutMs?: number;
+  client?: Pick<OctoClient, "queryRag" | "hasApiKey">;
+}): Promise<{
+  ragUsed: boolean;
+  reranked: boolean;
+  query: string;
+  chunks: RagChunkSnippet[];
+}> {
+  const client = params.client ?? octoClient;
+  const query = buildRagSearchQuery({
+    question: params.question,
+    products: params.products,
+    stops: params.stops,
+  });
+  if (!query || !client.hasApiKey) {
+    return { ragUsed: false, reranked: false, query, chunks: [] };
+  }
+
+  const timeoutMs = params.timeoutMs ?? 4200;
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ragPromise = client.queryRag(query, {
+      topK: params.topK ?? 8,
+      graph: true,
+      timeoutMs,
+    });
+    const timeoutPromise = new Promise<{
+      ok: false;
+      reranked: false;
+      matches: never[];
+    }>((resolve) => {
+      timeoutHandle = setTimeout(
+        () => resolve({ ok: false, reranked: false, matches: [] }),
+        timeoutMs + 250
+      );
+    });
+
+    const res = await Promise.race([ragPromise, timeoutPromise]);
+    if (!res.ok || !Array.isArray(res.matches) || res.matches.length === 0) {
+      return { ragUsed: false, reranked: Boolean(res.reranked), query, chunks: [] };
+    }
+
+    const chunks = filterAndRankRagMatches({
+      matches: res.matches,
+      question: params.question,
+      products: params.products,
+      stops: params.stops,
+      maxChunks: params.maxChunks ?? 4,
+    });
+
+    return {
+      ragUsed: chunks.length > 0,
+      reranked: Boolean(res.reranked),
+      query,
+      chunks,
+    };
+  } catch {
+    return { ragUsed: false, reranked: false, query, chunks: [] };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
   }
 }
 

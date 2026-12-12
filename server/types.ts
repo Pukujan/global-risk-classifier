@@ -261,6 +261,20 @@ export interface ColdStartSnippet {
   source: string;
 }
 
+export interface RagChunkSnippet {
+  chunkId: string;
+  documentId: string;
+  title: string;
+  content: string;
+  jurisdictionId: string | null;
+  kind: string | null;
+  perspective: string;
+  sourceUrl: string | null;
+  rerankScore: number | null;
+  similarity: number | null;
+  lexicalScore: number | null;
+}
+
 export interface GraphWalkStop {
   id: string;
   name: string;

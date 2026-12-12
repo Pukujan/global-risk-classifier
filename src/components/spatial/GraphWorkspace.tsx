@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { MapPin, MessageSquare, Network } from "lucide-react";
+import { registerTarget } from "../../hands/targets.js";
+import { MapPin, MessageSquare, Network, RotateCcw, Pause, Play, ChevronRight } from "lucide-react";
 import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
@@ -14,7 +15,6 @@ import {
 } from "./hubCatalog.js";
 import {
   Disclosure,
-  MeterBar,
   MetricGauge,
   Readout,
   SpatialPanelHost,
@@ -31,9 +31,9 @@ interface GraphNode {
   originName?: string;
   roleLabel?: string;
   routeRole?: RouteStopRole;
-  score: number;
-  tariffPct: number;
-  riskScore: number;
+  score?: number;
+  tariffPct?: number;
+  risk?: string;
   transitDays?: number;
   note: string;
   pos: THREE.Vector3;
@@ -58,6 +58,9 @@ export function GraphWorkspace({
   externalPanelSide = "left",
   preferredViewMode = null,
   onLocateOrigin,
+  productPicker,
+  loading,
+  onOpenResearch,
   onAskAboutNode,
 }: {
   supplyChain: SupplyChainAnalysis | null;
@@ -77,6 +80,9 @@ export function GraphWorkspace({
   externalPanelSide?: "left" | "right";
   preferredViewMode?: { mode: "3d" | "2d"; seq: number } | null;
   onLocateOrigin: (jurisdictionId: string) => void;
+  loading?: boolean;
+  productPicker?: React.ReactNode;
+  onOpenResearch: () => void;
   onAskAboutNode: (question: string) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +91,13 @@ export function GraphWorkspace({
     null
   );
 
+  const resetView = useRef<(() => void) | null>(null);
+  const [orbiting, setOrbiting] = useState(
+    () => typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+  const orbitingRef = useRef(orbiting);
+  orbitingRef.current = orbiting;
+  const hasNetwork = Boolean(supplyChain?.components.length || routeStops.length || previewStops?.length);
   const [selectedId, setSelectedId] = useState<string>("node-core");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -103,7 +116,7 @@ export function GraphWorkspace({
   }, [preferredViewMode?.seq, preferredViewMode?.mode]);
 
   const pausedRef = useRef(paused);
-  pausedRef.current = paused;
+  pausedRef.current = paused || graphViewMode !== "3d" || !hasNetwork;
   const gyroEnabledRef = useRef(gyroEnabled);
   gyroEnabledRef.current = gyroEnabled;
   const hoveredIdRef = useRef<string | null>(hoveredId);
@@ -137,16 +150,12 @@ export function GraphWorkspace({
     const list: GraphNode[] = [];
     const links: Array<[string, string]> = [];
     const prodName = supplyChain?.productCategory ?? "Product";
-    const bestHub = supplyChain?.hubComparisons[0];
+
 
     list.push({
       id: "node-core",
       label: prodName,
       kind: "core",
-      score: bestHub?.overallScore ?? 82,
-      tariffPct: bestHub?.estimatedTariffPct ?? 11,
-      riskScore: 48,
-      transitDays: bestHub?.transitDaysToUs ?? 21,
       note: supplyChain?.recommendedSummary ?? "Central product supply network",
       pos: new THREE.Vector3(0, 0, 0),
       color: "#EBF4FA",
@@ -162,14 +171,11 @@ export function GraphWorkspace({
       const angle = (i / Math.max(1, comps.length)) * Math.PI * 2;
       const override = hubOverrides[c.id];
       const highCount = c.rawMaterials.filter((m) => m.riskLevel === "high").length;
-      const risk = Math.round(
-        (highCount / Math.max(1, c.rawMaterials.length)) * 100
-      );
       const originId = override ? override.hubId : c.primaryOriginId;
       const originName = override ? `${override.hubName} (Live)` : c.whereToSource;
       const tariff = override
         ? override.tariffPct
-        : c.primaryTariffPct ?? (c.primaryOriginId === "cn" ? 25 : 8);
+        : c.primaryTariffPct;
 
       list.push({
         id: c.id,
@@ -177,9 +183,8 @@ export function GraphWorkspace({
         kind: "component",
         originId,
         originName,
-        score: Math.max(40, 100 - Math.round(risk * 0.4)),
+        risk: c.rawMaterials.length ? `${highCount} of ${c.rawMaterials.length} high risk` : undefined,
         tariffPct: tariff,
-        riskScore: risk,
         transitDays: override ? override.transitDays : c.primaryTransitDays,
         note: override
           ? `${override.hubName}: ${override.note}`
@@ -197,24 +202,20 @@ export function GraphWorkspace({
         c.rawMaterials.slice(0, 2).forEach((m, mIdx) => {
           const mAngle = angle + (mIdx === 0 ? -0.42 : 0.42);
           const mId = `${c.id}-m-${mIdx}`;
-          const rVal =
-            m.riskLevel === "high" ? 86 : m.riskLevel === "medium" ? 54 : 24;
           list.push({
             id: mId,
             label: m.name,
             kind: "material",
             originId: m.originId,
             originName: m.origin,
-            score: 100 - rVal,
-            tariffPct: m.originId === "cn" ? 25 : 5,
-            riskScore: rVal,
+            risk: m.riskLevel,
             note: `Raw input sourced primarily from ${m.origin} (${m.riskLevel} concentration risk).`,
             pos: new THREE.Vector3(
               Math.cos(mAngle) * 3.85,
               mIdx === 0 ? 1.45 : 0.2,
               Math.sin(mAngle) * 3.85
             ),
-            color: m.riskLevel === "high" ? "#F87171" : "#F59E0B",
+            color: m.riskLevel === "high" ? "#FB7185" : m.riskLevel === "medium" ? "#FBBF24" : "#5EEAD4",
           });
           links.push([c.id, mId]);
         });
@@ -256,9 +257,8 @@ export function GraphWorkspace({
           originName: loc?.name ?? shortName,
           roleLabel,
           routeRole: stop.role,
-          score: hub?.overallScore ?? (stop.role === "sell" ? 80 : 78),
-          tariffPct: hub?.estimatedTariffPct ?? (stop.id === "cn" ? 25 : 8),
-          riskScore: hub ? 100 - hub.regulatoryEase : 35,
+          score: hub?.overallScore,
+          tariffPct: hub?.estimatedTariffPct,
           transitDays: hub?.transitDaysToUs,
           note:
             hub?.tradeoff ??
@@ -302,10 +302,11 @@ export function GraphWorkspace({
   adjacencyRef.current = adjacencyMap;
 
   useEffect(() => {
+    if (!hasNetwork) setInspectorOpen(false);
     if (!nodes.some((n) => n.id === selectedId)) {
       setSelectedId("node-core");
     }
-  }, [nodes, selectedId]);
+  }, [nodes, selectedId, hasNetwork]);
 
   const activeNode =
     nodes.find((n) => n.id === selectedId) ?? nodes[0] ?? null;
@@ -341,7 +342,7 @@ export function GraphWorkspace({
 
   useEffect(() => {
     const container = mountRef.current;
-    if (!container) return;
+    if (!container || !hasNetwork) return;
 
     const width = Math.max(300, container.clientWidth || 760);
     const height = Math.max(260, container.clientHeight || 560);
@@ -371,13 +372,19 @@ export function GraphWorkspace({
       string,
       { mesh: THREE.Mesh; halo: THREE.Mesh; hit: THREE.Mesh; basePos: THREE.Vector3 }
     >();
-    const byNodeId = new Map(nodes.map((n) => [n.id, n]));
+    scene.add(new THREE.HemisphereLight("#C6EBFF", "#162F50", 1.45));
+    const key = new THREE.DirectionalLight("#F0FAFF", 2.5);
+    key.position.set(-4, 6, 4);
+    const rim = new THREE.DirectionalLight("#80DFFF", 3.2);
+    rim.position.set(4, 2, -3);
+    scene.add(key, rim);
 
-    for (const [r, y] of [
-      [2.25, 0.65],
-      [3.85, 0.8],
-      [2.95, -1.65],
-    ]) {
+    for (const [r, y, kind] of [
+      [2.25, 0.65, "component"],
+      [3.85, 0.8, "material"],
+      [2.95, -1.65, "route"],
+    ] as const) {
+      if (!nodes.some(n => n.kind === kind || (kind === "route" && n.kind === "preview"))) continue;
       const rg = new THREE.TorusGeometry(r, 0.013, 6, 88);
       const rm = new THREE.MeshBasicMaterial({
         color: y < 0 ? "#00F59B" : "#38BDF8",
@@ -402,10 +409,16 @@ export function GraphWorkspace({
             node.kind === "preview"
           ? 0.27
           : 0.18;
-      const geo = new THREE.IcosahedronGeometry(radius, 1);
-      const mat = new THREE.MeshBasicMaterial({
+      const geo = node.kind === "material"
+        ? new THREE.OctahedronGeometry(radius * 1.2)
+        : new THREE.IcosahedronGeometry(radius, node.kind === "component" ? 1 : 3);
+      const mat = new THREE.MeshStandardMaterial({
         color: node.color,
-        wireframe: node.kind === "core",
+        emissive: node.color,
+        emissiveIntensity: 0.12,
+        roughness: 0.32,
+        metalness: 0.25,
+        flatShading: node.kind === "component" || node.kind === "material",
         transparent: true,
         opacity: 0.92,
       });
@@ -427,6 +440,7 @@ export function GraphWorkspace({
       hit.position.copy(node.pos);
       hit.userData.nodeId = node.id;
       hitMeshes.push(hit);
+      hit.visible = false;
       root.add(hit);
 
       const ringGeo = new THREE.TorusGeometry(radius * 1.5, 0.018, 6, 28);
@@ -456,10 +470,17 @@ export function GraphWorkspace({
       "position",
       new THREE.BufferAttribute(linePositions, 3)
     );
+    const edgeColors = new THREE.BufferAttribute(new Float32Array(edges.length * 6), 3);
+    lineGeo.setAttribute("color", edgeColors);
+    const link = new THREE.Color("#87CAFF");
+    const activeLink = new THREE.Color("#5FFFD0");
+    const dimLink = new THREE.Color("#32475A");
+    let lastFocus: string | null | undefined;
     const lineMat = new THREE.LineBasicMaterial({
-      color: "#38BDF8",
+      vertexColors: true,
       transparent: true,
-      opacity: 0.34,
+      depthWrite: false,
+      opacity: 0.54,
     });
     geos.push(lineGeo);
     mats.push(lineMat);
@@ -486,7 +507,12 @@ export function GraphWorkspace({
     let targetPanY = 0;
     let ringSpread = 1.0;
     let targetRingSpread = 1.0;
-    let camZ = 9.6;
+    const fitDistance = () => Math.max(9.6, 11.2 / camera.aspect);
+    let camZ = fitDistance();
+    camera.position.z = camZ;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onMotionChange = () => setOrbiting(!motion.matches);
+    motion.addEventListener("change", onMotionChange);
 
     const pickNode = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -535,7 +561,7 @@ export function GraphWorkspace({
         }
         prevX = e.clientX;
         prevY = e.clientY;
-      } else {
+      } else if (e.target === renderer.domElement && !pausedRef.current) {
         const hit = pickNode(e.clientX, e.clientY);
         renderer.domElement.style.cursor = hit ? "pointer" : "grab";
         if (hoveredIdRef.current !== hit) {
@@ -544,17 +570,15 @@ export function GraphWorkspace({
       }
     };
 
+    const inspectNode = (hit: string | null) => {
+      if (hit) setSelectedId(hit);
+      setInspectorFullscreenDefault(false);
+      setInspectorOpen(!!hit);
+    };
+
     const onUp = (e: PointerEvent) => {
       if (dragMode !== "none" && moved < 6) {
-        const hit = pickNode(e.clientX, e.clientY);
-        if (hit) {
-          setSelectedId(hit);
-          setInspectorFullscreenDefault(false);
-          setInspectorOpen(true);
-        } else {
-          setInspectorFullscreenDefault(false);
-          setInspectorOpen(false);
-        }
+        inspectNode(pickNode(e.clientX, e.clientY));
       }
       dragMode = "none";
     };
@@ -568,7 +592,7 @@ export function GraphWorkspace({
       targetPanX = 0;
       targetPanY = 0;
       targetRingSpread = 1.0;
-      camZ = 9.6;
+      camZ = fitDistance();
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -591,11 +615,48 @@ export function GraphWorkspace({
         targetPanX = Math.max(-3.6, Math.min(3.6, targetPanX - e.deltaX * 0.005));
         targetPanY = Math.max(-2.6, Math.min(2.6, targetPanY + e.deltaY * 0.005));
       } else {
-        camZ = Math.max(4.4, Math.min(15.2, camZ + e.deltaY * 0.0055));
+        camZ = Math.max(4.4, Math.min(fitDistance() * 1.8, camZ + e.deltaY * 0.0055));
       }
     };
 
+    resetView.current = onDoubleClick;
     const dom = renderer.domElement;
+    let heldNode: GraphNode | undefined;
+    const unregister = registerTarget({
+      id: "graph",
+      label: "Supply network",
+      hit(x, y, element) {
+        if (element !== dom || pausedRef.current || dragMode !== "none") return false;
+        const id = pickNode(x, y);
+        heldNode = nodes.find(n => n.id === id);
+        setOrbiting(false);
+        velX = velY = 0;
+        return true;
+      },
+      getPart: () => heldNode?.kind === "component" ? heldNode.id : null,
+      tap() { if (!pausedRef.current) inspectNode(heldNode?.id ?? null); },
+      reset() { if (!pausedRef.current) onDoubleClick(); },
+      move({ dx, dy, scale, angle, depth, hands }) {
+        if (pausedRef.current || dragMode !== "none") return;
+        const clamp = THREE.MathUtils.clamp;
+        camZ = clamp(camZ * Math.exp(-depth), 4.4, fitDistance() * 1.8);
+        if (hands === 2) {
+          targetPanX = clamp(targetPanX + dx * 0.008, -3.6, 3.6);
+          targetPanY = clamp(targetPanY - dy * 0.008, -2.6, 2.6);
+          rotZ = clamp(rotZ - angle, -1.1, 1.1);
+          targetRingSpread = clamp(targetRingSpread * scale, 0.72, 1.88);
+        } else {
+          rotY += dx * 0.009;
+          rotX = clamp(rotX + dy * 0.008, -1.05, 1.05);
+        }
+      },
+    });
+    dom.style.touchAction = "none";
+    dom.style.cursor = "grab";
+    const clearHover = () => setHoveredId(null);
+    const onCancel = () => { dragMode = "none"; clearHover(); };
+    dom.addEventListener("pointerleave", clearHover);
+    dom.addEventListener("pointercancel", onCancel);
     dom.addEventListener("pointerdown", onDown);
     dom.addEventListener("dblclick", onDoubleClick);
     dom.addEventListener("contextmenu", onContextMenu);
@@ -606,10 +667,18 @@ export function GraphWorkspace({
     let raf = 0;
     const worldPos = new THREE.Vector3();
 
+    const labels = new Map(
+      Array.from(labelsLayerRef.current?.querySelectorAll<HTMLButtonElement>("[data-graph-label]") ?? [])
+        .map(el => [el.dataset.graphLabel!, el] as const)
+    );
+    const labelOrder = [...nodes];
     const animate = () => {
       if (!pausedRef.current && !document.hidden) {
+        const focusId = dropTargetRef.current || selectedIdRef.current || hoveredIdRef.current;
         if (dragMode === "none") {
-          rotY += 0.002 + velY;
+          if (motion.matches || focusId || hoveredIdRef.current) velX = velY = 0;
+          if (orbitingRef.current && !focusId && !hoveredIdRef.current) rotY += 0.0013;
+          rotY += velY;
           rotX = Math.max(-1.05, Math.min(1.05, rotX + velX));
           velY *= 0.92;
           velX *= 0.92;
@@ -636,10 +705,6 @@ export function GraphWorkspace({
           r.mesh.scale.set(ringSpread, ringSpread, 1);
         }
 
-        const focusId =
-          dropTargetRef.current ||
-          hoveredIdRef.current ||
-          selectedIdRef.current;
         const focusNeighbors = focusId
           ? adjacencyRef.current.get(focusId) ?? new Set<string>()
           : null;
@@ -659,11 +724,26 @@ export function GraphWorkspace({
           objs.mesh.scale.setScalar(
             objs.mesh.scale.x + (targetScale - objs.mesh.scale.x) * 0.14
           );
-          (objs.mesh.material as THREE.MeshBasicMaterial).opacity =
+          const surface = objs.mesh.material as THREE.MeshStandardMaterial;
+          surface.emissiveIntensity = isFocus || isDrop ? 0.5 : 0.12;
+          surface.opacity =
             !focusId || isFocus || isNeighbor || isDrop ? 0.95 : 0.34;
-          objs.halo.rotation.z += isFocus || isDrop ? 0.032 : 0.008;
+          objs.halo.visible = isFocus || isDrop || isNeighbor || id === "node-core";
           (objs.halo.material as THREE.MeshBasicMaterial).opacity =
             isDrop || isFocus ? 0.95 : isNeighbor ? 0.55 : 0.22;
+        }
+
+        if (focusId !== lastFocus) {
+          lastFocus = focusId;
+          edges.forEach(([a, b], i) => {
+            const color = !focusId ? link : a === focusId || b === focusId ? activeLink : dimLink;
+            color.toArray(edgeColors.array, i * 6);
+            color.toArray(edgeColors.array, i * 6 + 3);
+          });
+          edgeColors.needsUpdate = true;
+          const priority = (n: GraphNode) => n.id === focusId ? 0 : n.kind === "core" ? 1 :
+            n.kind === "route" || n.kind === "preview" ? 2 : n.kind === "component" ? 3 : 4;
+          labelOrder.sort((a, b) => priority(a) - priority(b));
         }
 
         // Update edge coordinates live as rings expand/compress
@@ -691,29 +771,25 @@ export function GraphWorkspace({
         if (layer) {
           const w = container.clientWidth;
           const h = container.clientHeight;
-          for (const node of nodes) {
-            const el = layer.querySelector(
-              `[data-graph-label="${node.id}"]`
-            ) as HTMLElement | null;
+          const occupied: {x: number; y: number; half: number}[] = [];
+          for (const node of labelOrder) {
+            const el = labels.get(node.id);
             if (!el) continue;
             const obj = nodeMeshes.get(node.id)?.mesh;
             if (!obj) continue;
             obj.getWorldPosition(worldPos);
             worldPos.project(camera);
             const x = (worldPos.x * 0.5 + 0.5) * w;
-            const y = (-worldPos.y * 0.5 + 0.5) * h;
-            const inFrame =
-              worldPos.z < 1 && x > 14 && x < w - 14 && y > 18 && y < h - 18;
-
-            const shouldShow =
-              inFrame &&
-              (focusId
-                ? node.id === focusId || Boolean(focusNeighbors?.has(node.id))
-                : node.kind === "core" ||
-                  node.kind === "route" ||
-                  node.kind === "preview" ||
-                  ringSpread > 1.38);
-
+            const y = (-worldPos.y * 0.5 + 0.5) * h + container.offsetTop;
+            const half = el.offsetWidth / 2 + 4;
+            const inFrame = worldPos.z < 1 && worldPos.z > -1 &&
+              x > half && x < w - half && y > container.offsetTop + 50 && y < container.offsetTop + h;
+            const shouldShow = inFrame &&
+              (focusId ? node.id === focusId || Boolean(focusNeighbors?.has(node.id))
+                : node.kind !== "material" || ringSpread > 1.38) &&
+              !occupied.some(box => Math.abs(x - box.x) < half + box.half && Math.abs(y - box.y) < 34);
+            if (shouldShow) occupied.push({x, y, half});
+            el.tabIndex = shouldShow ? 0 : -1;
             el.style.opacity = shouldShow
               ? node.id === focusId
                 ? "1"
@@ -737,13 +813,20 @@ export function GraphWorkspace({
       if (!e || e.contentRect.width < 40 || e.contentRect.height < 40) return;
       const w = Math.round(e.contentRect.width);
       const h = Math.round(e.contentRect.height);
+      const zoomRatio = camZ / fitDistance();
       camera.aspect = w / h;
+      camZ = Math.max(4.4, zoomRatio * fitDistance());
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     });
     ro.observe(container);
 
     return () => {
+      unregister();
+      resetView.current = null;
+      dom.removeEventListener("pointerleave", clearHover);
+      dom.removeEventListener("pointercancel", onCancel);
+      motion.removeEventListener("change", onMotionChange);
       pickNodeFnRef.current = null;
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -756,8 +839,9 @@ export function GraphWorkspace({
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       renderer.dispose();
+      dom.remove();
     };
-  }, [nodes, edges]);
+  }, [nodes, edges, hasNetwork]);
 
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : inspectorSide;
   const pushLeft =
@@ -797,7 +881,7 @@ export function GraphWorkspace({
           setDropTargetId(null);
           applyHubDrop(hit, hubId);
         }}
-        className={`relative h-full bg-[#050C14]/85 overflow-hidden transition-all duration-300 ease-out ${
+        className={`relative h-full bg-[radial-gradient(ellipse_at_50%_42%,#122A42_0%,#071525_48%,#030812_90%)] overflow-hidden transition-all duration-300 ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
         } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
@@ -808,34 +892,35 @@ export function GraphWorkspace({
           className={graphViewMode === "3d" ? "w-full h-full" : "hidden"}
         />
 
-        {(!supplyChain || supplyChain.components.length === 0) && routeStops.length === 0 && (
+        {loading && <div role="status" className="absolute inset-0 z-10 grid place-items-center bg-slate-950/90 text-sm text-sky-100">Generating component network…</div>}
+        {!loading && !hasNetwork && (
           <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-[2px] flex items-center justify-center z-20 px-4">
-            <div className="max-w-md rounded-[12px] spatial-glass border border-[#38BDF8]/30 p-5 text-center grid gap-3 justify-items-center">
-              <div className="text-sm font-semibold text-[#EBF4FA]">
-                No active supply network yet
+            <div className="max-w-md rounded-3xl spatial-glass border border-sky-200/20 p-8 text-center grid gap-4 justify-items-center">
+              <div className="grid size-14 place-items-center rounded-2xl bg-sky-300/10 border border-sky-200/20 text-sky-200">
+                <Network size={26} strokeWidth={1.5} />
               </div>
-              <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
-                Ask Research Chat about any product or pick an Example in the top bar to map its real parts, raw materials, and manufacturing hubs.
+              <h2 className="text-xl font-semibold tracking-tight text-slate-50">
+                Map your supply chain
+              </h2>
+              <p className="m-0 text-sm text-slate-300 leading-relaxed">
+                Research a product to explore how its parts, raw materials and sourcing locations connect.
               </p>
               <button
                 type="button"
-                onClick={() =>
-                  onAskAboutNode(
-                    "What are the agriculture gaps in India for machinery or gene lab supplies?"
-                  )
-                }
-                className="px-3.5 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={onOpenResearch}
+                className="px-4 py-2.5 rounded-xl bg-emerald-300 text-slate-950 hover:bg-emerald-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
               >
-                <MessageSquare size={13} />
-                <span>Start with Research Chat</span>
+                <MessageSquare size={16} />
+                Open Research Chat
               </button>
             </div>
           </div>
         )}
 
-        {graphViewMode === "2d" && (
-          <div className="absolute inset-0 pt-16 pb-14 px-3 lg:px-[132px]">
+        {hasNetwork && graphViewMode === "2d" && (
+          <div className="absolute inset-0 pt-28 sm:pt-16 pb-14 px-3 lg:px-12">
             <MultiChain2DGraph
+              key={supplyChain?.productCategory}
               supplyChain={supplyChain}
               routeStops={
                 previewStops && previewStops.length > 0 ? previewStops : routeStops
@@ -848,24 +933,10 @@ export function GraphWorkspace({
               onOverridePartHub={onOverridePartHub}
               onDropHubOnRoute={onDropHubOnRoute}
               onFocusNode={(picked) => {
-                const lowerLabel = picked.label.toLowerCase();
-                const matched =
-                  nodes.find((n) => n.id === picked.id) ??
-                  nodes.find((n) => n.label.toLowerCase() === lowerLabel) ??
-                  nodes.find(
-                    (n) =>
-                      lowerLabel.includes(n.label.toLowerCase()) ||
-                      n.label.toLowerCase().includes(lowerLabel.split(" (")[0])
-                  ) ??
-                  (picked.originId
-                    ? nodes.find((n) => n.originId === picked.originId)
-                    : undefined) ??
-                  nodes[0];
-                if (matched) {
-                  setSelectedId(matched.id);
-                  setInspectorFullscreenDefault(true);
-                  setInspectorOpen(true);
-                }
+                setLayerFilter("all");
+                setSelectedId(picked.id);
+                setInspectorFullscreenDefault(true);
+                setInspectorOpen(true);
               }}
             />
           </div>
@@ -880,7 +951,7 @@ export function GraphWorkspace({
               : "hidden"
           }
         >
-          {nodes.map((n) => {
+          {hasNetwork && nodes.map((n) => {
             const isSel = inspectorOpen && activeNode?.id === n.id;
             const isDrop = dropTargetId === n.id;
             const isHov = hoveredId === n.id;
@@ -888,6 +959,8 @@ export function GraphWorkspace({
               <button
                 key={n.id}
                 data-graph-label={n.id}
+                data-hand-part={n.kind === "component" ? n.id : undefined}
+                title={n.label}
                 type="button"
                 onMouseEnter={() => setHoveredId(n.id)}
                 onMouseLeave={() =>
@@ -914,7 +987,7 @@ export function GraphWorkspace({
                   setInspectorOpen(true);
                 }}
                 style={{ opacity: 0 }}
-                className={`absolute top-0 left-0 px-2.5 py-1 rounded-[7px] border text-[11px] font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-opacity duration-150 ${
+                className={`absolute top-0 left-0 max-w-[min(200px,45%)] truncate px-2.5 py-1 rounded-[9px] border text-xs font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-opacity duration-150 ${
                   isDrop
                     ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] font-semibold"
                     : isSel || isHov
@@ -931,19 +1004,21 @@ export function GraphWorkspace({
         </div>
 
         {/* Clean 3D / 2D Multi-Chain Toggle + Layer Filter Capsule (Top-Left) */}
-        <div className="absolute top-3.5 left-4 z-20 flex items-center gap-1.5">
+        {!hasNetwork && <div className="absolute top-3 left-3 z-30">{productPicker}</div>}
+        {hasNetwork && <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center gap-1.5 pointer-events-none [&>*]:pointer-events-auto">
           <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
             {(
               [
                 { id: "3d", label: "3D Orbit" },
-                { id: "2d", label: "2D Multi-Chain" },
+                { id: "2d", label: "2D Chain" },
               ] as const
             ).map((m) => (
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setGraphViewMode(m.id)}
-                className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                aria-pressed={graphViewMode === m.id}
+                onClick={() => { setHoveredId(null); setGraphViewMode(m.id); }}
+                className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
                   graphViewMode === m.id
                     ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/50"
                     : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
@@ -954,6 +1029,7 @@ export function GraphWorkspace({
             ))}
           </div>
 
+          {productPicker}
           {graphViewMode === "3d" && (
             <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
               {(
@@ -967,8 +1043,9 @@ export function GraphWorkspace({
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setLayerFilter(f.id)}
-                  className={`px-2.5 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                  aria-pressed={layerFilter === f.id}
+                  onClick={() => { setHoveredId(null); setLayerFilter(f.id); }}
+                  className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
                     layerFilter === f.id
                       ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
                       : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
@@ -979,11 +1056,39 @@ export function GraphWorkspace({
               ))}
             </div>
           )}
-        </div>
+          {graphViewMode === "3d" && hasNetwork && (
+            <div className="rounded-xl spatial-glass p-1 flex items-center gap-1 text-sky-100">
+              <select
+                aria-label="Inspect a graph node"
+                className="w-32 text-xs px-2 h-8 rounded-lg bg-[#0C2033] cursor-pointer"
+                value={inspectorOpen ? selectedId : ""}
+                onChange={e => {
+                  setSelectedId(e.target.value);
+                  setInspectorFullscreenDefault(false);
+                  setInspectorOpen(true);
+                }}
+              >
+                <option disabled value="">Inspect node</option>
+                {nodes.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
+              </select>
+              <button type="button" title={orbiting ? "Pause orbit" : "Resume orbit"}
+                aria-label={orbiting ? "Pause orbit" : "Resume orbit"}
+                onClick={() => setOrbiting(v => !v)}
+                className="size-8 grid place-items-center rounded-lg hover:bg-sky-300/15 cursor-pointer">
+                {orbiting ? <Pause size={15}/> : <Play size={15}/>}
+              </button>
+              <button type="button" title="Reset view" aria-label="Reset graph view"
+                onClick={() => resetView.current?.()}
+                className="size-8 grid place-items-center rounded-lg hover:bg-sky-300/15 cursor-pointer">
+                <RotateCcw size={15}/>
+              </button>
+            </div>
+          )}
+        </div>}
 
         {/* Hover-First Floating Telemetry Preview (3D Orbit Mode Only) */}
         {graphViewMode === "3d" && hoveredNode && !inspectorOpen && !dropNotice && (
-          <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div className="pointer-events-none absolute bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
                 {hoveredNode.label}
@@ -992,26 +1097,24 @@ export function GraphWorkspace({
                 {hoveredNode.originName ?? hoveredNode.roleLabel ?? hoveredNode.kind}
               </div>
             </div>
-            <div className="h-6 w-px bg-[#94C5E8]/20" />
-            <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
-              {hoveredNode.score}/100
-            </div>
-            <div className="font-mono-code text-[11px] text-[#FDE68A]">
-              ~{hoveredNode.tariffPct}%
-            </div>
+            {hoveredNode.tariffPct != null && (
+              <span className="text-xs whitespace-nowrap text-[#FDE68A]">
+                ~{hoveredNode.tariffPct}% tariff
+              </span>
+            )}
           </div>
         )}
 
         {/* Live Drop Confirmation Notice */}
         {dropNotice && (
-          <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#00F59B]/55 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-[#00F59B] shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div className="pointer-events-none absolute bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#00F59B]/55 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-[#00F59B] shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
             {dropNotice}
           </div>
         )}
       </div>
 
       {/* Floating Click-To-Open Node Telemetry Panel */}
-      {inspectorOpen && activeNode && (
+      {hasNetwork && inspectorOpen && activeNode && (
         <SpatialPanelHost
           title={activeNode.label}
           icon={<Network size={15} />}
@@ -1043,40 +1146,23 @@ export function GraphWorkspace({
         >
           <div className="flex-1 overflow-y-auto p-4">
             <div className="spatial-focus-inner grid gap-4 content-start">
-            <div className="flex items-start justify-around gap-2">
-              <MetricGauge
-                value={activeNode.score}
-                max={100}
-                displayValue={`${activeNode.score}`}
-                label="Viability"
-                tone={activeNode.score >= 75 ? "accent" : "warn"}
-                size={88}
-              />
-              <MetricGauge
-                value={activeNode.tariffPct}
-                max={35}
-                displayValue={`~${activeNode.tariffPct}%`}
-                label="Est. tariff"
-                tone={activeNode.tariffPct >= 20 ? "warn" : "accent"}
-                size={88}
-              />
-              <MetricGauge
-                value={activeNode.riskScore}
-                max={100}
-                displayValue={`${activeNode.riskScore}%`}
-                label="Risk load"
-                tone={
-                  activeNode.riskScore >= 65
-                    ? "danger"
-                    : activeNode.riskScore >= 40
-                    ? "warn"
-                    : "cyan"
-                }
-                size={88}
-              />
-            </div>
-
             <div className="grid grid-cols-2 gap-2">
+              {activeNode.score != null && (
+                <MetricGauge value={activeNode.score} max={100} displayValue={String(activeNode.score)}
+                  label="Hub score" tone={activeNode.score >= 75 ? "accent" : "warn"} size={88} />
+              )}
+              {activeNode.tariffPct != null && (
+                <MetricGauge value={activeNode.tariffPct} max={Math.max(35,activeNode.tariffPct)}
+                  displayValue={`~${activeNode.tariffPct}%`} label="Est. tariff"
+                  tone={activeNode.tariffPct >= 20 ? "warn" : "accent"} size={88} />
+              )}
+              {activeNode.tariffPct == null && activeNode.kind !== "core" && (
+                <Readout label="Est. tariff" value="Unavailable" />
+              )}
+              {activeNode.risk && (
+                <Readout label={activeNode.kind === "material" ? "Concentration risk" : "Inputs"}
+                  value={activeNode.risk} />
+              )}
               <Readout
                 label="Layer"
                 value={
@@ -1108,20 +1194,13 @@ export function GraphWorkspace({
                   Connected nodes ({connectedNodes.length})
                 </span>
                 {connectedNodes.map((cn) => (
-                  <MeterBar
-                    key={cn.id}
-                    label={cn.label}
-                    value={cn.score}
-                    detail={`${cn.score}/100`}
-                    tone={
-                      cn.kind === "route" || cn.kind === "preview"
-                        ? "accent"
-                        : cn.kind === "material"
-                        ? "warn"
-                        : "cyan"
-                    }
-                    onClick={() => setSelectedId(cn.id)}
-                  />
+                  <button key={cn.id} type="button" onClick={() => setSelectedId(cn.id)}
+                    className="flex items-center gap-3 px-3 py-2.5 text-left text-sm text-sky-100 bg-sky-300/5 rounded-xl border border-sky-200/10 hover:bg-sky-300/10 cursor-pointer">
+                    <span className="shrink-0 size-2 rounded-full" style={{backgroundColor: cn.color}} />
+                    <span className="flex-1 truncate">{cn.label}</span>
+                    <span className="text-xs text-sky-200/75">{cn.risk ?? cn.kind}</span>
+                    <ChevronRight size={14} />
+                  </button>
                 ))}
               </div>
             )}

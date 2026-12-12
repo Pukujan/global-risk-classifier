@@ -42,6 +42,7 @@ interface SpatialCockpitProps {
   gyroRootRef: React.RefObject<HTMLDivElement>;
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
+  requestMotion: () => Promise<boolean>;
   gestureCue: string | null;
   stats: CockpitPreviewStats;
   vrLiveData: VRLiveDashboardData;
@@ -107,6 +108,7 @@ export function SpatialCockpit({
   gyroRootRef,
   gyroRef,
   gyroEnabled,
+  requestMotion,
   gestureCue,
   stats,
   vrLiveData,
@@ -227,21 +229,14 @@ export function SpatialCockpit({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
-      if (e.key === "0" || (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey)) {
+      if (e.key === "0") {
         e.preventDefault();
         onSetOverview(!overviewOpen);
         return;
       }
 
       const mod = e.ctrlKey || e.metaKey;
-      if (overviewOpen) {
-        if (mod) {
-          emitTransientCue("Scroll = Fly in/out · Drag = Pan 3D");
-        } else if (e.shiftKey) {
-          emitTransientCue("Pan 3D space");
-        }
-        return;
-      }
+      if (overviewOpen) return;
 
       if (mod && e.shiftKey) {
         emitTransientCue("Tilt 3D");
@@ -263,7 +258,7 @@ export function SpatialCockpit({
       if (!mod && !e.shiftKey) {
         emitTransientCue(null);
       } else if (overviewOpen) {
-        emitTransientCue(mod ? "Scroll = Fly in/out · Drag = Pan 3D" : "Pan 3D space");
+        emitTransientCue(null);
       } else if (e.shiftKey && !mod) {
         emitTransientCue("Pan 3D");
       } else if (mod && !e.shiftKey) {
@@ -304,7 +299,7 @@ export function SpatialCockpit({
   ]);
 
   // Peripheral wing portals visible around the active screen on desktop/tablet
-  const showPeripherals = !overviewOpen && !isCompact;
+  const showPeripherals = !overviewOpen && !isCompact && workspace !== "graph" && workspace !== "blueprint";
   const rightTarget: {
     id: SpatialWorkspace;
     label: string;
@@ -384,6 +379,7 @@ export function SpatialCockpit({
 
       {/* Focused Active Workspace Stage (Full 60fps Crisp Render — Never CSS-scaled so WebGL keeps exact 100% size) */}
       <div
+        {...(overviewOpen ? { inert: "" } : {})}
         className={`fixed inset-0 z-10 transition-opacity duration-200 ease-out ${transitionDir} ${
           overviewOpen
             ? "opacity-0 pointer-events-none"
@@ -491,6 +487,7 @@ export function SpatialCockpit({
          ===================================================================== */}
       {overviewOpen && (
         <VRRoom360
+          requestMotion={requestMotion}
           workspace={workspace}
           focusRequest={vrFocusRequest}
           stats={stats}
@@ -503,7 +500,7 @@ export function SpatialCockpit({
       )}
 
       {/* Ephemeral Whisper-Quiet Gesture Mode Cue (Cleanly positioned under top bar, never overlapping Hubs or Ask bar) */}
-      {gestureCue && (
+      {gestureCue && !overviewOpen && (
         <div className="pointer-events-none fixed top-[64px] left-1/2 -translate-x-1/2 z-[76] rounded-full border border-[#00F59B]/45 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1 font-mono-code text-[11px] font-semibold text-[#00F59B] shadow-[0_8px_28px_rgba(0,0,0,0.6)] fade-slide-in">
           {gestureCue}
         </div>

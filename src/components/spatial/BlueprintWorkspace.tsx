@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {buildBlueprintModel, renderPart, finishes, lightStudio, type Finish} from "./machinery.js";
 import * as THREE from "three";
-import { ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
+import { registerTarget } from "../../hands/targets.js";
+import { Box, ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, Pause, Play, RotateCcw, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
 import type {
   ComponentOriginItem,
-  HoloPartShape,
+
   SupplyChainAnalysis,
 } from "../../../server/supplyChainEngine.js";
 import type { GyroState } from "./useGyroscope.js";
@@ -21,339 +23,6 @@ import {
   type PanelPlacement,
 } from "./Instruments.js";
 
-interface PartRig {
-  id: string;
-  group: THREE.Group;
-  restPos: THREE.Vector3;
-  explodePos: THREE.Vector3;
-  lineMats: THREE.LineBasicMaterial[];
-  hitMeshes: THREE.Mesh[];
-}
-
-function addWirePart(
-  geo: THREE.BufferGeometry,
-  color: string,
-  partId: string,
-  parent: THREE.Group,
-  lineMats: THREE.LineBasicMaterial[],
-  hitMeshes: THREE.Mesh[],
-  geos: THREE.BufferGeometry[],
-  pos: [number, number, number] = [0, 0, 0],
-  rot: [number, number, number] = [0, 0, 0]
-) {
-  geos.push(geo);
-  const edges = new THREE.EdgesGeometry(geo);
-  geos.push(edges);
-  const mat = new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.88,
-  });
-  lineMats.push(mat);
-  const wire = new THREE.LineSegments(edges, mat);
-  wire.position.set(pos[0], pos[1], pos[2]);
-  wire.rotation.set(rot[0], rot[1], rot[2]);
-  parent.add(wire);
-
-  const hitMat = new THREE.MeshBasicMaterial({
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const hit = new THREE.Mesh(geo, hitMat);
-  hit.position.set(pos[0], pos[1], pos[2]);
-  hit.rotation.set(rot[0], rot[1], rot[2]);
-  hit.userData.partId = partId;
-  hitMeshes.push(hit);
-  parent.add(hit);
-}
-
-function geometryForShape(shape: HoloPartShape): THREE.BufferGeometry {
-  if (shape === "ring") return new THREE.TorusGeometry(1.15, 0.16, 10, 32);
-  if (shape === "cylinder") return new THREE.CylinderGeometry(0.65, 0.65, 0.42, 18);
-  if (shape === "core") return new THREE.OctahedronGeometry(0.62, 1);
-  if (shape === "frame") return new THREE.BoxGeometry(2.3, 0.28, 1.7);
-  if (shape === "box") return new THREE.BoxGeometry(1.5, 0.34, 1.15);
-  return new THREE.BoxGeometry(2.1, 0.12, 1.55); // plate
-}
-
-function buildBlueprintModel(
-  scene: THREE.Scene,
-  preset: "ebike" | "semiconductor" | "procedural",
-  components: ComponentOriginItem[]
-): {
-  root: THREE.Group;
-  parts: PartRig[];
-  hitObjects: THREE.Object3D[];
-  dispose: () => void;
-} {
-  const root = new THREE.Group();
-  const parts: PartRig[] = [];
-  const geos: THREE.BufferGeometry[] = [];
-  const extraMats: THREE.Material[] = [];
-
-  if (preset === "ebike") {
-    const frameGroup = new THREE.Group();
-    const frameMats: THREE.LineBasicMaterial[] = [];
-    const frameHits: THREE.Mesh[] = [];
-    const wheelGeo = new THREE.TorusGeometry(0.95, 0.12, 10, 32);
-    addWirePart(wheelGeo, "#38BDF8", "comp-frame", frameGroup, frameMats, frameHits, geos, [-1.5, -0.45, 0]);
-    addWirePart(wheelGeo.clone(), "#38BDF8", "comp-frame", frameGroup, frameMats, frameHits, geos, [1.5, -0.45, 0]);
-    const tubes: Array<[number, [number, number, number], number]> = [
-      [1.6, [-0.08, 0.45, 0], -0.06],
-      [1.72, [0.16, -0.02, 0], 0.62],
-      [1.38, [-0.56, 0.05, 0], 0.22],
-      [1.28, [-1.05, -0.45, 0], Math.PI / 2],
-      [1.42, [-1.08, 0.02, 0], -0.78],
-      [1.52, [1.18, 0.14, 0], 0.34],
-    ];
-    for (const [len, pos, rz] of tubes) {
-      addWirePart(
-        new THREE.CylinderGeometry(0.06, 0.06, len, 8),
-        "#7DD3FC",
-        "comp-frame",
-        frameGroup,
-        frameMats,
-        frameHits,
-        geos,
-        pos,
-        [0, 0, rz]
-      );
-    }
-    addWirePart(
-      new THREE.CylinderGeometry(0.045, 0.045, 1.0, 8),
-      "#7DD3FC",
-      "comp-frame",
-      frameGroup,
-      frameMats,
-      frameHits,
-      geos,
-      [0.88, 0.88, 0],
-      [Math.PI / 2, 0, 0]
-    );
-    root.add(frameGroup);
-    parts.push({
-      id: "comp-frame",
-      group: frameGroup,
-      restPos: new THREE.Vector3(0, 0, 0),
-      explodePos: new THREE.Vector3(0, 0.85, 0),
-      lineMats: frameMats,
-      hitMeshes: frameHits,
-    });
-
-    const batGroup = new THREE.Group();
-    const batMats: THREE.LineBasicMaterial[] = [];
-    const batHits: THREE.Mesh[] = [];
-    addWirePart(
-      new THREE.BoxGeometry(1.0, 0.34, 0.3),
-      "#00F59B",
-      "comp-cells",
-      batGroup,
-      batMats,
-      batHits,
-      geos,
-      [0, 0, 0],
-      [0, 0, 0.62]
-    );
-    for (let i = -2; i <= 2; i++) {
-      addWirePart(
-        new THREE.CylinderGeometry(0.045, 0.045, 0.24, 8),
-        "#7CFFC9",
-        "comp-cells",
-        batGroup,
-        batMats,
-        batHits,
-        geos,
-        [i * 0.14, i * 0.095, 0],
-        [Math.PI / 2, 0, 0]
-      );
-    }
-    batGroup.position.set(0.18, 0.04, 0);
-    root.add(batGroup);
-    parts.push({
-      id: "comp-cells",
-      group: batGroup,
-      restPos: new THREE.Vector3(0.18, 0.04, 0),
-      explodePos: new THREE.Vector3(0.82, -0.78, 0.72),
-      lineMats: batMats,
-      hitMeshes: batHits,
-    });
-
-    const motorGroup = new THREE.Group();
-    const motorMats: THREE.LineBasicMaterial[] = [];
-    const motorHits: THREE.Mesh[] = [];
-    addWirePart(
-      new THREE.CylinderGeometry(0.38, 0.38, 0.36, 16),
-      "#F59E0B",
-      "comp-motor",
-      motorGroup,
-      motorMats,
-      motorHits,
-      geos,
-      [0, 0, 0],
-      [Math.PI / 2, 0, 0]
-    );
-    addWirePart(
-      new THREE.BoxGeometry(0.45, 0.24, 0.26),
-      "#FBBF24",
-      "comp-motor",
-      motorGroup,
-      motorMats,
-      motorHits,
-      geos,
-      [0.64, 0.16, 0]
-    );
-    motorGroup.position.set(-1.5, -0.45, 0);
-    root.add(motorGroup);
-    parts.push({
-      id: "comp-motor",
-      group: motorGroup,
-      restPos: new THREE.Vector3(-1.5, -0.45, 0),
-      explodePos: new THREE.Vector3(-2.35, -0.95, 0.6),
-      lineMats: motorMats,
-      hitMeshes: motorHits,
-    });
-  } else if (preset === "semiconductor") {
-    const pcbGroup = new THREE.Group();
-    const pcbMats: THREE.LineBasicMaterial[] = [];
-    const pcbHits: THREE.Mesh[] = [];
-    addWirePart(new THREE.BoxGeometry(2.9, 0.16, 2.1), "#F59E0B", "comp-pcb", pcbGroup, pcbMats, pcbHits, geos);
-    for (let i = -3; i <= 3; i++) {
-      addWirePart(new THREE.BoxGeometry(2.5, 0.24, 0.07), "#FBBF24", "comp-pcb", pcbGroup, pcbMats, pcbHits, geos, [0, -0.22, i * 0.26]);
-    }
-    pcbGroup.position.set(0, -0.58, 0);
-    root.add(pcbGroup);
-    parts.push({
-      id: "comp-pcb",
-      group: pcbGroup,
-      restPos: new THREE.Vector3(0, -0.58, 0),
-      explodePos: new THREE.Vector3(0, -1.35, 0),
-      lineMats: pcbMats,
-      hitMeshes: pcbHits,
-    });
-
-    const osatGroup = new THREE.Group();
-    const osatMats: THREE.LineBasicMaterial[] = [];
-    const osatHits: THREE.Mesh[] = [];
-    addWirePart(new THREE.BoxGeometry(1.9, 0.14, 1.5), "#00F59B", "comp-osat", osatGroup, osatMats, osatHits, geos);
-    for (const x of [-0.64, 0.64]) {
-      for (const z of [-0.36, 0.36]) {
-        addWirePart(new THREE.BoxGeometry(0.3, 0.24, 0.48), "#7CFFC9", "comp-osat", osatGroup, osatMats, osatHits, geos, [x, 0.18, z]);
-      }
-    }
-    osatGroup.position.set(0, -0.1, 0);
-    root.add(osatGroup);
-    parts.push({
-      id: "comp-osat",
-      group: osatGroup,
-      restPos: new THREE.Vector3(0, -0.1, 0),
-      explodePos: new THREE.Vector3(0, 0.05, 0),
-      lineMats: osatMats,
-      hitMeshes: osatHits,
-    });
-
-    const dieGroup = new THREE.Group();
-    const dieMats: THREE.LineBasicMaterial[] = [];
-    const dieHits: THREE.Mesh[] = [];
-    addWirePart(new THREE.BoxGeometry(0.95, 0.18, 0.95), "#38BDF8", "comp-wafer", dieGroup, dieMats, dieHits, geos);
-    for (const x of [-0.24, 0.24]) {
-      for (const z of [-0.24, 0.24]) {
-        addWirePart(new THREE.BoxGeometry(0.24, 0.2, 0.24), "#BAE6FD", "comp-wafer", dieGroup, dieMats, dieHits, geos, [x, 0.05, z]);
-      }
-    }
-    dieGroup.position.set(0, 0.24, 0);
-    root.add(dieGroup);
-    parts.push({
-      id: "comp-wafer",
-      group: dieGroup,
-      restPos: new THREE.Vector3(0, 0.24, 0),
-      explodePos: new THREE.Vector3(0, 1.2, 0),
-      lineMats: dieMats,
-      hitMeshes: dieHits,
-    });
-  } else {
-    // Live Procedural 3D Layered Blueprint for ANY unseen custom product!
-    const palette = ["#38BDF8", "#00F59B", "#F59E0B", "#7DD3FC", "#A7F3D0"];
-    const count = Math.max(1, components.length);
-    components.forEach((comp, idx) => {
-      const grp = new THREE.Group();
-      const lMats: THREE.LineBasicMaterial[] = [];
-      const hits: THREE.Mesh[] = [];
-      const color = palette[idx % palette.length];
-      const geo = geometryForShape(comp.shape);
-      const rot: [number, number, number] =
-        comp.shape === "ring" ? [Math.PI / 2, 0, 0] : [0, 0, 0];
-      addWirePart(geo, color, comp.id, grp, lMats, hits, geos, [0, 0, 0], rot);
-
-      // Add a crisp inner core accent on plates/frames so every layer feels architectural
-      if (comp.shape === "plate" || comp.shape === "frame") {
-        addWirePart(
-          new THREE.TorusGeometry(0.55, 0.04, 8, 28),
-          color,
-          comp.id,
-          grp,
-          lMats,
-          hits,
-          geos,
-          [0, 0.08, 0],
-          [Math.PI / 2, 0, 0]
-        );
-      }
-
-      const norm = count === 1 ? 0 : idx / (count - 1) - 0.5;
-      const restY = norm * 0.7;
-      const expY = norm * 2.45;
-      grp.position.set(0, restY, 0);
-      root.add(grp);
-      parts.push({
-        id: comp.id,
-        group: grp,
-        restPos: new THREE.Vector3(0, restY, 0),
-        explodePos: new THREE.Vector3(0, expY, 0),
-        lineMats: lMats,
-        hitMeshes: hits,
-      });
-    });
-  }
-
-  // Holographic circular emitter rings underneath
-  for (const [r, op] of [
-    [2.35, 0.42],
-    [1.85, 0.24],
-    [2.85, 0.16],
-  ]) {
-    const ringGeo = new THREE.TorusGeometry(r, 0.016, 8, 72);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: "#38BDF8",
-      transparent: true,
-      opacity: op,
-    });
-    geos.push(ringGeo);
-    extraMats.push(ringMat);
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = -1.65;
-    root.add(ring);
-  }
-
-  scene.add(root);
-  const hitObjects = parts.flatMap((p) => p.hitMeshes);
-
-  return {
-    root,
-    parts,
-    hitObjects,
-    dispose: () => {
-      geos.forEach((g) => g.dispose());
-      extraMats.forEach((m) => m.dispose());
-      parts.forEach((p) => {
-        p.lineMats.forEach((m) => m.dispose());
-        p.hitMeshes.forEach((h) => (h.material as THREE.Material).dispose());
-      });
-    },
-  };
-}
-
 export function BlueprintWorkspace({
   supplyChain,
   loading = false,
@@ -369,6 +38,8 @@ export function BlueprintWorkspace({
   onLocateOrigin,
   onPreviewAlternateOrigin,
   onAskAboutPart,
+  productPicker,
+  onOpenResearch,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
@@ -384,10 +55,21 @@ export function BlueprintWorkspace({
   onLocateOrigin: (jurisdictionId: string) => void;
   onPreviewAlternateOrigin?: (jurisdictionId: string) => void;
   onAskAboutPart: (question: string) => void;
+  productPicker?: React.ReactNode;
+  onOpenResearch?: () => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  const resetView = useRef<(() => void) | null>(null);
+  const [spinning, setSpinning] = useState(() =>
+    typeof window !== "undefined" && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+  );
+  const spinningRef = useRef(spinning);
+  spinningRef.current = spinning;
+  const [finish, setFinish] = useState<Finish>("Technical");
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
   const [explodeFactor, setExplodeFactor] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
@@ -428,7 +110,7 @@ export function BlueprintWorkspace({
 
   const components: ComponentOriginItem[] = supplyChain?.components ?? [];
   const assemblySteps = supplyChain?.assemblySteps ?? [];
-  const preset = supplyChain?.modelPreset ?? "ebike";
+  const preset = supplyChain?.modelPreset ?? "procedural";
   const activeComp =
     components.find((c) => c.id === selectedId) ?? components[0] ?? null;
   const activeHubMode: "primary" | "alternate" = activeComp
@@ -465,7 +147,8 @@ export function BlueprintWorkspace({
     () =>
       components.map((c, idx) => {
         const total = Math.max(1, components.length);
-        const y = Math.round(24 + (idx / Math.max(1, total - 1)) * 44);
+        const row = preset === "ebike" ? idx : total - 1 - idx;
+        const y = Math.round(24 + (row / Math.max(1, total - 1)) * 44);
         const override = hubOverrides[c.id];
         const mode = hubModeByPart[c.id] ?? "primary";
         const codeId = override
@@ -483,14 +166,14 @@ export function BlueprintWorkspace({
           overridden: Boolean(override),
         };
       }),
-    [components, hubModeByPart, hubOverrides]
+    [components, hubModeByPart, hubOverrides, preset]
   );
 
   const calloutDefsRef = useRef(calloutDefs);
   calloutDefsRef.current = calloutDefs;
 
   const compsSignature = useMemo(
-    () => `${preset}:${components.map((c) => `${c.id}:${c.shape}`).join("|")}`,
+    () => `${preset}:${components.map((c) => `${c.id}:${c.component}:${c.shape}:${c.family}:${JSON.stringify(c.solids)}`).join("|")}`,
     [preset, components]
   );
 
@@ -502,6 +185,15 @@ export function BlueprintWorkspace({
     const height = Math.max(260, container.clientHeight || 560);
 
     const scene = new THREE.Scene();
+    const keyLight = new THREE.DirectionalLight("#e1f5ff", 2.4);
+    keyLight.position.set(3, 6, 4);
+    const rimLight = new THREE.DirectionalLight("#67c6ff", 3.1);
+    rimLight.position.set(-4, 2, -3);
+    scene.add(new THREE.HemisphereLight("#c3e7ff", "#234964", 1.35), keyLight, rimLight);
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onMotionChange = () => {
+      if (motion.matches) setSpinning(false);
+    };
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     camera.position.set(0, 0.9, 6.4);
     camera.lookAt(0, -0.1, 0);
@@ -509,6 +201,8 @@ export function BlueprintWorkspace({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = .78;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
       container.innerHTML = "";
@@ -517,7 +211,16 @@ export function BlueprintWorkspace({
       return;
     }
 
-    const model = buildBlueprintModel(scene, preset, components);
+    const clearStudio = lightStudio(scene, renderer);
+    const model = buildBlueprintModel(preset, components);
+    scene.add(model.root);
+    motion.addEventListener("change", onMotionChange);
+    const fitModel = () => {
+      // Keep the schematic clear of the controls and panel edges in portrait.
+      const widthFactor = preset === "ebike" ? 1.55 : 1.05;
+      model.root.scale.setScalar(Math.min(0.9, camera.aspect / widthFactor, 3.38 / Math.max(1, components.length - 1)));
+    };
+    fitModel();
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
@@ -547,6 +250,9 @@ export function BlueprintWorkspace({
     pickPartFnRef.current = pickPart;
 
     const onDown = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      setSpinning(false);
+      renderer.domElement.setPointerCapture(e.pointerId);
       const mod = e.ctrlKey || e.metaKey;
       if (e.button === 2 || (e.shiftKey && !mod)) {
         dragMode = "pan";
@@ -565,6 +271,7 @@ export function BlueprintWorkspace({
     };
 
     const onMove = (e: PointerEvent) => {
+      if (!e.isPrimary || (dragMode === "none" && e.target !== renderer.domElement)) return;
       if (dragMode !== "none") {
         const dx = e.clientX - prevX;
         const dy = e.clientY - prevY;
@@ -592,16 +299,18 @@ export function BlueprintWorkspace({
       }
     };
 
+    const inspectPart = (hit: string | null) => {
+      if (hit) {
+        setSelectedId(hit);
+        setInspectorTab("parts");
+      }
+      setInspectorOpen(!!hit);
+    };
+
     const onUp = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
       if (dragMode !== "none" && moved < 6) {
-        const hit = pickPart(e.clientX, e.clientY);
-        if (hit) {
-          setSelectedId(hit);
-          setInspectorTab("parts");
-          setInspectorOpen(true);
-        } else {
-          setInspectorOpen(false);
-        }
+        inspectPart(pickPart(e.clientX, e.clientY));
       }
       dragMode = "none";
     };
@@ -615,6 +324,13 @@ export function BlueprintWorkspace({
       targetPanX = 0;
       targetPanY = 0;
       camZ = 6.4;
+    };
+
+    resetView.current = onDoubleClick;
+    const clearHover = () => setHoveredPartId(null);
+    const cancelDrag = () => {
+      dragMode = "none";
+      clearHover();
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -642,6 +358,42 @@ export function BlueprintWorkspace({
     };
 
     const dom = renderer.domElement;
+    let heldPart: string | null = null;
+    const unregister = registerTarget({
+      id: "blueprint",
+      label: "Blueprint",
+      hit(x, y, element) {
+        if (element !== dom || pausedRef.current || dragMode !== "none") return false;
+        heldPart = pickPart(x, y);
+        setSpinning(false);
+        velX = velY = 0;
+        return true;
+      },
+      getPart: () => heldPart,
+      tap() { if (!pausedRef.current) inspectPart(heldPart); },
+      reset() { if (!pausedRef.current) onDoubleClick(); },
+      move({ dx, dy, scale, angle, depth, hands }) {
+        if (pausedRef.current || dragMode !== "none") return;
+        const clamp = THREE.MathUtils.clamp;
+        camZ = clamp(camZ * Math.exp(-depth), 3.4, 10.8);
+        if (hands === 2) {
+          targetPanX = clamp(targetPanX + dx * 0.0065, -2.6, 2.6);
+          targetPanY = clamp(targetPanY - dy * 0.0065, -1.9, 1.9);
+          rotZ = clamp(rotZ - angle, -1.1, 1.1);
+          // Log ratios make an equal spread and squeeze cancel, even from zero separation.
+          if (scale > 0 && scale !== 1) {
+            setExplodeFactor(f => clamp(f + Math.log2(scale), 0, 1.3));
+          }
+        } else {
+          rotY += dx * 0.009;
+          rotX = clamp(rotX + dy * 0.008, -0.95, 0.95);
+        }
+      },
+    });
+    dom.style.touchAction = "none";
+    dom.style.cursor = "grab";
+    dom.addEventListener("pointerleave", clearHover);
+    dom.addEventListener("pointercancel", cancelDrag);
     dom.addEventListener("pointerdown", onDown);
     dom.addEventListener("dblclick", onDoubleClick);
     dom.addEventListener("contextmenu", onContextMenu);
@@ -653,10 +405,17 @@ export function BlueprintWorkspace({
     const tmpVec = new THREE.Vector3();
     const targetVec = new THREE.Vector3();
 
-    const animate = () => {
+    let lastTime = performance.now();
+    const animate = (time: number) => {
+      const dt = Math.min(0.05, (time - lastTime) / 1000);
+      lastTime = time;
       if (!pausedRef.current && !document.hidden) {
         if (dragMode === "none") {
-          rotY += 0.0024 + velY;
+          if (motion.matches) velX = velY = 0;
+          if (spinningRef.current && !selectedIdRef.current && !hoveredPartRef.current && !dropTargetRef.current) {
+            rotY += dt * 0.12;
+          }
+          rotY += velY;
           rotX = Math.max(-0.95, Math.min(0.95, rotX + velX));
           velY *= 0.92;
           velX *= 0.92;
@@ -684,16 +443,14 @@ export function BlueprintWorkspace({
 
         for (const p of model.parts) {
           targetVec.lerpVectors(p.restPos, p.explodePos, factor);
-          p.group.position.lerp(targetVec, 0.11);
+          p.group.position.lerp(targetVec, motion.matches ? 1 : 0.11);
           const isDrop = dropTargetRef.current === p.id;
-          const isSel = !focusId || focusId === p.id;
+
           const targetScale = isDrop ? 1.12 : 1.0;
           p.group.scale.setScalar(
             p.group.scale.x + (targetScale - p.group.scale.x) * 0.16
           );
-          for (const m of p.lineMats) {
-            m.opacity = isDrop ? 1.0 : isSel ? 0.96 : 0.22;
-          }
+          renderPart(p, finishRef.current, focusId);
         }
 
         renderer.render(scene, camera);
@@ -709,8 +466,8 @@ export function BlueprintWorkspace({
             const py = Math.max(10, Math.min(90, (-tmpVec.y * 0.5 + 0.5) * 100));
             const elbowX = def.side === "right" ? 72 : 28;
             const endX = def.side === "right" ? 84 : 16;
-            const poly = svg.querySelector(`[data-bp-line="${def.id}"]`);
-            const dot = svg.querySelector(`[data-bp-dot="${def.id}"]`);
+            const poly = svg.querySelector(`[data-bp-line="${CSS.escape(def.id)}"]`);
+            const dot = svg.querySelector(`[data-bp-dot="${CSS.escape(def.id)}"]`);
             if (poly) {
               poly.setAttribute(
                 "points",
@@ -735,13 +492,20 @@ export function BlueprintWorkspace({
       const w = Math.round(e.contentRect.width);
       const h = Math.round(e.contentRect.height);
       camera.aspect = w / h;
+      fitModel();
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     });
     ro.observe(container);
 
     return () => {
+      unregister();
       pickPartFnRef.current = null;
+      resetView.current = null;
+      motion.removeEventListener("change", onMotionChange);
+      dom.removeEventListener("pointerleave", clearHover);
+      dom.removeEventListener("pointercancel", cancelDrag);
+      dom.remove();
       cancelAnimationFrame(raf);
       ro.disconnect();
       dom.removeEventListener("pointerdown", onDown);
@@ -750,6 +514,7 @@ export function BlueprintWorkspace({
       dom.removeEventListener("wheel", onWheel);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      clearStudio();
       model.dispose();
       renderer.dispose();
     };
@@ -764,18 +529,10 @@ export function BlueprintWorkspace({
         (highRiskCount / Math.max(1, activeComp.rawMaterials.length)) * 100
       )
     : 0;
-  const primaryTariff = activeComp
-    ? activeComp.primaryTariffPct ??
-      (activeComp.primaryOriginId === "cn"
-        ? 25
-        : activeComp.primaryOriginId === "tw" ||
-          activeComp.primaryOriginId === "vn"
-        ? 10
-        : 4)
-    : 0;
-  const altTariff = activeComp
-    ? activeComp.alternateTariffPct ?? 6
-    : 0;
+  const primaryTariff = activeComp?.primaryTariffPct;
+  const altTariff = activeComp?.alternateTariffPct;
+  const estimate = (value: number | undefined, unit: string) =>
+    value != null && Number.isFinite(value) ? `~${value}${unit}` : "—";
   const tariffPct = activeOverride
     ? activeOverride.tariffPct
     : activeHubMode === "alternate"
@@ -814,11 +571,12 @@ export function BlueprintWorkspace({
       tariffPct: ov.tariffPct,
     });
   };
-  const tariffDelta = altTariff - primaryTariff;
-  const transitDelta = activeComp
-    ? (activeComp.alternateTransitDays ?? 18) -
-      (activeComp.primaryTransitDays ?? 24)
-    : 0;
+  const tariffDelta = primaryTariff != null && altTariff != null
+    ? Number((altTariff - primaryTariff).toFixed(2))
+    : null;
+  const transitDelta = activeComp?.primaryTransitDays != null && activeComp.alternateTransitDays != null
+    ? activeComp.alternateTransitDays - activeComp.primaryTransitDays
+    : null;
 
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : inspectorSide;
   const pushLeft =
@@ -862,26 +620,29 @@ export function BlueprintWorkspace({
           setDropTargetPartId(null);
           if (hit) applyDroppedHub(hit, hubId);
         }}
-        className={`relative h-full bg-[#06111B]/85 overflow-hidden transition-all duration-300 ease-out ${
+        style={{ background: "radial-gradient(ellipse at 50% 43%, #12334a 0%, #091d2e 34%, #040b15 78%)" }}
+        className={`relative h-full overflow-hidden transition-all duration-300 motion-reduce:transition-none ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
         } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
+        <div className="relative h-full w-full @container">
         <svg
-          className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 w-full h-full opacity-25"
           width="100%"
           height="100%"
         >
           <defs>
             <pattern
               id="blueprint-desktop-grid"
-              width="24"
-              height="24"
+              width="40"
+              height="40"
               patternUnits="userSpaceOnUse"
             >
               <path
-                d="M 24 0 L 0 0 0 24"
+                d="M 40 0 L 0 0 0 40"
                 fill="none"
                 stroke="#38BDF8"
                 strokeOpacity="0.22"
@@ -894,6 +655,42 @@ export function BlueprintWorkspace({
 
         <div ref={mountRef} className="relative w-full h-full" />
 
+        <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col gap-2">
+          <div className="flex flex-wrap items-start gap-2">
+            {productPicker}
+            {components.length > 0 && (
+              <div role="group" aria-label="Render style" className="pointer-events-auto flex rounded-xl border border-sky-200/20 bg-[#071523] p-1">
+                {finishes.map(mode => (
+                  <button key={mode} type="button" aria-pressed={finish === mode} onClick={() => setFinish(mode)}
+                    className="rounded-lg px-3 py-2 text-xs text-sky-100 hover:bg-sky-300/10 aria-pressed:bg-sky-300/20 aria-pressed:text-white">{mode}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        {/* Hover-First Holographic Micro-Telemetry Card (Instant Glance Without Clicking) */}
+        {hoveredComp && !inspectorOpen && !dropTargetPartId && (
+          <div data-blueprint-hover="true" className="pointer-events-none max-w-full self-start rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
+                {hoveredComp.component}
+              </div>
+              <div className="font-mono-code text-[10px] text-[#7DD3FC]">
+                {hoveredOverride
+                  ? `${hoveredOverride.hubName} (Live)`
+                  : hoveredComp.primaryOriginName}
+              </div>
+            </div>
+            <div className="h-6 w-px bg-[#94C5E8]/20" />
+            <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
+              {estimate(hoveredOverride ? hoveredOverride.tariffPct : hoveredComp.primaryTariffPct, "%")}
+            </div>
+            <div className="font-mono-code text-[11px] text-[#90A8BC]">
+              {estimate(hoveredOverride ? hoveredOverride.transitDays : hoveredComp.primaryTransitDays, "d")}
+            </div>
+          </div>
+        )}
+
+        </div>
         {loading && (
           <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-sm flex items-center justify-center z-20">
             <div className="rounded-[10px] spatial-glass px-4 py-3 text-xs font-semibold text-[#00F59B] flex items-center gap-2.5">
@@ -905,36 +702,37 @@ export function BlueprintWorkspace({
 
         {!loading && (!supplyChain || supplyChain.components.length === 0) && (
           <div className="absolute inset-0 bg-[#04080B]/65 backdrop-blur-[2px] flex items-center justify-center z-20 px-4">
-            <div className="max-w-md rounded-[12px] spatial-glass border border-[#38BDF8]/30 p-5 text-center grid gap-3 justify-items-center">
-              <div className="text-sm font-semibold text-[#EBF4FA]">
+            <div className="max-w-md rounded-3xl spatial-glass border border-sky-200/20 p-8 text-center grid gap-4 justify-items-center">
+              <div className="grid size-14 place-items-center rounded-2xl bg-sky-300/10 border border-sky-200/20 text-sky-200">
+                <Box size={26} strokeWidth={1.5} />
+              </div>
+              <h2 className="text-xl font-semibold tracking-tight text-slate-50">
                 {supplyChain?.unavailable
                   ? `Live blueprint unavailable for ${supplyChain.productCategory}`
-                  : "No active product yet"}
-              </div>
-              <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
+                  : "Explore a product in 3D"}
+              </h2>
+              <p className="m-0 text-sm text-slate-300 leading-relaxed">
                 {supplyChain?.unavailable
                   ? supplyChain.errorMessage ||
                     "The live supply-chain model could not be reached right now — no placeholder parts are shown."
-                  : "Ask Research Chat about any product (or pick an Example in the top bar) to generate its real 3D parts breakdown, raw materials, and sourcing hubs."}
+                  : "Research a product to explore its components, raw materials and sourcing hubs in 3D."}
               </p>
-              <button
-                type="button"
-                onClick={() =>
-                  onAskAboutPart(
-                    supplyChain?.productCategory
-                      ? `Break down the physical parts, raw materials, and sourcing hubs for ${supplyChain.productCategory}`
-                      : "What are the agriculture gaps in India for machinery or gene lab supplies?"
-                  )
-                }
-                className="px-3.5 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <MessageSquare size={13} />
-                <span>
-                  {supplyChain?.unavailable
-                    ? "Research in Chat"
-                    : "Start with Research Chat"}
-                </span>
-              </button>
+              {(supplyChain?.productCategory || onOpenResearch) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (supplyChain?.productCategory) {
+                      onAskAboutPart(`Break down the physical parts, raw materials, and sourcing hubs for ${supplyChain.productCategory}`);
+                    } else {
+                      onOpenResearch?.();
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-300 text-slate-950 hover:bg-emerald-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <MessageSquare size={15} />
+                  {supplyChain?.productCategory ? "Research this product" : "Open Research Chat"}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -947,7 +745,7 @@ export function BlueprintWorkspace({
           className="pointer-events-none absolute inset-0 w-full h-full"
         >
           {calloutDefs.map((c) => {
-            const isSel = inspectorOpen && activeComp?.id === c.id;
+            const isSel = (inspectorOpen && activeComp?.id === c.id) || hoveredPartId === c.id || dropTargetPartId === c.id;
             const stroke = isSel ? "#00F59B" : "#7DD3FC";
             return (
               <g key={c.id} opacity={isSel ? 0.96 : 0.6}>
@@ -956,13 +754,15 @@ export function BlueprintWorkspace({
                   points="50,50 72,24 95,24"
                   fill="none"
                   stroke={stroke}
-                  strokeWidth="0.28"
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={isSel ? 1.8 : 1}
+                  strokeLinejoin="round"
                 />
                 <circle
                   data-bp-dot={c.id}
                   cx="50"
                   cy="50"
-                  r="0.75"
+                  r="0.47"
                   fill={stroke}
                 />
               </g>
@@ -1006,12 +806,14 @@ export function BlueprintWorkspace({
                 setInspectorTab("parts");
                 setInspectorOpen(true);
               }}
-              style={{ top: `${c.y - 3}%` }}
+              title={`${c.label} · ${c.code}`}
+              aria-pressed={isSel}
+              style={{ top: `${c.y}%` }}
               className={`absolute ${
                 c.side === "right"
-                  ? "right-4 lg:right-[148px]"
-                  : "left-4 lg:left-[148px]"
-              } max-w-[300px] truncate px-3 py-1.5 rounded-[8px] border font-mono-code text-xs font-semibold cursor-pointer transition-all backdrop-blur-md ${
+                  ? "right-[3%] @3xl:right-[8%]"
+                  : "left-[3%] @3xl:left-[8%]"
+              } -translate-y-1/2 max-w-[23%] @lg:max-w-[30%] @3xl:max-w-[23%] flex items-center gap-2 px-2 @lg:px-3 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors backdrop-blur-md focus-visible:outline-2 focus-visible:outline-sky-300 ${
                 isDrop
                   ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] scale-105 shadow-[0_0_24px_rgba(0,245,155,0.35)]"
                   : isSel || isHov
@@ -1021,41 +823,11 @@ export function BlueprintWorkspace({
                   : "border-[#38BDF8]/40 bg-[#081118]/84 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#EBF4FA]"
               }`}
             >
-              {c.label} [{c.code}]
+              <span className="truncate">{c.label}</span>
+              <span className="hidden @lg:block font-mono-code text-[11px] opacity-80">{c.code}</span>
             </button>
           );
         })}
-
-        {/* Hover-First Holographic Micro-Telemetry Card (Instant Glance Without Clicking) */}
-        {hoveredComp && !inspectorOpen && !dropTargetPartId && (
-          <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
-                {hoveredComp.component}
-              </div>
-              <div className="font-mono-code text-[10px] text-[#7DD3FC]">
-                {hoveredOverride
-                  ? `${hoveredOverride.hubName} (Live)`
-                  : hoveredComp.primaryOriginName}
-              </div>
-            </div>
-            <div className="h-6 w-px bg-[#94C5E8]/20" />
-            <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
-              ~
-              {hoveredOverride
-                ? hoveredOverride.tariffPct
-                : hoveredComp.primaryTariffPct ?? 12}
-              %
-            </div>
-            <div className="font-mono-code text-[11px] text-[#90A8BC]">
-              ~
-              {hoveredOverride
-                ? hoveredOverride.transitDays
-                : hoveredComp.primaryTransitDays ?? 22}
-              d
-            </div>
-          </div>
-        )}
 
         {/* Live Drop Confirmation Chip */}
         {dropToast && (
@@ -1089,52 +861,88 @@ export function BlueprintWorkspace({
           </div>
         )}
 
-        {/* Product Title Tag */}
-        <div className="pointer-events-none absolute top-3.5 left-4 rounded-[8px] spatial-glass px-3 py-1.5 flex items-center gap-2">
-          <span className="text-xs font-semibold text-[#EBF4FA]">
-            {supplyChain?.productCategory ?? "Product Blueprint"}
-          </span>
-          {supplyChain?.generatedLive && (
-            <span className="font-mono-code text-[10px] text-[#00F59B]">
-              Live 3D
-            </span>
-          )}
-        </div>
+        {components.length > 0 && (
+          <>
+            <div className="pointer-events-none absolute top-16 right-5 hidden @4xl:block">
+              <p className="m-0 text-[10px] uppercase font-mono-code tracking-[.18em] text-sky-300">
+                {preset === "procedural" ? "Schematic" : "Blueprint"} · {components.length} {components.length === 1 ? "part" : "parts"}
+              </p>
 
-        {/* Minimal Quiet Bottom Controls (Explode via Ctrl+Scroll or Compact Toggle + Assembly) */}
-        <div className="absolute bottom-14 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
-          <button
-            type="button"
-            onClick={() => setExplodeFactor((v) => (v > 0.2 ? 0 : 1))}
-            className={`pointer-events-auto h-8 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
-              explodeFactor > 0.2
-                ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
-                : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
-            }`}
-          >
-            <Expand size={12} />
-            <span>{explodeFactor > 0.2 ? "Exploded" : "Assembled"}</span>
-          </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (inspectorOpen && inspectorTab === "assembly") {
-                setInspectorOpen(false);
-              } else {
-                setInspectorTab("assembly");
-                setInspectorOpen(true);
-              }
-            }}
-            className={`pointer-events-auto h-8 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
-              inspectorOpen && inspectorTab === "assembly"
-                ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
-            }`}
-          >
-            <Wrench size={12} className="text-[#00F59B]" />
-            <span>Assembly ({assemblySteps.length})</span>
-          </button>
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 w-[96%] pointer-events-none">
+              <p className="hidden @2xl:block m-0 text-xs text-sky-100/75">
+                Drag to orbit · Shift + drag to pan · Scroll to zoom · Select a part to inspect
+              </p>
+              <div role="group" aria-label="Blueprint controls" className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-sky-200/20 bg-[#071523]/90 p-1.5 shadow-xl backdrop-blur-xl">
+                <button
+                  type="button"
+                  aria-label="Exploded view"
+                  aria-pressed={explodeFactor > 0}
+                  onClick={() => setExplodeFactor(v => v > 0 ? 0 : 1)}
+                  className="flex h-10 items-center gap-2 rounded-xl px-2 text-xs font-semibold text-slate-200 aria-pressed:bg-emerald-400/15 aria-pressed:text-emerald-200 hover:bg-sky-300/15"
+                >
+                  <Expand size={15} />
+                  <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
+                </button>
+                <input
+                  aria-label="Part separation"
+                  aria-valuetext={`${Math.round(explodeFactor * 100)}%`}
+                  type="range"
+                  min="0"
+                  max="1.3"
+                  step="0.01"
+                  value={explodeFactor}
+                  onChange={e => setExplodeFactor(e.currentTarget.valueAsNumber)}
+                  className="hidden @lg:block mx-2 w-24 cursor-pointer accent-emerald-300"
+                />
+                <button
+                  type="button"
+                  title={spinning ? "Pause rotation" : "Start rotation"}
+                  aria-label="Auto-rotate"
+                  aria-pressed={spinning}
+                  className="grid size-10 shrink-0 place-items-center rounded-xl text-sky-100 hover:bg-sky-300/15 aria-pressed:text-emerald-200"
+                  onClick={() => setSpinning(v => !v)}
+                >
+                  {spinning ? <Pause size={16} /> : <Play size={16} />}
+                </button>
+                <button
+                  type="button"
+                  title="Reset view"
+                  aria-label="Reset view"
+                  className="grid size-10 shrink-0 place-items-center rounded-xl text-sky-100 hover:bg-sky-300/15"
+                  onClick={() => {
+                    setSpinning(false);
+                    resetView.current?.();
+                  }}
+                >
+                  <RotateCcw size={16} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Assembly (${assemblySteps.length})`}
+                  aria-pressed={inspectorOpen && inspectorTab === "assembly"}
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === "assembly") {
+                      setInspectorOpen(false);
+                    } else {
+                      setInspectorTab("assembly");
+                      setInspectorOpen(true);
+                    }
+                  }}
+                  className={`pointer-events-auto h-10 px-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
+                    inspectorOpen && inspectorTab === "assembly"
+                      ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                      : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
+                  }`}
+                >
+                  <Wrench size={15} className="text-[#00F59B]" />
+                  <span className="hidden @sm:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
         </div>
       </div>
 
@@ -1228,11 +1036,11 @@ export function BlueprintWorkspace({
                       size={84}
                     />
                     <MetricGauge
-                      value={tariffPct}
+                      value={tariffPct ?? 0}
                       max={35}
-                      displayValue={`~${tariffPct}%`}
+                      displayValue={estimate(tariffPct, "%")}
                       label="Est. tariff"
-                      tone={tariffPct >= 20 ? "warn" : "accent"}
+                      tone={tariffPct == null ? "cyan" : tariffPct >= 20 ? "warn" : "accent"}
                       size={84}
                     />
                     <MetricGauge
@@ -1290,7 +1098,7 @@ export function BlueprintWorkspace({
                       <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
                         <span className="truncate">Primary hub</span>
                         <span className="font-mono-code text-[10px] text-[#00F59B]">
-                          ~{primaryTariff}%
+                          {estimate(primaryTariff, "%")}
                         </span>
                       </div>
                       <div
@@ -1323,7 +1131,7 @@ export function BlueprintWorkspace({
                       <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
                         <span className="truncate">Alternate hub</span>
                         <span className="font-mono-code text-[10px] text-[#38BDF8]">
-                          ~{altTariff}%
+                          {estimate(altTariff, "%")}
                         </span>
                       </div>
                       <div
@@ -1362,23 +1170,25 @@ export function BlueprintWorkspace({
                           <span className="text-[#90A8BC]">Est. tariff</span>
                           <div className="flex items-center gap-2 font-mono-code">
                             <span className="text-[#EBF4FA]">
-                              ~{primaryTariff}% → ~{altTariff}%
+                              {estimate(primaryTariff, "%")} → {estimate(altTariff, "%")}
                             </span>
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
-                                tariffDelta < 0
-                                  ? "bg-[#00F59B]/15 text-[#00F59B]"
+                            {tariffDelta != null && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
+                                  tariffDelta < 0
+                                    ? "bg-[#00F59B]/15 text-[#00F59B]"
+                                    : tariffDelta > 0
+                                    ? "bg-[#F59E0B]/15 text-[#FDE68A]"
+                                    : "bg-[#94C5E8]/15 text-[#90A8BC]"
+                                }`}
+                              >
+                                {tariffDelta < 0
+                                  ? `${tariffDelta} pp`
                                   : tariffDelta > 0
-                                  ? "bg-[#F59E0B]/15 text-[#FDE68A]"
-                                  : "bg-[#94C5E8]/15 text-[#90A8BC]"
-                              }`}
-                            >
-                              {tariffDelta < 0
-                                ? `${tariffDelta}%`
-                                : tariffDelta > 0
-                                ? `+${tariffDelta}%`
-                                : "Same"}
-                            </span>
+                                  ? `+${tariffDelta} pp`
+                                  : "Same"}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -1386,24 +1196,25 @@ export function BlueprintWorkspace({
                           <span className="text-[#90A8BC]">Est. transit</span>
                           <div className="flex items-center gap-2 font-mono-code">
                             <span className="text-[#EBF4FA]">
-                              ~{activeComp.primaryTransitDays ?? 24}d → ~
-                              {activeComp.alternateTransitDays ?? 18}d
+                              {estimate(activeComp.primaryTransitDays, "d")} → {estimate(activeComp.alternateTransitDays, "d")}
                             </span>
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
-                                transitDelta < 0
-                                  ? "bg-[#38BDF8]/18 text-[#7DD3FC]"
+                            {transitDelta != null && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
+                                  transitDelta < 0
+                                    ? "bg-[#38BDF8]/18 text-[#7DD3FC]"
+                                    : transitDelta > 0
+                                    ? "bg-[#F59E0B]/15 text-[#FDE68A]"
+                                    : "bg-[#94C5E8]/15 text-[#90A8BC]"
+                                }`}
+                              >
+                                {transitDelta < 0
+                                  ? `${Math.abs(transitDelta)}d faster`
                                   : transitDelta > 0
-                                  ? "bg-[#F59E0B]/15 text-[#FDE68A]"
-                                  : "bg-[#94C5E8]/15 text-[#90A8BC]"
-                              }`}
-                            >
-                              {transitDelta < 0
-                                ? `${Math.abs(transitDelta)}d faster`
-                                : transitDelta > 0
-                                ? `+${transitDelta}d`
-                                : "Same"}
-                            </span>
+                                  ? `+${transitDelta}d`
+                                  : "Same"}
+                              </span>
+                            )}
                           </div>
                         </div>
 
