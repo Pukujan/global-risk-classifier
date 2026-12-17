@@ -351,13 +351,55 @@ describe("Phase 3 GDELT 2.0 Anomaly, Circuit Breaker & Walk-Forward Forecaster E
     expect(commercialOnly.nonCommercialFeaturesUsed).toBe(false);
     expect(commercialOnly.unknownGaps).toContain("non_commercial_portwatch_disabled");
 
-    // 3. Walk-Forward Calibration: model Brier score must outperform historical base-rate baseline
+    // 2b. Delayed-Label Leakage Safety: labels whose 30d evaluation window hasn't matured by `cutoff` MUST NOT change prediction
+    const seriesUnmaturedMutated = series.map((obs) => {
+      const daysToCutoff = Math.round((Date.parse(cutoff) - Date.parse(obs.date)) / 86_400_000);
+      if (daysToCutoff >= 0 && daysToCutoff < 30) {
+        return { ...obs, disruptionOccurredNext30d: !obs.disruptionOccurredNext30d };
+      }
+      return obs;
+    });
+    const predAfterDelayedMutation = forecastCorridor30d({
+      corridorId: "red_sea_suez",
+      asOfDate: cutoff,
+      dailyHistory: seriesUnmaturedMutated,
+      includeNonCommercial: true,
+    });
+    expect(predAfterDelayedMutation.disruptionProb30d).toBe(basePred.disruptionProb30d);
+
+    // 3. Walk-Forward Calibration: strict prequential gate protects stationary wave (<= prior) & beats baseline
     const backtest = runWalkForwardBacktest("red_sea_suez", series, {
       minTrainDays: 90,
       includeNonCommercial: true,
     });
     expect(backtest.samples).toBeGreaterThanOrEqual(220);
     expect(backtest.brierModel).toBeLessThan(backtest.brierBaseline);
+    expect(backtest.brierModel).toBeLessThanOrEqual((backtest.brierPrior ?? backtest.brierModel) + 1e-6);
     expect(backtest.brierSkillScore).toBeGreaterThan(0.15);
+
+    // 4. Regime-Shifted Corridor: Online Logistic Regression shrinks noisy media false-alarms & beats prior
+    const shiftedSeries: CorridorDailyObservation[] = Array.from({ length: 360 }, (_, day) => {
+      const crisis =
+        (day >= 45 && day <= 85) ||
+        (day >= 140 && day <= 185) ||
+        (day >= 260 && day <= 305);
+      const mediaRumor =
+        !crisis && ((day >= 95 && day <= 112) || (day >= 200 && day <= 218) || (day >= 315 && day <= 332));
+      return {
+        date: new Date(startMs + day * 86_400_000).toISOString().slice(0, 10),
+        gdeltVolume: crisis ? 3.4 : mediaRumor ? 2.9 : 1.0,
+        gdeltTone: crisis ? -5.1 : mediaRumor ? -3.8 : -0.6,
+        portwatchTransitDeltaPct: crisis ? -36 : 1,
+        officialAdvisoryActive: crisis,
+        disruptionOccurredNext30d: crisis,
+      };
+    });
+    const shiftedBacktest = runWalkForwardBacktest("red_sea_suez", shiftedSeries, {
+      minTrainDays: 90,
+      includeNonCommercial: true,
+    });
+    expect(shiftedBacktest.modelKind).toBe("online_logistic_regression");
+    expect(shiftedBacktest.brierModel).toBeLessThan(shiftedBacktest.brierPrior ?? 1);
+    expect(shiftedBacktest.brierModel).toBeLessThan(shiftedBacktest.brierBaseline);
   });
 });

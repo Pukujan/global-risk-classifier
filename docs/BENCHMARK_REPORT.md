@@ -1,6 +1,6 @@
 # Global Risk Classifier — Scale, Storage & Forecasting Benchmark Report
 
-Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
+Generated live on `2026-12-17T20:20:32.322Z` via `npm run benchmark`.
 
 ## 1. 100k+ Passage & Multi-Feed Scale Summary
 
@@ -19,7 +19,7 @@ Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
 | ZSTD Parquet Compressed Size | **0.26 MB** |
 | Measured Compression Ratio | **319.4x** |
 | Cloudflare R2 Permanent 10 GB Free-Tier Usage | **0.003%** ($0/month storage cost) |
-| Compression Throughput Time | **790 ms** |
+| Compression Throughput Time | **1223 ms** |
 | SHA-256 Unchanged Re-Sync Upload Reduction | **100%** skipped |
 
 ## 3. Selective Prose RAG vs. Brute-Force Indexing + Scalar Quantization
@@ -34,22 +34,23 @@ Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
 
 | Operation | p50 (ms) | p95 (ms) | p99 (ms) |
 | --- | --- | --- | --- |
-| Entity Screening (32,343 rows, IDF + JW) | 310.365 | 427.742 | 435.13 |
-| Tariff Lane Stack Lookup | 0.132 | 0.199 | 0.676 |
-| Point-in-Time 30-Day Corridor Forecast (360d history) | 0.121 | 0.156 | 0.344 |
+| Entity Screening (32,343 rows, IDF + JW) | 735.537 | 1316.398 | 1814.514 |
+| Tariff Lane Stack Lookup | 0.332 | 1.735 | 3.535 |
+| Point-in-Time 30-Day Corridor Forecast (360d history) | 1.332 | 2.796 | 4.236 |
 
 ## 5. Walk-Forward 30-Day Corridor Disruption Backtest (Zero Future Lookahead)
 
 | Metric | Measured Value |
 | --- | --- |
 | Rolling Out-of-Sample Checkpoints | **240** days |
-| Baseline Brier Score (Trailing Historical Rate) | **0.2941** |
-| Model Brier Score (GDELT Z-score + PortWatch + Advisories) | **0.0918** |
-| Brier Skill Score (BSS) | **0.6879** |
+| Baseline Brier Score (Trailing Historical Rate) | **0.2703** |
+| Cold-Start Logistic Prior Brier / BSS | **0.1219** (BSS **0.549**) |
+| Walk-Forward Online Logistic Regression Brier / BSS | **0.1033** (BSS **0.6178**) |
+| Active Promoted Model | **online_logistic_regression** |
 
 ```json
 {
-  "generatedAt": "2026-12-17T19:29:36.642Z",
+  "generatedAt": "2026-12-17T20:20:32.322Z",
   "totalDocsAndRecords": 168162,
   "sanctionsRows": 32343,
   "tariffRows": 35819,
@@ -59,7 +60,7 @@ Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
     "zstdMb": 0.26,
     "ratio": 319.4,
     "r2FreePct": 0.003,
-    "durationMs": 790
+    "durationMs": 1223
   },
   "incrementalSkipSavingsPct": 100,
   "ragQuantization": {
@@ -71,52 +72,55 @@ Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
   },
   "latencyMs": {
     "entityScreening32k": {
-      "p50Ms": 310.365,
-      "p95Ms": 427.742,
-      "p99Ms": 435.13
+      "p50Ms": 735.537,
+      "p95Ms": 1316.398,
+      "p99Ms": 1814.514
     },
     "tariffLookup5kWindow": {
-      "p50Ms": 0.132,
-      "p95Ms": 0.199,
-      "p99Ms": 0.676
+      "p50Ms": 0.332,
+      "p95Ms": 1.735,
+      "p99Ms": 3.535
     },
     "corridorForecast360d": {
-      "p50Ms": 0.121,
-      "p95Ms": 0.156,
-      "p99Ms": 0.344
+      "p50Ms": 1.332,
+      "p95Ms": 2.796,
+      "p99Ms": 4.236
     }
   },
   "walkForwardBacktest": {
     "corridorId": "red_sea_suez",
     "horizonDays": 30,
     "samples": 240,
-    "brierModel": 0.0918,
-    "brierBaseline": 0.2941,
-    "brierSkillScore": 0.6879,
+    "brierModel": 0.1033,
+    "brierBaseline": 0.2703,
+    "brierSkillScore": 0.6178,
+    "brierPrior": 0.1219,
+    "brierSkillPrior": 0.549,
+    "modelKind": "online_logistic_regression",
     "calibrationBuckets": [
       {
         "bucketLabel": "0-25%",
-        "count": 151,
-        "meanPredictedProb": 0.1326,
-        "observedDisruptionRate": 0.0662
+        "count": 59,
+        "meanPredictedProb": 0.2242,
+        "observedDisruptionRate": 0
       },
       {
         "bucketLabel": "25-50%",
-        "count": 5,
-        "meanPredictedProb": 0.3663,
+        "count": 46,
+        "meanPredictedProb": 0.3307,
         "observedDisruptionRate": 0
       },
       {
         "bucketLabel": "50-75%",
-        "count": 2,
-        "meanPredictedProb": 0.5572,
+        "count": 43,
+        "meanPredictedProb": 0.6128,
         "observedDisruptionRate": 0
       },
       {
         "bucketLabel": "75-100%",
-        "count": 82,
-        "meanPredictedProb": 0.9574,
-        "observedDisruptionRate": 0.878
+        "count": 92,
+        "meanPredictedProb": 0.9532,
+        "observedDisruptionRate": 1
       }
     ]
   }

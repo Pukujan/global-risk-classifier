@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Database,
   FileUp,
   FolderOpen,
   Glasses,
@@ -42,7 +43,8 @@ export type HubTabId =
   | "tariffs"
   | "rulings"
   | "logistics"
-  | "uploads";
+  | "uploads"
+  | "benchmarks";
 
 export interface WorkspaceShellNavProps {
   shellRef?: React.Ref<HTMLDivElement>;
@@ -92,6 +94,7 @@ export const HUB_ITEMS: Array<{
   { id: "rulings", label: "Customs Rulings", shortLabel: "Rulings", eyebrow: "04 / CUSTOMS & LAWS", icon: Scale },
   { id: "logistics", label: "Logistics & Ports", shortLabel: "Logistics", eyebrow: "05 / LOGISTICS & PORTS", icon: Ship },
   { id: "uploads", label: "Uploads & Parts", shortLabel: "Uploads", eyebrow: "06 / UPLOADS & BOM TRUTH", icon: FileUp },
+  { id: "benchmarks", label: "Data & Benchmarks", shortLabel: "Data & API", eyebrow: "07 / DATA, FORECASTS & BENCHMARKS", icon: Database },
 ];
 
 /**
@@ -355,17 +358,17 @@ export function WorkspaceShellNav({
                   <button
                     type="button"
                     role="menuitem"
-                    aria-label="Inspect /v1 API and MCP"
+                    aria-label="Inspect Data, Benchmarks and /v1 API"
                     onClick={() => {
                       setMoreOpen(false);
-                      onTogglePanel("api");
+                      onSelectHubTab("benchmarks");
                     }}
                     className={`px-2.5 py-2 rounded-[7px] text-left text-xs font-medium flex items-center gap-2 cursor-pointer ${
                       isClarity ? "hover:bg-[#F5F7FA]" : "hover:bg-[#141B24]"
                     }`}
                   >
                     <Terminal size={14} className={isClarity ? "text-[#15368A]" : "text-[#78D5E3]"} />
-                    <span>Live Data, Benchmarks &amp; /v1 API</span>
+                    <span>Data, Benchmarks &amp; /v1 API</span>
                   </button>
                 </div>
               )}
@@ -851,7 +854,7 @@ export function WorkspaceShellNav({
                 type="button"
                 onClick={() => {
                   setMobileMoreOpen(false);
-                  onTogglePanel("api");
+                  onSelectHubTab("benchmarks");
                 }}
                 className={`px-3 py-2.5 rounded-[8px] border text-left text-xs font-medium flex items-center justify-between cursor-pointer ${
                   isClarity
@@ -861,7 +864,7 @@ export function WorkspaceShellNav({
               >
                 <span className="inline-flex items-center gap-2.5">
                   <Terminal size={15} className={isClarity ? "text-[#15368A]" : "text-[#78D5E3]"} />
-                  Live Data &amp; /v1 API
+                  Data, Benchmarks &amp; /v1 API
                 </span>
                 <ChevronRight size={14} className="opacity-50" />
               </button>

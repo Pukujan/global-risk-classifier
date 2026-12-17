@@ -728,12 +728,20 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     );
     expect(dockerfileSrc).toContain("BENCHMARK_REPORT.md");
 
-    const apiPanelSrc = fs.readFileSync(
-      path.resolve(process.cwd(), "src/components/spatial/ApiMcpShowcasePanel.tsx"),
+    const hubViewsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/HubSubViews.tsx"),
       "utf8"
     );
-    expect(apiPanelSrc).toContain("SelectTrigger");
-    expect(apiPanelSrc).toContain("/v1/benchmarks");
+    expect(hubViewsSrc).toContain("DataBenchmarksView");
+    expect(hubViewsSrc).toContain("/v1/benchmarks");
+
+    const instrumentsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/Instruments.tsx"),
+      "utf8"
+    );
+    expect(instrumentsSrc).toContain("data-panel-tone");
+
+    expect(appSrc).not.toContain("<ApiMcpShowcasePanel");
   });
 
   it("Studio 3D Industrial Silhouettes: renders all 8 Astra procedural hardware assemblies cleanly across all finishes", () => {

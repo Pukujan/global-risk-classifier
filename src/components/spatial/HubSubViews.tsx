@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowUpRight,
+  Check,
   CheckCircle2,
+  Copy,
+  Database,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -14,6 +17,7 @@ import {
   ShieldCheck,
   Ship,
   Sparkles,
+  Terminal,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -969,6 +973,504 @@ export function UploadsView({
           <span>Uploaded document context is attached to your active research session.</span>
         </div>
       )}
+    </div>
+  );
+}
+
+interface BenchmarkReportData {
+  generatedAt: string;
+  totalDocsAndRecords: number;
+  sanctionsRows: number;
+  tariffRows: number;
+  ragPassages: number;
+  compression: {
+    rawMb: number;
+    zstdMb: number;
+    ratio: number;
+    r2FreePct: number;
+    durationMs: number;
+  };
+  incrementalSkipSavingsPct: number;
+  ragQuantization: {
+    bruteForceVectors: number;
+    selectiveVectors: number;
+    bruteForceFloat32Mb: number;
+    selectiveInt8Mb: number;
+    vectorMemorySavingsFactor: number;
+  };
+  latencyMs: {
+    entityScreening32k: { p50Ms: number; p95Ms: number; p99Ms: number };
+    tariffLookup5kWindow: { p50Ms: number; p95Ms: number; p99Ms: number };
+    corridorForecast360d: { p50Ms: number; p95Ms: number; p99Ms: number };
+  };
+  walkForwardBacktest: {
+    corridorId: string;
+    horizonDays: number;
+    samples: number;
+    brierModel: number;
+    brierBaseline: number;
+    brierSkillScore: number;
+    brierPrior?: number;
+    brierSkillPrior?: number;
+    modelKind?: "online_logistic_regression" | "cold_start_prior";
+  };
+}
+
+interface DatasetManifestRow {
+  dataset: string;
+  rowCount: number;
+  syncedAt: string;
+  completenessStatus: "verified_full" | "partial_sample" | "stale" | "unverified";
+}
+
+const FEED_LABELS: Record<string, string> = {
+  "grc-regulatory-inventory": "Regulatory Rules & Laws",
+  "grc-feed-observations": "Official Federal Notices",
+  "grc-sanctions-csl": "U.S. Consolidated Screening List",
+  "grc-sanctions-eu-fsf": "EU Financial Sanctions",
+  "grc-sanctions-uk-fcdo": "UK Sanctions List",
+  "grc-sanctions-dhs-uflpa": "U.S. Forced Labor Entity List",
+  "grc-sanctions-gleif": "Global Corporate Parents",
+  "grc-tariffs-usitc": "U.S. Customs Tariff Lines",
+  "grc-tariffs-us-ch99-overlays": "Section 301 & Extra Duties",
+  "grc-tariffs-uk-v2": "UK Trade Tariffs",
+  "grc-corridors-advisories": "Maritime Advisories",
+  "grc-corridors-gdelt-90d": "Global News Volume & Tone",
+  "grc-corridors-portwatch-nc": "Port Transit Counts (R&D)",
+};
+
+const CLARITY_STATUS: Record<string, { label: string; cls: string }> = {
+  verified_full: {
+    label: "Verified Full",
+    cls: "border-[#0F9D7A]/30 bg-[#ECFDF5] text-[#047857]",
+  },
+  partial_sample: {
+    label: "Partial Coverage",
+    cls: "border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309]",
+  },
+  stale: {
+    label: "Needs Refresh",
+    cls: "border-[#DC2626]/30 bg-[#FEF2F2] text-[#B91C1C]",
+  },
+  unverified: {
+    label: "Pending Verification",
+    cls: "border-[#DCE3EE] bg-[#F5F7FA] text-[#5B677A]",
+  },
+};
+
+const forecastCompConfig = {
+  brier: { label: "Brier Error (lower is better)", color: "#15368A" },
+} satisfies ChartConfig;
+
+export function DataBenchmarksView({
+  onAskRule,
+}: {
+  onAskRule?: (question: string) => void;
+}) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showRawBenchmark, setShowRawBenchmark] = useState(false);
+
+  const benchmarksQuery = useQuery<ApiEnvelope<BenchmarkReportData>>({
+    queryKey: ["v1-benchmarks"],
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/v1/benchmarks", { signal });
+      if (!r.ok) throw new Error("Could not load benchmark metrics");
+      return r.json();
+    },
+    staleTime: 120_000,
+  });
+
+  const manifestsQuery = useQuery<ApiEnvelope<{ manifests: DatasetManifestRow[] }>>({
+    queryKey: ["v1-dataset-manifests"],
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/v1/datasets/manifests", { signal });
+      if (!r.ok) throw new Error("Could not load official feed status");
+      return r.json();
+    },
+    staleTime: 60_000,
+  });
+
+  const openApiQuery = useQuery<{
+    openapi?: string;
+    info?: { version?: string };
+    "x-coverage"?: {
+      jurisdictionsTotal: number;
+      scoreBenchmarkMarkets: number;
+      mcpToolsCount: number;
+    };
+  }>({
+    queryKey: ["v1-openapi"],
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/v1/openapi.json", { signal });
+      if (!r.ok) throw new Error("Could not load /v1 schema");
+      return r.json();
+    },
+    staleTime: 300_000,
+  });
+
+  const b = benchmarksQuery.data?.data;
+  const wf = b?.walkForwardBacktest;
+  const manifests = manifestsQuery.data?.data.manifests ?? [];
+  const cov = openApiQuery.data?.["x-coverage"];
+
+  const forecastChartRows = wf
+    ? [
+        {
+          model: "Historical Average",
+          brier: wf.brierBaseline,
+          fill: "#7B8FB5",
+        },
+        {
+          model: "Static Prior",
+          brier: wf.brierPrior ?? wf.brierModel,
+          fill: "#3B82F6",
+        },
+        {
+          model: "Online Logistic ML",
+          brier: wf.brierModel,
+          fill: "#15368A",
+        },
+      ]
+    : [];
+
+  const copyValue = (id: string, text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text);
+    }
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+  };
+
+  const origin =
+    typeof window !== "undefined" ? window.location.origin : "https://grc.design-bakery.com";
+
+  return (
+    <div id="hub-benchmarks" className="grid gap-5">
+      {/* 1. Measured Corpus Scale, Storage Compression & Search Memory */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Database size={16} className="text-[#15368A]" />
+              <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+                Measured Corpus Scale, Storage &amp; Speed
+              </h2>
+            </div>
+            <p className="m-0 mt-1 text-xs text-[#5B677A]">
+              Live verification from the medallion pipeline — selective legal text indexing keeps structured tariff and sanctions tables exact.
+            </p>
+          </div>
+          {b && (
+            <Badge className="border-[#DCE3EE] bg-[#F5F7FA] font-mono-code text-[#15368A]">
+              {b.totalDocsAndRecords.toLocaleString()} total verified records
+            </Badge>
+          )}
+        </div>
+
+        {benchmarksQuery.isPending ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((k) => (
+              <div key={k} className="h-24 rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] animate-pulse" />
+            ))}
+          </div>
+        ) : !b ? (
+          <div className="rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] p-4 text-xs text-[#5B677A]">
+            Scale benchmark measurements are temporarily unavailable.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-1">
+              <span className="text-[11px] font-medium text-[#5B677A]">
+                Legal &amp; Policy Passages
+              </span>
+              <span className="text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
+                {b.ragPassages.toLocaleString()}
+              </span>
+              <span className="text-[11px] text-[#5B677A]">
+                +{b.sanctionsRows.toLocaleString()} entities · +{b.tariffRows.toLocaleString()} duties
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-1">
+              <span className="text-[11px] font-medium text-[#5B677A]">
+                Lakehouse Snapshot Footprint
+              </span>
+              <span className="text-2xl font-semibold tracking-tight text-[#15368A] tabular-nums">
+                {b.compression.zstdMb} MB
+              </span>
+              <span className="text-[11px] text-[#5B677A]">
+                {b.compression.ratio}x smaller ({b.compression.rawMb} MB raw) · {b.incrementalSkipSavingsPct}% unchanged skip
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-1">
+              <span className="text-[11px] font-medium text-[#5B677A]">
+                Selective Vector Memory
+              </span>
+              <span className="text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
+                {b.ragQuantization.selectiveInt8Mb} MB
+              </span>
+              <span className="text-[11px] text-[#5B677A]">
+                {b.ragQuantization.vectorMemorySavingsFactor}x smaller than brute-force ({b.ragQuantization.bruteForceFloat32Mb} MB)
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-1">
+              <span className="text-[11px] font-medium text-[#5B677A]">
+                Median Lane &amp; Forecast Speed
+              </span>
+              <span className="text-2xl font-semibold tracking-tight text-[#047857] tabular-nums">
+                {b.latencyMs.tariffLookup5kWindow.p50Ms} ms
+              </span>
+              <span className="text-[11px] text-[#5B677A]">
+                Tariff lookup · {b.latencyMs.corridorForecast360d.p50Ms} ms forecast
+              </span>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Corridor Forecasting Comparison: Online Logistic Regression vs Cold-Start Prior vs Baseline */}
+      {wf && (
+        <section className={CARD_CLS}>
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingUp size={16} className="text-[#15368A]" />
+                <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+                  Corridor Forecasting Accuracy &amp; Online Learning
+                </h2>
+              </div>
+              <p className="m-0 mt-1 text-xs text-[#5B677A]">
+                Tested over {wf.samples} rolling out-of-sample days using strictly matured 30-day delayed outcomes. Brier Skill acts as the impartial referee grading every model.
+              </p>
+            </div>
+            <Badge className="border-[#15368A]/25 bg-[#EEF2F7] font-mono-code text-[#15368A]">
+              {wf.modelKind === "online_logistic_regression"
+                ? "Active: Online Logistic ML"
+                : "Active: Cold-Start Prior"}
+            </Badge>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-5 grid gap-2.5">
+              <div className="rounded-xl border border-[#15368A]/35 bg-[#EEF2F7]/65 p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[#15368A]">
+                    Walk-Forward Online Logistic Regression
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] mt-0.5">
+                    Self-updating weights promoted only when 30-day delayed checks beat the prior
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-lg font-bold text-[#15368A] tabular-nums">
+                    {wf.brierSkillScore} BSS
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] font-mono-code">
+                    error {wf.brierModel}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[#0F172A]">
+                    Cold-Start Logistic Prior
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] mt-0.5">
+                    Safe fallback before a corridor builds 45+ balanced outcome windows
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-base font-semibold text-[#0F172A] tabular-nums">
+                    {wf.brierSkillPrior ?? wf.brierSkillScore} BSS
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] font-mono-code">
+                    error {wf.brierPrior ?? wf.brierModel}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#DCE3EE] bg-[#FFFFFF] p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[#5B677A]">
+                    Historical Rolling Average (Baseline)
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] mt-0.5">
+                    Simple trailing disruption base rate without live signal adaptation
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-base font-semibold text-[#5B677A] tabular-nums">
+                    0.00 BSS
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] font-mono-code">
+                    error {wf.brierBaseline}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-4">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-xs font-semibold text-[#0F172A]">
+                  30-Day Forecast Error Comparison (Lower Brier Error Wins)
+                </span>
+                {onAskRule && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskRule(
+                        "Explain how the 30-day online logistic forecaster avoids future leakage and beats historical averages."
+                      )
+                    }
+                    className="text-[11px] font-semibold text-[#15368A] hover:underline cursor-pointer"
+                  >
+                    Ask in Chat →
+                  </button>
+                )}
+              </div>
+              <ChartContainer config={forecastCompConfig} className="h-[190px] w-full aspect-auto">
+                <BarChart data={forecastChartRows} layout="vertical" margin={{ left: 10, right: 20, top: 8, bottom: 4 }}>
+                  <CartesianGrid horizontal={false} stroke="#DCE3EE" />
+                  <XAxis
+                    type="number"
+                    domain={[0, Math.max(0.32, Number((wf.brierBaseline * 1.15).toFixed(2)))]}
+                    tick={{ fontSize: 11, fill: "#5B677A" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="model"
+                    width={132}
+                    tick={{ fontSize: 11, fill: "#0F172A" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Bar dataKey="brier" radius={[0, 6, 6, 0]} barSize={24}>
+                    {forecastChartRows.map((entry) => (
+                      <Cell key={entry.model} fill={entry.fill} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ChartContainer>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 3. Live Official Data Feed Freshness */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+              Official Data Feed Freshness &amp; Coverage
+            </h2>
+            <p className="m-0 mt-0.5 text-xs text-[#5B677A]">
+              Live snapshot status across sanctions authorities, tariff schedules, laws, and shipping notices.
+            </p>
+          </div>
+          {cov && (
+            <span className="text-xs font-mono-code text-[#5B677A]">
+              {cov.jurisdictionsTotal} jurisdictions · {cov.scoreBenchmarkMarkets} scored markets
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {manifests.map((m) => {
+            const meta = CLARITY_STATUS[m.completenessStatus] ?? CLARITY_STATUS.unverified;
+            return (
+              <div
+                key={m.dataset}
+                className="rounded-lg border border-[#DCE3EE] bg-[#F5F7FA]/85 px-3 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#0F172A] truncate">
+                    {FEED_LABELS[m.dataset] ?? m.dataset}
+                  </div>
+                  <div className="text-[11px] font-mono-code text-[#5B677A]">
+                    {m.rowCount.toLocaleString()} rows · {m.syncedAt.slice(0, 10)}
+                  </div>
+                </div>
+                <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${meta.cls}`}>
+                  {meta.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. Developer /v1 API & Open Schema Reference */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <Terminal size={16} className="text-[#15368A]" />
+            <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+              Open Risk Data Endpoints ({cov?.mcpToolsCount ?? 5} MCP Tools Ready)
+            </h2>
+          </div>
+          {b && (
+            <button
+              type="button"
+              onClick={() => setShowRawBenchmark((v) => !v)}
+              className="px-2.5 py-1 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-medium text-[#15368A] cursor-pointer"
+            >
+              {showRawBenchmark ? "Hide raw JSON" : "Inspect benchmark JSON"}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {[
+            { id: "eval", method: "POST", path: "/v1/routes/evaluate", desc: "Score multi-stop product & route compliance" },
+            { id: "tariff", method: "GET", path: "/v1/tariffs/lookup?origin=cn&destination=in&hsCode=850760", desc: "Stacked duties, Chapter 99 & FTA rules" },
+            { id: "entity", method: "POST", path: "/v1/entities/screen", desc: "Restricted party + 50% parent ownership screening" },
+            { id: "forecast", method: "GET", path: "/v1/corridors/forecasts", desc: "30-day calibrated corridor disruption forecasts" },
+            { id: "bench", method: "GET", path: "/v1/benchmarks", desc: "Live corpus scale, compression & Brier metrics" },
+            { id: "spec", method: "GET", path: "/v1/openapi.json", desc: "Machine-readable OpenAPI v1 specification" },
+          ].map((ep) => {
+            const fullUrl = `${origin}${ep.path}`;
+            return (
+              <div
+                key={ep.id}
+                className="rounded-lg border border-[#DCE3EE] bg-[#F5F7FA]/80 px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#15368A] text-[#FFFFFF] text-[10px] font-mono-code font-semibold shrink-0">
+                      {ep.method}
+                    </span>
+                    <code className="text-[11px] font-mono-code text-[#0F172A] truncate">
+                      {ep.path}
+                    </code>
+                  </div>
+                  <div className="text-[11px] text-[#5B677A] mt-0.5 truncate">{ep.desc}</div>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Copy ${ep.path}`}
+                  onClick={() => copyValue(ep.id, fullUrl)}
+                  className="h-7 px-2 rounded border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] text-[#15368A] flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copiedId === ep.id ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copiedId === ep.id ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {showRawBenchmark && b && (
+          <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-[11px] font-mono-code text-[#0F172A]">
+            {JSON.stringify(b, null, 2)}
+          </pre>
+        )}
+      </section>
     </div>
   );
 }

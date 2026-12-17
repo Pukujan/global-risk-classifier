@@ -799,7 +799,10 @@ export interface CorridorDisruptionForecast {
   portwatchTransitDeltaPct: number | null;
   activeOfficialAdvisories: number;
   drivers: string[];
-  modelVersion: "grc-corridor-forecast-v1";
+  modelVersion:
+    | "grc-corridor-online-logreg-v2"
+    | "grc-corridor-prior-v1"
+    | "grc-corridor-forecast-v1";
   nonCommercialFeaturesUsed: boolean;
   unknownGaps: string[];
 }
@@ -818,5 +821,8 @@ export interface WalkForwardBacktestReport {
   brierModel: number;
   brierBaseline: number;
   brierSkillScore: number;
+  brierPrior?: number;
+  brierSkillPrior?: number;
+  modelKind?: "online_logistic_regression" | "cold_start_prior";
   calibrationBuckets: WalkForwardCalibrationBucket[];
 }

@@ -578,14 +578,48 @@
   outline: 2px solid #98ddff;
   outline-offset: 2px;
 }
-[data-spatial-panel="true"] {
+[data-spatial-panel="true"]:not([data-panel-tone="clarity"]) {
   border-radius: 18px;
   border-color: #aedcff38;
   background-image: linear-gradient(150deg, #162e4670, transparent 48%);
 }
-[data-spatial-panel="true"] > header {
+[data-spatial-panel="true"]:not([data-panel-tone="clarity"]) > header {
   background: #11233999;
   border-color: #b8dcff22;
+}
+[data-spatial-panel="true"][data-panel-tone="clarity"] {
+  border-radius: 14px;
+  color: #0F172A;
+}
+[data-panel-tone="clarity"] .text-\[\#EBF4FA\],
+[data-panel-tone="clarity"] .text-\[\#F1F5F9\],
+[data-panel-tone="clarity"] .text-sky-50 {
+  color: #0F172A;
+}
+[data-panel-tone="clarity"] .text-\[\#C2D6E6\],
+[data-panel-tone="clarity"] .text-\[\#90A8BC\] {
+  color: #5B677A;
+}
+[data-panel-tone="clarity"] .text-\[\#00F59B\],
+[data-panel-tone="clarity"] .text-\[\#38BDF8\] {
+  color: #15368A;
+}
+[data-panel-tone="clarity"] .bg-\[\#0D1924\],
+[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/85,
+[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/75,
+[data-panel-tone="clarity"] .bg-\[\#081118\],
+[data-panel-tone="clarity"] .bg-\[\#081118\]\/85,
+[data-panel-tone="clarity"] .bg-\[\#081118\]\/95 {
+  background-color: #F5F7FA;
+}
+[data-panel-tone="clarity"] .bg-sky-300\/10 {
+  background-color: #EEF2F7;
+  border-color: #DCE3EE;
+}
+[data-panel-tone="clarity"] code {
+  background-color: #EEF2F7;
+  color: #15368A;
+  border-color: #DCE3EE;
 }
 .research-entry {
   background: linear-gradient(120deg, #15283bed, #091625f5);

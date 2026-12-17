@@ -229,6 +229,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   title,
   icon,
   placement,
+  tone = "telemetry",
   fullscreen,
   defaultFullscreen = false,
   canFullscreen = true,
@@ -241,6 +242,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
   title: string;
   icon: ReactNode;
   placement: PanelPlacement;
+  tone?: "clarity" | "telemetry";
   fullscreen?: boolean;
   defaultFullscreen?: boolean;
   canFullscreen?: boolean;
@@ -368,25 +370,39 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         }
       : undefined;
 
+  const isClarity = tone === "clarity";
+
   const panelNode = (
     <>
       {isFullscreen && (
         <div
           aria-hidden="true"
           data-spatial-panel="true"
+          data-panel-tone={tone}
           onClick={handleToggleFullscreen}
-          className="fixed inset-0 z-[80] bg-[#04080B]/78 backdrop-blur-md"
+          className={`fixed inset-0 z-[80] backdrop-blur-md ${
+            isClarity ? "bg-[#0F172A]/30" : "bg-[#04080B]/78"
+          }`}
         />
       )}
       <aside
         data-spatial-panel="true"
+        data-panel-tone={tone}
         data-panel-fullscreen={isFullscreen ? "true" : "false"}
         aria-label={title}
         style={dragStyle}
         className={
           isFullscreen
-            ? "fixed inset-0 min-[960px]:inset-5 z-[85] min-[960px]:rounded-[14px] spatial-glass !bg-[#050D15]/98 border-[#00F59B]/35 shadow-[0_36px_110px_rgba(0,0,0,0.88)] flex flex-col overflow-hidden fade-slide-in"
-            : `fixed z-[60] rounded-[12px] spatial-glass !bg-[#050D15]/97 shadow-[0_32px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${PANEL_SHELL[placement]}`
+            ? `fixed inset-0 min-[960px]:inset-5 z-[85] min-[960px]:rounded-[14px] flex flex-col overflow-hidden fade-slide-in ${
+                isClarity
+                  ? "bg-[#FFFFFF] border border-[#DCE3EE] text-[#0F172A] shadow-[0_28px_80px_rgba(15,23,42,0.18)]"
+                  : "spatial-glass !bg-[#050D15]/98 border-[#78D5E3]/35 text-[#F1F5F9] shadow-[0_36px_110px_rgba(0,0,0,0.88)]"
+              }`
+            : `fixed z-[60] rounded-[12px] flex flex-col overflow-hidden ${
+                isClarity
+                  ? "bg-[#FFFFFF] border border-[#DCE3EE] text-[#0F172A] shadow-[0_24px_64px_rgba(15,23,42,0.12)]"
+                  : "spatial-glass !bg-[#070A0E]/97 border border-[#1E2936] text-[#F1F5F9] shadow-[0_32px_90px_rgba(0,0,0,0.75)]"
+              } ${PANEL_SHELL[placement]}`
         }
       >
       <header
@@ -394,7 +410,11 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         onPointerMove={handleHeaderPointerMove}
         onPointerUp={handleHeaderPointerUp}
         onPointerCancel={handleHeaderPointerUp}
-        className={`px-3.5 py-2.5 shrink-0 border-b border-[#94C5E8]/15 bg-[#081118]/92 flex items-center justify-between gap-2 select-none ${
+        className={`px-3.5 py-2.5 shrink-0 border-b flex items-center justify-between gap-2 select-none ${
+          isClarity
+            ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#0F172A]"
+            : "border-[#1E2936] bg-[#090D13]/96 text-[#F1F5F9]"
+        } ${
           isFullscreen
             ? ""
             : isDraggingPanel
@@ -406,13 +426,19 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
           {!isFullscreen && (
             <GripHorizontal
               size={13}
-              className="text-[#7C8E9E] shrink-0 opacity-65"
+              className={isClarity ? "text-[#7B8FB5] shrink-0" : "text-[#7C8E9E] shrink-0 opacity-65"}
             />
           )}
-          <span className="h-8 w-8 rounded-[8px] border border-[#00F59B]/30 bg-[#00F59B]/10 text-[#00F59B] flex items-center justify-center shrink-0">
+          <span
+            className={`h-8 w-8 rounded-[8px] border flex items-center justify-center shrink-0 ${
+              isClarity
+                ? "border-[#15368A]/20 bg-[#EEF2F7] text-[#15368A]"
+                : "border-[#78D5E3]/30 bg-[#78D5E3]/10 text-[#78D5E3]"
+            }`}
+          >
             {icon}
           </span>
-          <h2 className="text-sm font-semibold text-[#EBF4FA] truncate m-0">
+          <h2 className={`text-sm font-semibold truncate m-0 ${isClarity ? "text-[#0F172A]" : "text-[#F1F5F9]"}`}>
             {title}
           </h2>
         </div>
@@ -422,9 +448,24 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
             <details className="panel-actions relative" onPointerDown={e=>e.stopPropagation()}
               onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}
               onKeyDown={e=>{if(e.key==="Escape"){e.currentTarget.open=false;e.stopPropagation()}}}>
-              <summary className="cursor-pointer list-none rounded-full p-2 text-slate-300 hover:bg-white/10" aria-label="Panel actions"><MoreHorizontal size={18}/></summary>
-              <div className="absolute right-0 top-full z-50 mt-1 grid gap-1 min-w-44 rounded-xl border border-white/10 bg-[#101e2b] p-1.5 shadow-2xl"
-                onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}>
+              <summary
+                className={`cursor-pointer list-none rounded-full p-2 ${
+                  isClarity
+                    ? "text-[#5B677A] hover:bg-[#DCE3EE]/55 hover:text-[#15368A]"
+                    : "text-slate-300 hover:bg-white/10"
+                }`}
+                aria-label="Panel actions"
+              >
+                <MoreHorizontal size={18}/>
+              </summary>
+              <div
+                className={`absolute right-0 top-full z-50 mt-1 grid gap-1 min-w-44 rounded-xl border p-1.5 shadow-2xl ${
+                  isClarity
+                    ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A]"
+                    : "border-white/10 bg-[#101e2b] text-[#EBF4FA]"
+                }`}
+                onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}
+              >
                 {headerExtra}
                 {!isFullscreen && <button type="button" onClick={onFlip}>
                   {vertical?<ArrowUpDown size={14}/>:<ArrowLeftRight size={14}/>}Move panel
@@ -439,7 +480,11 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
-            className="h-8 px-2 rounded-[8px] border border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/55 hover:bg-[#3F1215]/60 flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors"
+            className={`h-8 px-2 rounded-[8px] border flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+              isClarity
+                ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#5B677A] hover:text-[#DC2626] hover:border-[#FCA5A5] hover:bg-[#FEF2F2]"
+                : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/55 hover:bg-[#3F1215]/60"
+            }`}
           >
             <X size={14} />
 
