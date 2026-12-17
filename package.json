@@ -57,6 +57,7 @@
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "topojson-client": "^3.1.0",
+    "tsx": "^4.19.2",
     "unpdf": "^3.0.0",
     "world-atlas": "^2.0.2",
     "xstate": "^5.33.5"
@@ -76,7 +77,6 @@
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^4.3.4",
     "fast-check": "^4.11.0",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vitest": "^2.1.8"

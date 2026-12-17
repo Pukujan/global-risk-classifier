@@ -1,0 +1,16 @@
+.git
+node_modules
+dist
+.env
+.env.*
+docs/visual-checks
+*.log
+.oio
+tests
+scripts
+formal
+coverage
+.claude
+.codex
+.cursor
+.gemini

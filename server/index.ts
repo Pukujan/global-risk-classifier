@@ -152,6 +152,10 @@ function emitRunEvent(runId: string, type: string, data: unknown): void {
   }
 }
 
+app.get("/healthz", (_req, res) => {
+  res.json({ ok: true, service: "global-risk-classifier" });
+});
+
 app.get("/api/health", async (_req, res) => {
   const mode = await storage.getMode();
   const octoHealth = await octoClient.health();
