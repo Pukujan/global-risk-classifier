@@ -35,7 +35,18 @@ export interface ExtractedProjectPart {
   name: string;
   originCountry?: string;
   supplier?: string;
+  hsCode?: string;
+  partNumber?: string;
   notes?: string;
+}
+
+export interface ExtractedCertificateRecord {
+  standard: string;
+  modelNumber: string | null;
+  accreditationLab: string | null;
+  issueDate: string | null;
+  expiryDate: string | null;
+  sourceFile?: string;
 }
 
 export interface CopilotTourStep {
@@ -53,6 +64,7 @@ export interface ProjectIngestResult {
   routeStops: RouteStop[];
   extractedParts: ExtractedProjectPart[];
   certificatesFound: string[];
+  extractedCertificates: ExtractedCertificateRecord[];
   gapsAndRisks: string[];
   summaryMarkdown: string;
   documentContext: string;
@@ -184,6 +196,120 @@ async function analyzeImageWithVision(
   return `Photo uploaded (${filename}). Visual inspection was temporarily unavailable.`;
 }
 
+export function extractStructuredPdfFields(
+  rawText: string,
+  sourceFile?: string
+): {
+  extractedCertificates: ExtractedCertificateRecord[];
+  bomParts: ExtractedProjectPart[];
+} {
+  // Strip wrapper headers like "[PDF: ul2271-valid.pdf]" so filenames never pollute standard matches
+  const normalized = rawText
+    .replace(/\r/g, "")
+    .replace(/^\[(?:PDF|FILE|USER NOTE|IMAGE)[^\]]*\][^\n]*$/gim, "")
+    .trim();
+  const certs: ExtractedCertificateRecord[] = [];
+  const seenStandards = new Set<string>();
+
+  const normalizeStandardCode = (raw: string): string =>
+    raw
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase()
+      .replace(/^(UL|UN|IEC|ISO|EN)\s*(\d)/, "$1 $2");
+
+  const standardMatches = Array.from(
+    normalized.matchAll(
+      /\b(UL\s*\d{3,5}|UN\s*38\.3|IEC\s*\d{4,5}(?:-\d+)?|ISO\s*\d{4,5}(?:-\d+)?|EU\s*2023\/1542|EU\s*2024\/1689|EN\s*\d{4,5}|FCC\s*Part\s*\d+|CE(?:\s+Marking)?|RoHS|REACH)\b/gi
+    )
+  ).map((m) => normalizeStandardCode(m[1]));
+
+  const modelMatch = normalized.match(
+    /(?:Covered\s+Model|Model\s*(?:No\.?|Number|#)?|Product\s+Model)[:\s]+([A-Z0-9][A-Z0-9._-]{2,40})/i
+  );
+  const labMatch = normalized.match(
+    /(?:Testing\s+Lab(?:oratory)?|Accredited\s+(?:Lab|By)|Accreditation\s+Lab|Issued\s+By|Notified\s+Body)[:\s]+([^\n|;]{3,70}?)(?=\s*(?:\||Issue\s+Date|Expiry|Valid\s+Until|Model|$))/i
+  );
+  const issueMatch = normalized.match(
+    /(?:Issue\s+Date|Issued\s+On|Date\s+of\s+Issue)[:\s]+(\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2},\s+\d{4})/i
+  );
+  const expiryMatch = normalized.match(
+    /(?:Expiry\s+Date|Expiration\s+Date|Valid\s+Until|Expires)[:\s]+(\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2},\s+\d{4})/i
+  );
+
+  for (const std of standardMatches) {
+    if (seenStandards.has(std)) continue;
+    seenStandards.add(std);
+    certs.push({
+      standard: std,
+      modelNumber: modelMatch?.[1]?.trim() ?? null,
+      accreditationLab: labMatch?.[1]?.trim() ?? null,
+      issueDate: issueMatch?.[1]?.trim() ?? null,
+      expiryDate: expiryMatch?.[1]?.trim() ?? null,
+      ...(sourceFile ? { sourceFile } : {}),
+    });
+  }
+
+  const bomParts: ExtractedProjectPart[] = [];
+  const seenParts = new Set<string>();
+  const lines = normalized
+    .split(/\n+|(?=\b(?:Part(?:\s+Name)?|Component):\s)/g)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    // 1. Key-value row: "Part: Servo Actuator | Origin: CN | Supplier: Shenzhen Motion Co. | HS: 8479.50.00.00"
+    const kvPart = line.match(
+      /(?:Part(?:\s+Name)?|Component|Item)[:\s]+([^|;]+?)(?=\s*(?:\||;|Origin|Supplier|HS|$))/i
+    );
+    if (kvPart?.[1]) {
+      const partName = kvPart[1].trim();
+      const origin = line.match(/Origin(?:\s+Country)?[:\s]+([^|;]+?)(?=\s*(?:\||;|Supplier|HS|$))/i)?.[1]?.trim();
+      const supplier = line.match(/Supplier[:\s]+([^|;]+?)(?=\s*(?:\||;|Origin|HS|$))/i)?.[1]?.trim();
+      const hs = line.match(/HS(?:\s*Code)?[:\s]+(\d{4}(?:[.\s]?\d{2}){1,3})/i)?.[1]?.replace(/\s+/g, "");
+      const key = partName.toLowerCase();
+      if (partName && !seenParts.has(key)) {
+        seenParts.add(key);
+        bomParts.push({
+          name: partName,
+          ...(origin ? { originCountry: origin } : {}),
+          ...(supplier ? { supplier } : {}),
+          ...(hs ? { hsCode: hs } : {}),
+        });
+      }
+      continue;
+    }
+
+    // 2. Pipe-delimited BOM table row: "1 | Stepper Driver | CN | Acme Motion Ltd | 8504.40.95"
+    if (line.includes("|")) {
+      const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
+      if (
+        cells.length >= 3 &&
+        !/^(?:#|no\.?|part|component|item)$/i.test(cells[0]) &&
+        !/^(?:origin|supplier|hs)/i.test(cells[1])
+      ) {
+        const startIdx = /^\d+$/.test(cells[0]) ? 1 : 0;
+        const partName = cells[startIdx];
+        const originCountry = cells[startIdx + 1];
+        const supplier = cells[startIdx + 2];
+        const hsCandidate = cells.find((c) => /^\d{4}(?:\.\d{2}){1,3}$|^\d{6,10}$/.test(c));
+        const key = partName?.toLowerCase() ?? "";
+        if (partName && key && !seenParts.has(key)) {
+          seenParts.add(key);
+          bomParts.push({
+            name: partName,
+            ...(originCountry ? { originCountry } : {}),
+            ...(supplier && supplier !== hsCandidate ? { supplier } : {}),
+            ...(hsCandidate ? { hsCode: hsCandidate } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  return { extractedCertificates: certs, bomParts };
+}
+
 async function extractSingleFileContent(params: {
   name: string;
   mime: string;
@@ -202,7 +328,12 @@ async function extractSingleFileContent(params: {
       const rawText = Array.isArray(result.text)
         ? result.text.join("\n")
         : String(result.text ?? "");
-      const cleaned = rawText.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT_PER_FILE);
+      const cleaned = rawText
+        .replace(/\r/g, "")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+        .slice(0, MAX_TEXT_PER_FILE);
       return {
         summary: {
           name,
@@ -211,7 +342,7 @@ async function extractSingleFileContent(params: {
           fromArchive,
           status: cleaned ? "read" : "skipped",
           excerpt: cleaned
-            ? cleaned.slice(0, 180)
+            ? cleaned.replace(/\s+/g, " ").slice(0, 180)
             : "PDF had no selectable text layer (scanned image PDF).",
         },
         text: cleaned ? `[PDF: ${name}]\n${cleaned}` : `[PDF: ${name}] (no selectable text)`,
@@ -464,6 +595,15 @@ export async function ingestUploadedFiles(params: {
     ? inferProductsFromQuestion(combinedText, [], salesChannel).products
     : [];
 
+  const structuredPdf = extractStructuredPdfFields(combinedText);
+  const fileGaps = filesProcessed
+    .filter((f) => f.kind === "pdf" && (f.status === "error" || f.status === "skipped"))
+    .map((f) =>
+      f.status === "error"
+        ? `Could not extract text from ${f.name} (corrupt or invalid PDF structure).`
+        : `PDF ${f.name} contains no selectable text layer (OCR required).`
+    );
+
   const cfg = getOctoConfig();
   if (cfg.vaultItemMistral && combinedText.trim().length > 0) {
     try {
@@ -478,7 +618,7 @@ export async function ingestUploadedFiles(params: {
           productName: "Concise product name (or null if unclear)",
           routeStops: [{ id: "cn", role: "origin" }, { id: "de", role: "sell" }],
           extractedParts: [
-            { name: "Real component from files", originCountry: "Country if stated", supplier: "Supplier if stated", notes: "Short detail" }
+            { name: "Real component from files", originCountry: "Country if stated", supplier: "Supplier if stated", hsCode: "HS code if stated", notes: "Short detail" }
           ],
           certificatesFound: ["CE", "ISO 13485"],
           gapsAndRisks: ["Concrete gap or compliance risk spotted in their files"],
@@ -551,6 +691,10 @@ export async function ingestUploadedFiles(params: {
                   typeof p.supplier === "string" && p.supplier.trim()
                     ? p.supplier.trim()
                     : undefined,
+                hsCode:
+                  typeof p.hsCode === "string" && p.hsCode.trim()
+                    ? p.hsCode.trim()
+                    : undefined,
                 notes:
                   typeof p.notes === "string" && p.notes.trim()
                     ? p.notes.trim()
@@ -587,21 +731,52 @@ export async function ingestUploadedFiles(params: {
             ? parsed.summaryMarkdown.trim()
             : `## Project Files Read: ${projectTitle}\n\nRead **${filesProcessed.filter((f) => f.status === "read").length}** file(s).`;
 
+        const mergedParts: ExtractedProjectPart[] = [...extractedParts];
+        for (const bp of structuredPdf.bomParts) {
+          const existing = mergedParts.find(
+            (p) => p.name.toLowerCase() === bp.name.toLowerCase()
+          );
+          if (!existing) {
+            mergedParts.push(bp);
+          } else {
+            if (!existing.originCountry && bp.originCountry) {
+              existing.originCountry = bp.originCountry;
+            }
+            if (!existing.supplier && bp.supplier) {
+              existing.supplier = bp.supplier;
+            }
+            if (!existing.hsCode && bp.hsCode) {
+              existing.hsCode = bp.hsCode;
+            }
+            if (!existing.partNumber && bp.partNumber) {
+              existing.partNumber = bp.partNumber;
+            }
+          }
+        }
+        const mergedCertsFound = Array.from(
+          new Set([
+            ...certificatesFound,
+            ...structuredPdf.extractedCertificates.map((c) => c.standard),
+          ])
+        ).slice(0, 12);
+        const mergedGaps = Array.from(new Set([...gapsAndRisks, ...fileGaps])).slice(0, 8);
+
         return {
           projectTitle,
           productSpec,
           routeStops,
-          extractedParts,
-          certificatesFound,
-          gapsAndRisks,
+          extractedParts: mergedParts,
+          certificatesFound: mergedCertsFound,
+          extractedCertificates: structuredPdf.extractedCertificates,
+          gapsAndRisks: mergedGaps,
           summaryMarkdown,
           documentContext: combinedText.slice(0, 12_000),
           filesProcessed,
           tourSteps: buildDefaultTourSteps({
             productName,
             routeStops,
-            extractedParts,
-            gapsAndRisks,
+            extractedParts: mergedParts,
+            gapsAndRisks: mergedGaps,
           }),
           liveAnalyzed: true,
         };
@@ -642,21 +817,23 @@ export async function ingestUploadedFiles(params: {
     "Ask any follow-up question in Chat and I'll reason directly over the text extracted from these files."
   );
 
+  const deterministicCerts = structuredPdf.extractedCertificates.map((c) => c.standard);
   return {
     projectTitle: fallbackTitle,
     productSpec: fallbackProduct,
     routeStops: deterministicStops,
-    extractedParts: [],
-    certificatesFound: [],
-    gapsAndRisks: [],
+    extractedParts: structuredPdf.bomParts,
+    certificatesFound: deterministicCerts,
+    extractedCertificates: structuredPdf.extractedCertificates,
+    gapsAndRisks: fileGaps,
     summaryMarkdown: summaryLines.join("\n"),
     documentContext: combinedText.slice(0, 12_000),
     filesProcessed,
     tourSteps: buildDefaultTourSteps({
       productName: fallbackProduct?.name ?? fallbackTitle,
       routeStops: deterministicStops,
-      extractedParts: [],
-      gapsAndRisks: [],
+      extractedParts: structuredPdf.bomParts,
+      gapsAndRisks: fileGaps,
     }),
     liveAnalyzed: false,
   };

@@ -1,11 +1,5 @@
 import dotenv from "dotenv";
 dotenv.config({ override: true });
-import {
-  DUCKLAKE_SCHEMA_DDL,
-  DUCKLAKE_SCHEMA_VERSION,
-  buildDuckLakeMaintenanceSql,
-} from "./ducklakeSchema.js";
-
 export interface OctoConfig {
   baseUrl: string;
   workspaceId: string;
@@ -169,92 +163,18 @@ export class OctoClient {
     return { ok: true, rows: res.data?.rows ?? [] };
   }
 
-  /**
-   * Executes a DuckLake SQL statement via OctoDB's workspace query endpoint.
-   * Falls back cleanly without throwing when the workspace lakehouse is offline or unprovisioned.
-   */
-  async execDuckLakeSql<T = Record<string, unknown>>(
-    sql: string,
-    params?: unknown[]
-  ): Promise<{
-    ok: boolean;
-    notProvisioned?: boolean;
-    rows: T[];
-    error?: string;
-  }> {
-    return this.querySql<T>(sql, params);
-  }
-
-  /**
-   * Idempotently initializes Bronze / Silver / Gold ZSTD Parquet schemas & serving views
-   * defined in `server/ducklakeSchema.ts`.
-   */
-  async initDuckLakeSchemas(): Promise<{
-    ok: boolean;
-    schemaVersion: string;
-    executed: number;
-    failed: number;
-    errors: string[];
-  }> {
-    if (!this.cfg.apiKey) {
-      return {
-        ok: false,
-        schemaVersion: DUCKLAKE_SCHEMA_VERSION,
-        executed: 0,
-        failed: DUCKLAKE_SCHEMA_DDL.length,
-        errors: ["OCTO_API_KEY not configured"],
-      };
+  /** Native dataset and analytics routes are separate from the workspace PostgreSQL API. */
+  async analytics<T>(path: "datasets" | `datasets/${string}/snapshots` | "analytics/specs" | "analytics/queries" |
+    `analytics/queries/${string}` | `analytics/results/${string}/rows`, body?: object): Promise<T> {
+    if (!this.hasApiKey) throw new Error("OCTO_API_KEY not configured");
+    const response = await this.request<T & { error?: string }>(
+      `/api/workspaces/${encodeURIComponent(this.workspaceId)}/${path}`,
+      { method: body === undefined ? "GET" : "POST", body, timeoutMs: 30000 }
+    );
+    if (!response.ok || !response.data) {
+      throw new Error(`Octo ${path} failed (${response.status}): ${response.data?.error ?? "invalid response"}`);
     }
-
-    let executed = 0;
-    let failed = 0;
-    const errors: string[] = [];
-
-    for (const ddl of DUCKLAKE_SCHEMA_DDL) {
-      const res = await this.execDuckLakeSql(ddl);
-      if (res.ok) {
-        executed += 1;
-      } else {
-        failed += 1;
-        errors.push(res.error ?? "Unknown DuckLake DDL error");
-        if (res.notProvisioned) break;
-      }
-    }
-
-    return {
-      ok: failed === 0 && executed > 0,
-      schemaVersion: DUCKLAKE_SCHEMA_VERSION,
-      executed,
-      failed,
-      errors,
-    };
-  }
-
-  /**
-   * Runs off-peak DuckLake maintenance routines (merge adjacent files, rewrite ZSTD Parquet,
-   * expire snapshots older than `retainDays`, cleanup orphaned R2 objects).
-   */
-  async runDuckLakeMaintenance(
-    catalogAlias = "lake",
-    retainDays = 60
-  ): Promise<{ ok: boolean; statementsRun: number; errors: string[] }> {
-    const statements = buildDuckLakeMaintenanceSql(catalogAlias, retainDays);
-    let statementsRun = 0;
-    const errors: string[] = [];
-    for (const stmt of statements) {
-      const res = await this.execDuckLakeSql(stmt);
-      if (res.ok) {
-        statementsRun += 1;
-      } else {
-        errors.push(`${stmt} -> ${res.error ?? "failed"}`);
-        if (res.notProvisioned) break;
-      }
-    }
-    return {
-      ok: errors.length === 0 && statementsRun === statements.length,
-      statementsRun,
-      errors,
-    };
+    return response.data;
   }
 
   async upsertGraph(

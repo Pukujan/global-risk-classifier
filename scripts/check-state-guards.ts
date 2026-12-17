@@ -146,6 +146,75 @@ function checkFile(filePath: string) {
       });
     }
   }
+
+  // Rule 6: No swallowed DB/Graph/RAG/Epistemic write errors via .catch(() => {})
+  if (rel.startsWith("server/")) {
+    const swallowedPattern =
+      /octoClient\.(?:upsertGraph|recordEpistemic|ingestRagDocument)\([\s\S]{0,240}?\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = swallowedPattern.exec(code)) !== null) {
+      violations.push({
+        file: rel,
+        line: lineOf(sf, m.index),
+        rule: "no-swallowed-db-writes",
+        message: "Swallowing OctoDB graph/epistemic/RAG write failures with .catch(() => {}) is forbidden.",
+      });
+    }
+  }
+
+  // Rule 7: Hardcoded baseline ELT serving caches must stay strictly gated behind NODE_ENV === "test"
+  if (rel === "server/prefetchPipeline.ts") {
+    const directBootCall = code.match(/\ninitBaselineEltCaches\(\);/);
+    if (directBootCall) {
+      violations.push({
+        file: rel,
+        line: lineOf(sf, directBootCall.index ?? 0),
+        rule: "no-hardcoded-serving-caches",
+        message: "initBaselineEltCaches() must be gated behind NODE_ENV === 'test' at module top-level.",
+      });
+    }
+  }
+
+  // Rule 8 & Rule 9 in server/index.ts
+  if (rel === "server/index.ts") {
+    const evalStart = code.indexOf("async function executeV1RouteEvaluate");
+    if (evalStart !== -1) {
+      const evalSlice = code.slice(evalStart, evalStart + 7000);
+      if (
+        evalSlice.includes('"verified_clear"') &&
+        (!evalSlice.includes("sanctionsCoverage.verifiedFull") ||
+          !evalSlice.includes("tariffCoverage.verifiedFull") ||
+          !evalSlice.includes("unverified_coverage"))
+      ) {
+        violations.push({
+          file: rel,
+          line: lineOf(sf, evalStart),
+          rule: "no-unverified-clear",
+          message: "executeV1RouteEvaluate must verify sanctions/tariff dataset coverage before emitting verified_clear.",
+        });
+      }
+    }
+
+    const adminRoutes = [
+      "/api/elt/run",
+      "/api/pipeline/prefetch",
+      "/api/ontology/promote/:id",
+      "/api/review-queue/:id/decision",
+    ];
+    for (const route of adminRoutes) {
+      const idx = code.indexOf(`"${route}"`);
+      if (idx === -1) continue;
+      const lineSnippet = code.slice(idx, idx + 120);
+      if (!lineSnippet.includes("requireAdminAuth")) {
+        violations.push({
+          file: rel,
+          line: lineOf(sf, idx),
+          rule: "no-unauthenticated-admin-mutations",
+          message: `Mutating admin route ${route} must require requireAdminAuth middleware.`,
+        });
+      }
+    }
+  }
 }
 
 const files = [
@@ -165,4 +234,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log(`[check:guards] PASS — Verified ${files.length} source files against all 5 architectural guardrails.`);
+console.log(`[check:guards] PASS — Verified ${files.length} source files against all 9 architectural guardrails.`);

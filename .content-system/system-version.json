@@ -1,0 +1,29 @@
+{
+  "schema_version": "content-generation.adapter.v1",
+  "system": "content-generation-modules",
+  "helper_repository": "https://github.com/Pukujan/content-generation-modules",
+  "helper_version": "0.5.13",
+  "helper_commit": "c47740d71ca68be6a782b24dd8f28b905c620506",
+  "helper_pin_note": "FULL CGM 0.5.13 @ c47740d71ca68be6a782b24dd8f28b905c620506 from agent-stack-train checkout. Seven modules including human-output-naming.",
+  "modules": [
+    "brand-foundation",
+    "content-context",
+    "writing-direction",
+    "human-sounding-writing",
+    "human-output-naming",
+    "visual-direction",
+    "image-generation"
+  ],
+  "authoritative_project_files": [
+    "AGENTS.md",
+    "PROJECT.md",
+    "README.md",
+    "docs/PDD.md",
+    "docs/SDD.md",
+    "docs/VALIDATION.md",
+    "docs/PROPER_DATA_SPEC.md",
+    "docs/MASTER_PLAN_AND_VERIFICATION.md"
+  ],
+  "review_outputs": [],
+  "adoption_status": "adapter initialized at full 0.5.13 for Global Risk Classifier ACS + OIO installation"
+}

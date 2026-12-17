@@ -23,6 +23,34 @@ import {
   type PanelPlacement,
 } from "./Instruments.js";
 
+function TariffBadges({ comp }: { comp: ComponentOriginItem }) {
+  if (!comp.hs6Code && !comp.primaryTariffSource) return null;
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1 text-[10px] font-semibold leading-4">
+      {comp.hs6Code && (
+        <span className="rounded-full border border-[#38BDF8]/30 bg-[#081522] px-1.5 tabular-nums text-[#BAE6FD]">
+          HS {comp.hs6Code}
+        </span>
+      )}
+      {comp.primaryTariffSource === "verified_official" && (
+        <span className="rounded-full border border-[#00F59B]/35 bg-[#00F59B]/10 px-1.5 text-[#00F59B]">
+          Verified Official
+        </span>
+      )}
+      {comp.primaryTariffSource === "inferred_estimate" && (
+        <span className="rounded-full border border-[#94C5E8]/25 bg-[#0D1924] px-1.5 text-[#FDE68A]">
+          Est. Rate
+        </span>
+      )}
+    </span>
+  );
+}
+
+function tariffLabel(value: number | undefined, source: ComponentOriginItem["primaryTariffSource"]) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return source === "verified_official" ? `${value}%` : `~${value}%`;
+}
+
 export function BlueprintWorkspace({
   supplyChain,
   loading = false,
@@ -531,6 +559,8 @@ export function BlueprintWorkspace({
     : 0;
   const primaryTariff = activeComp?.primaryTariffPct;
   const altTariff = activeComp?.alternateTariffPct;
+  const primaryRate = tariffLabel(primaryTariff, activeComp?.primaryTariffSource);
+  const alternateRate = tariffLabel(altTariff, activeComp?.alternateTariffSource);
   const estimate = (value: number | undefined, unit: string) =>
     value != null && Number.isFinite(value) ? `~${value}${unit}` : "—";
   const tariffPct = activeOverride
@@ -682,7 +712,9 @@ export function BlueprintWorkspace({
             </div>
             <div className="h-6 w-px bg-[#94C5E8]/20" />
             <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
-              {estimate(hoveredOverride ? hoveredOverride.tariffPct : hoveredComp.primaryTariffPct, "%")}
+              {hoveredOverride
+                ? estimate(hoveredOverride.tariffPct, "%")
+                : tariffLabel(hoveredComp.primaryTariffPct, hoveredComp.primaryTariffSource)}
             </div>
             <div className="font-mono-code text-[11px] text-[#90A8BC]">
               {estimate(hoveredOverride ? hoveredOverride.transitDays : hoveredComp.primaryTransitDays, "d")}
@@ -1010,13 +1042,15 @@ export function BlueprintWorkspace({
                       key={comp.id}
                       type="button"
                       onClick={() => setSelectedId(comp.id)}
-                      className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-semibold cursor-pointer transition-colors ${
+                      aria-pressed={isSel}
+                      className={`flex min-w-0 max-w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5 rounded-[7px] border text-left text-[11px] font-semibold cursor-pointer transition-colors ${
                         isSel
                           ? "border-[#00F59B]/60 bg-[#00F59B]/14 text-[#00F59B]"
                           : "border-[#94C5E8]/18 bg-[#0D1924]/70 text-[#BDD0E0] hover:border-[#38BDF8]/45"
                       }`}
                     >
-                      {comp.component}
+                      <span className="[overflow-wrap:anywhere]">{comp.component}</span>
+                      <TariffBadges comp={comp} />
                     </button>
                   );
                 })}
@@ -1038,8 +1072,8 @@ export function BlueprintWorkspace({
                     <MetricGauge
                       value={tariffPct ?? 0}
                       max={35}
-                      displayValue={estimate(tariffPct, "%")}
-                      label="Est. tariff"
+                      displayValue={activeOverride ? estimate(tariffPct, "%") : activeHubMode === "alternate" ? alternateRate : primaryRate}
+                      label="Tariff rate"
                       tone={tariffPct == null ? "cyan" : tariffPct >= 20 ? "warn" : "accent"}
                       size={84}
                     />
@@ -1076,6 +1110,12 @@ export function BlueprintWorkspace({
 
                 {/* Clickable Primary vs Alternate Sourcing Switcher + Live Diff */}
                 <div className="grid gap-2">
+                  {(activeComp.hs6Code || activeComp.primaryTariffSource) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#C2D6E6]">
+                      Primary tariff
+                      <TariffBadges comp={activeComp} />
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1098,7 +1138,7 @@ export function BlueprintWorkspace({
                       <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
                         <span className="truncate">Primary hub</span>
                         <span className="font-mono-code text-[10px] text-[#00F59B]">
-                          {estimate(primaryTariff, "%")}
+                          {primaryRate}
                         </span>
                       </div>
                       <div
@@ -1131,7 +1171,7 @@ export function BlueprintWorkspace({
                       <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
                         <span className="truncate">Alternate hub</span>
                         <span className="font-mono-code text-[10px] text-[#38BDF8]">
-                          {estimate(altTariff, "%")}
+                          {alternateRate}
                         </span>
                       </div>
                       <div
@@ -1145,6 +1185,13 @@ export function BlueprintWorkspace({
                       </div>
                     </button>
                   </div>
+
+                  {activeComp.tariffCitation && (
+                    <p className="m-0 border-l-2 border-[#38BDF8]/50 pl-2 text-[11px] leading-relaxed text-[#C2D6E6] [overflow-wrap:anywhere]">
+                      <span className="font-semibold text-[#7DD3FC]">Tariff source · </span>
+                      {activeComp.tariffCitation}
+                    </p>
+                  )}
 
                   {compareOpen && (
                     <div className="rounded-[9px] border border-[#38BDF8]/35 bg-[#081522]/90 p-3 grid gap-2.5 fade-slide-in">
@@ -1167,10 +1214,10 @@ export function BlueprintWorkspace({
 
                       <div className="grid gap-1.5 text-xs">
                         <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
-                          <span className="text-[#90A8BC]">Est. tariff</span>
+                          <span className="text-[#90A8BC]">Tariff rate</span>
                           <div className="flex items-center gap-2 font-mono-code">
                             <span className="text-[#EBF4FA]">
-                              {estimate(primaryTariff, "%")} → {estimate(altTariff, "%")}
+                              {primaryRate} → {alternateRate}
                             </span>
                             {tariffDelta != null && (
                               <span

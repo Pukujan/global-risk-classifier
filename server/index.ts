@@ -69,6 +69,10 @@ import {
 } from "./tanstackAiStream.js";
 import {
   fetchFormattedOpenFeed,
+  getAllDatasetManifests,
+  getCorridorEventsForTarget,
+  getSanctionsCoverageStatus,
+  getTariffCoverageStatus,
   OFFICIAL_SOURCE_REGISTRY,
   queryCorridorPulseRollup,
   queryEffectiveLaneTariffs,
@@ -78,6 +82,8 @@ import {
   startEltScheduler,
   startPrefetchScheduler,
 } from "./prefetchPipeline.js";
+import { forecastCorridor30d } from "./feeds/corridorForecaster.js";
+import type { CorridorDailyObservation } from "./dataModel.js";
 import {
   getOntologyRawYaml,
   loadOntologySchema,
@@ -98,6 +104,30 @@ import type {
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+
+function requireAdminAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  const configured = (process.env.ADMIN_API_TOKEN ?? "").trim();
+  if (!configured) {
+    res.status(403).json({ error: "Admin mutations are disabled (ADMIN_API_TOKEN not configured)" });
+    return;
+  }
+  const authHeader = String(req.headers.authorization ?? "");
+  const bearer = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const headerToken = String(req.headers["x-admin-token"] ?? "").trim();
+  const supplied = bearer || headerToken;
+  if (!supplied || supplied !== configured) {
+    res.status(401).json({ error: "Unauthorized: valid admin token required" });
+    return;
+  }
+  next();
+}
+
 app.post("/api/workshop/agent", workshopAgent);
 
 const projectUpload = multer({
@@ -485,6 +515,7 @@ async function loadComplianceCatalogWithLive(): Promise<{
       introducedDate?: string;
       effectiveDate?: string;
       statusText?: string;
+      quarantined?: boolean;
       summary?: string;
       sourceTitle?: string;
       sourceUrl?: string;
@@ -512,7 +543,12 @@ async function loadComplianceCatalogWithLive(): Promise<{
         const statusText = String(row.statusText ?? "").trim();
 
         if (!id || !title) continue;
-        if (id.startsWith("preview-") || statusText.toLowerCase().includes("unreviewed research preview")) {
+        if (
+          row.quarantined === true ||
+          statusText.toLowerCase().includes("quarantined") ||
+          id.startsWith("preview-") ||
+          statusText.toLowerCase().includes("unreviewed research preview")
+        ) {
           continue;
         }
         if (
@@ -1126,7 +1162,7 @@ app.get("/api/ontology", async (_req, res) => {
   });
 });
 
-app.post("/api/ontology/promote/:id", async (req, res) => {
+app.post("/api/ontology/promote/:id", requireAdminAuth, async (req, res) => {
   const items = await storage.listReviewQueue();
   const target = items.find(
     (i) => i.id === req.params.id && i.itemType === "ontology_candidate"
@@ -1156,7 +1192,7 @@ app.post("/api/ontology/promote/:id", async (req, res) => {
   res.json({ promoted: updated });
 });
 
-app.post("/api/pipeline/prefetch", async (req, res) => {
+app.post("/api/pipeline/prefetch", requireAdminAuth, async (req, res) => {
   const jurisdictions = Array.isArray(req.body?.jurisdictions)
     ? (req.body.jurisdictions as string[])
     : undefined;
@@ -3014,7 +3050,7 @@ app.get("/api/review-queue", async (_req, res) => {
   res.json({ items });
 });
 
-app.post("/api/review-queue/:id/decision", async (req, res) => {
+app.post("/api/review-queue/:id/decision", requireAdminAuth, async (req, res) => {
   const items = await storage.listReviewQueue();
   const target = items.find((i) => i.id === req.params.id);
   if (!target) {
@@ -3170,11 +3206,13 @@ async function executeV1RegulationsSearch(params: {
   const activeRules: V1RegulationsSearchResponse["activeRules"] = [];
   const pendingProposals: V1RegulationsSearchResponse["pendingProposals"] = [];
   const enforcementAndRecalls: V1RegulationsSearchResponse["enforcementAndRecalls"] = [];
+  const unverifiedResearchLeads: NonNullable<V1RegulationsSearchResponse["unverifiedResearchLeads"]> = [];
   const provenance: SourceProvenance[] = [];
   const seen = new Set<string>();
 
   for (const r of catalog.records) {
     if (jFilter && r.jurisdictionId.toLowerCase() !== jFilter) continue;
+    if (r.id.startsWith("preview-") || r.statusText.toLowerCase().includes("quarantined")) continue;
     const hay = `${r.title} ${r.summary} ${r.requiredStandardCode ?? ""} ${r.jurisdictionName}`.toLowerCase();
     if (qTerms.length > 0 && !qTerms.some((t) => hay.includes(t))) continue;
     const meta = extractMultiDomainMetadata(r.summary, r.title);
@@ -3183,6 +3221,9 @@ async function executeV1RegulationsSearch(params: {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
 
+    const perspective = (
+      r.liveSynced ? "ai_research" : "policy_owner"
+    ) as "policy_owner" | "legal_counsel" | "ai_research";
     const portal = getVerifiedPortalForJurisdiction(r.jurisdictionId);
     provenance.push({
       sourceId: r.id,
@@ -3190,7 +3231,7 @@ async function executeV1RegulationsSearch(params: {
       url: r.sourceUrl,
       publisher: portal?.primaryAgencies[0] ?? r.sourceTitle,
       jurisdictionId: r.jurisdictionId,
-      perspective: r.liveSynced ? "ai_research" : "policy_owner",
+      perspective,
       licenseTier: portal?.licenseTier ?? "open_attribution",
       attributionText: portal?.attributionText ?? r.sourceTitle,
       retrievedAt: new Date().toISOString(),
@@ -3219,15 +3260,29 @@ async function executeV1RegulationsSearch(params: {
         excerpt: r.summary.slice(0, 400),
         sourceUrl: r.sourceUrl,
       });
-    } else {
+    } else if (perspective === "policy_owner" || perspective === "legal_counsel") {
       activeRules.push({
         docId: r.id,
         title: r.title,
         jurisdictionId: r.jurisdictionId,
         scoreDomain: meta.scoreDomain,
         modality: meta.modality,
-        perspective: r.liveSynced ? "ai_research" : "policy_owner",
+        perspective,
         standards: r.requiredStandardCode ? [r.requiredStandardCode, ...meta.standards] : meta.standards,
+        effectiveDate: r.effectiveDate,
+        excerpt: r.summary.slice(0, 400),
+        sourceUrl: r.sourceUrl,
+        rerankScore: null,
+      });
+    } else {
+      unverifiedResearchLeads.push({
+        docId: r.id,
+        title: r.title,
+        jurisdictionId: r.jurisdictionId,
+        scoreDomain: meta.scoreDomain,
+        modality: meta.modality,
+        perspective: "ai_research",
+        standards: meta.standards,
         effectiveDate: r.effectiveDate,
         excerpt: r.summary.slice(0, 400),
         sourceUrl: r.sourceUrl,
@@ -3241,7 +3296,7 @@ async function executeV1RegulationsSearch(params: {
     if (seen.has(docId)) continue;
     seen.add(docId);
     const meta = extractMultiDomainMetadata(ch.content, ch.title);
-    activeRules.push({
+    unverifiedResearchLeads.push({
       docId,
       title: ch.title,
       jurisdictionId: ch.jurisdictionId ?? jFilter ?? "global",
@@ -3260,6 +3315,11 @@ async function executeV1RegulationsSearch(params: {
   if (activeRules.length === 0 && pendingProposals.length === 0 && enforcementAndRecalls.length === 0) {
     unknownGaps.push(`No verified statutes or RAG passages matched "${q}"${jFilter ? ` in ${jFilter}` : ""}.`);
   }
+  if (unverifiedResearchLeads.length > 0) {
+    unknownGaps.push(
+      `${unverifiedResearchLeads.length} unapproved ai_research lead(s) held in unverifiedResearchLeads[] outside activeRules[].`
+    );
+  }
 
   return wrapV1Envelope(
     {
@@ -3269,6 +3329,7 @@ async function executeV1RegulationsSearch(params: {
       activeRules: activeRules.slice(0, limit),
       pendingProposals: pendingProposals.slice(0, limit),
       enforcementAndRecalls: enforcementAndRecalls.slice(0, limit),
+      unverifiedResearchLeads: unverifiedResearchLeads.slice(0, limit),
     },
     provenance.slice(0, 20),
     unknownGaps,
@@ -3324,6 +3385,15 @@ app.get("/v1/tariffs/lookup", (req, res) => {
   res.json(wrapV1Envelope({ origin, destination, hsCode: hsCode ?? null, tariffs }, prov, gaps, asOfDate));
 });
 
+app.get("/v1/datasets/manifests", (_req, res) => {
+  const manifests = getAllDatasetManifests();
+  const gaps =
+    manifests.length === 0
+      ? ["No bulk DatasetManifests synced yet; lookups fall back to unverified coverage status."]
+      : [];
+  res.json(wrapV1Envelope({ manifests }, [], gaps));
+});
+
 app.get("/v1/entities/screen", (req, res) => {
   const name = String(req.query.name ?? "").trim();
   if (!name) {
@@ -3335,6 +3405,13 @@ app.get("/v1/entities/screen", (req, res) => {
     country: req.query.country ? String(req.query.country) : undefined,
     minScore: req.query.minScore ? Number(req.query.minScore) : 0.6,
   });
+  const coverage = getSanctionsCoverageStatus();
+  const gaps: string[] = [];
+  if (hits.length === 0 && !coverage.verifiedFull) {
+    gaps.push(
+      `Sanctions screening returned 0 hits with incomplete dataset coverage: ${coverage.missingDatasets.join(", ")}.`
+    );
+  }
   const prov: SourceProvenance[] = hits.map((h) => ({
     sourceId: h.entityId,
     title: `${h.canonicalName} (${h.effectiveProgram})`,
@@ -3346,7 +3423,18 @@ app.get("/v1/entities/screen", (req, res) => {
     attributionText: "Trade.gov CSL (Public Domain)",
     retrievedAt: new Date().toISOString(),
   }));
-  res.json(wrapV1Envelope({ query: name, normalizedTokens: normalizeEntityTokens(name), hits }, prov, []));
+  res.json(
+    wrapV1Envelope(
+      {
+        query: name,
+        normalizedTokens: normalizeEntityTokens(name),
+        coverageStatus: coverage.verifiedFull ? "verified_full" : "unverified_coverage",
+        hits,
+      },
+      prov,
+      gaps
+    )
+  );
 });
 
 app.get("/v1/corridors/pulse", (req, res) => {
@@ -3356,14 +3444,98 @@ app.get("/v1/corridors/pulse", (req, res) => {
     return;
   }
   const windowDays: 7 | 30 = Number(req.query.windowDays) === 7 ? 7 : 30;
-  const pulse = queryCorridorPulseRollup({ target, windowDays });
-  const gaps = pulse.verifiedIncidentsCount === 0 && pulse.mediaSpikesCount === 0
-    ? [`No verified corridor disruption notices recorded for '${target}' in the ${windowDays}-day window.`]
-    : [];
-  res.json(wrapV1Envelope(pulse, [], gaps));
+  const asOfDate = req.query.asOfDate ? String(req.query.asOfDate) : undefined;
+  const pulse = queryCorridorPulseRollup({ target, windowDays, asOfDate });
+  const provenance: SourceProvenance[] = (pulse.provenanceSources ?? []).map((src) => ({
+    sourceId: src.eventId,
+    title: src.title,
+    url: src.url,
+    publisher: src.provider,
+    jurisdictionId: pulse.targetId,
+    perspective: "policy_owner",
+    licenseTier: src.licenseTier,
+    attributionText: src.provider,
+    retrievedAt: src.occurredAt,
+  }));
+  const gaps =
+    pulse.verifiedIncidentsCount === 0 && pulse.mediaSpikesCount === 0
+      ? [`No verified corridor disruption notices recorded for '${target}' in the ${windowDays}-day window ending ${asOfDate ?? "today"}.`]
+      : [];
+  res.json(wrapV1Envelope(pulse, provenance, gaps, asOfDate));
 });
 
-app.post("/api/elt/run", async (_req, res) => {
+app.get("/v1/corridors/forecast", (req, res) => {
+  const target = String(req.query.target ?? "").trim();
+  if (!target) {
+    res.status(400).json({ error: "Query parameter 'target' is required" });
+    return;
+  }
+  const asOfDate = req.query.asOfDate
+    ? String(req.query.asOfDate).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const events = getCorridorEventsForTarget(target);
+  const dailyByDate = new Map<string, CorridorDailyObservation>();
+
+  for (const ev of events) {
+    const date = ev.occurredAt.slice(0, 10);
+    if (!date || date > asOfDate) continue;
+    const prev = dailyByDate.get(date) ?? {
+      date,
+      gdeltVolume: 0,
+      gdeltTone: 0,
+      portwatchTransitDeltaPct: null,
+      officialAdvisoryActive: false,
+    };
+    if (ev.provider === "gdelt_v2") {
+      prev.gdeltVolume = Math.max(prev.gdeltVolume, ev.severityScore);
+      if (typeof ev.toneScore === "number") prev.gdeltTone = ev.toneScore;
+    }
+    if (ev.provider === "imf_portwatch" && typeof ev.transitDeltaPct === "number") {
+      prev.portwatchTransitDeltaPct = ev.transitDeltaPct;
+    }
+    if (ev.verifiedTier === "official_notice" || ev.verifiedTier === "verified_incident") {
+      const expiresMs = ev.expiresAt ? Date.parse(ev.expiresAt) : Number.NaN;
+      const asOfMs = Date.parse(`${asOfDate}T23:59:59.999Z`);
+      if (!ev.expiresAt || (Number.isFinite(expiresMs) && expiresMs >= asOfMs)) {
+        prev.officialAdvisoryActive = true;
+      }
+    }
+    dailyByDate.set(date, prev);
+  }
+
+  const activeOfficialAdvisoriesCount = events.filter((ev) => {
+    if (ev.verifiedTier !== "official_notice") return false;
+    const occurredDate = ev.occurredAt.slice(0, 10);
+    if (occurredDate > asOfDate) return false;
+    if (!ev.expiresAt) return true;
+    return ev.expiresAt.slice(0, 10) >= asOfDate;
+  }).length;
+
+  const forecast = forecastCorridor30d({
+    corridorId: target,
+    asOfDate,
+    dailyHistory: Array.from(dailyByDate.values()),
+    activeOfficialAdvisoriesCount,
+  });
+
+  const provenance: SourceProvenance[] = events
+    .filter((ev) => Boolean(ev.sourceUrl) && ev.occurredAt.slice(0, 10) <= asOfDate)
+    .map((ev) => ({
+      sourceId: ev.eventId,
+      title: `${ev.actorPrimary ?? ev.provider}: ${ev.eventCategory.replace(/_/g, " ")}`,
+      url: ev.sourceUrl as string,
+      publisher: ev.provider,
+      jurisdictionId: target.toLowerCase(),
+      perspective: "policy_owner",
+      licenseTier: ev.licenseTier,
+      attributionText: ev.attributionText,
+      retrievedAt: ev.occurredAt,
+    }));
+
+  res.json(wrapV1Envelope(forecast, provenance, forecast.unknownGaps, asOfDate));
+});
+
+app.post("/api/elt/run", requireAdminAuth, async (_req, res) => {
   const summary = await runFullEltCycle();
   res.json(summary);
 });
@@ -3418,7 +3590,7 @@ async function executeV1RouteEvaluate(
   if (stops.some((s) => s.id === "tw" || s.id === "cn")) corridorIds.add("taiwan_strait");
   if (stops.some((s) => s.id === "eu" || s.id === "de" || s.id === "nl")) corridorIds.add("red_sea_suez");
   const corridorPulses = Array.from(corridorIds).map((target) =>
-    queryCorridorPulseRollup({ target, windowDays: 30 })
+    queryCorridorPulseRollup({ target, windowDays: 30, asOfDate })
   );
 
   const activeRegFindings: string[] = [];
@@ -3428,6 +3600,48 @@ async function executeV1RouteEvaluate(
   const unknownGaps: string[] = [];
   const provenance: SourceProvenance[] = [];
   const whatAffectsWhat: CausalPropagationPath[] = [];
+
+  // Query ArcadeDB causal graph for real multi-hop regulatory/supply-chain edges
+  const stopKeys = stops.map((s) => `'${s.id.replace(/[^a-z0-9_-]/gi, "")}'`).join(", ");
+  let graphCausalOk = false;
+  try {
+    const graphRes = await octoClient.queryGraph<{
+      fromKey?: string;
+      relType?: string;
+      toKey?: string;
+      title?: string;
+      sourceUrl?: string;
+    }>(
+      `SELECT @type AS relType, out.key AS fromKey, in.key AS toKey, out.title AS title, out.sourceUrl AS sourceUrl FROM E WHERE out.key IN [${stopKeys}] OR in.key IN [${stopKeys}] LIMIT 25`,
+      "sql",
+      "default"
+    );
+    graphCausalOk = graphRes.ok;
+    if (graphRes.ok && Array.isArray(graphRes.rows)) {
+      for (const row of graphRes.rows.slice(0, 6)) {
+        if (!row.fromKey || !row.toKey) continue;
+        whatAffectsWhat.push({
+          triggerNodeType: "LegalInstrument",
+          triggerLabel: String(row.title ?? row.fromKey),
+          hops: [
+            {
+              relation: String(row.relType ?? "APPLIES_TO"),
+              targetNodeType: "Jurisdiction",
+              targetLabel: String(row.toKey).toUpperCase(),
+            },
+          ],
+          impactSummary: `Graph edge ${row.fromKey} -> ${row.relType ?? "APPLIES_TO"} -> ${row.toKey}.`,
+          mitigationLever: null,
+          sourceUrl: row.sourceUrl ? String(row.sourceUrl) : null,
+        });
+      }
+    }
+  } catch {
+    graphCausalOk = false;
+  }
+  if (!graphCausalOk) {
+    unknownGaps.push("causal_graph_unavailable");
+  }
 
   for (const rep of reports) {
     if (!rep.reviewedChecklist) {
@@ -3491,6 +3705,24 @@ async function executeV1RouteEvaluate(
   const maxCorridorSev = corridorPulses
     .map((c) => c.verifiedMeanSeverity)
     .filter((v): v is number => v !== null);
+  const sanctionsCoverage = getSanctionsCoverageStatus();
+  const primaryOrigin = originStops[0]?.id ?? "";
+  const primarySell = sellStops[0]?.id ?? "";
+  const tariffCoverage =
+    primaryOrigin && primarySell
+      ? getTariffCoverageStatus(primaryOrigin, primarySell)
+      : { verifiedFull: false, missingDatasets: ["missing_origin_or_sell_stop"] };
+
+  if ((body.suppliers?.length ?? 0) > 0 && entityHits.length === 0 && !sanctionsCoverage.verifiedFull) {
+    unknownGaps.push(
+      `Sanctions screening coverage incomplete: ${sanctionsCoverage.missingDatasets.join(", ")}.`
+    );
+  }
+  if (maxDuty === 0 && !tariffCoverage.verifiedFull) {
+    unknownGaps.push(
+      `Zero-duty tariff verification incomplete: ${tariffCoverage.missingDatasets.join(", ")}.`
+    );
+  }
 
   const pillars: Record<RiskPillarKey, RiskPillarMeasure> = {
     regulatory_and_enforcement: {
@@ -3508,7 +3740,16 @@ async function executeV1RouteEvaluate(
     tariffs_and_origin: {
       pillar: "tariffs_and_origin",
       label: "Tariffs & Origin",
-      status: maxDuty === null ? "unknown" : maxDuty >= 20 ? "action_required" : "verified_clear",
+      status:
+        maxDuty === null
+          ? "unknown"
+          : maxDuty >= 20
+          ? "action_required"
+          : maxDuty > 0
+          ? "duty_applicable"
+          : tariffCoverage.verifiedFull
+          ? "verified_clear"
+          : "unverified_coverage",
       numerator: maxDuty,
       denominator: maxDuty !== null ? 100 : null,
       measuredUnit: "stacked duty %",
@@ -3532,11 +3773,25 @@ async function executeV1RouteEvaluate(
     supplier_and_entity: {
       pillar: "supplier_and_entity",
       label: "Supplier & Entity Screening",
-      status: (body.suppliers?.length ?? 0) === 0 ? "unknown" : entityHits.length > 0 ? "safety_or_sanction_block" : "verified_clear",
+      status:
+        (body.suppliers?.length ?? 0) === 0
+          ? "unknown"
+          : entityHits.length > 0
+          ? "safety_or_sanction_block"
+          : sanctionsCoverage.verifiedFull
+          ? "verified_clear"
+          : "unverified_coverage",
       numerator: (body.suppliers?.length ?? 0) > 0 ? entityHits.length : null,
       denominator: (body.suppliers?.length ?? 0) > 0 ? body.suppliers!.length : null,
       measuredUnit: "CSL restricted hits",
-      headlineValue: (body.suppliers?.length ?? 0) === 0 ? "Unknown (no suppliers provided)" : `${entityHits.length} restricted-party hits`,
+      headlineValue:
+        (body.suppliers?.length ?? 0) === 0
+          ? "Unknown (no suppliers provided)"
+          : entityHits.length > 0
+          ? `${entityHits.length} restricted-party hits`
+          : sanctionsCoverage.verifiedFull
+          ? "0 restricted-party hits (verified full coverage)"
+          : "0 hits (unverified coverage — bulk sanctions manifests incomplete)",
       activeFindings: entityHits.map((h) => `${h.canonicalName} (${h.effectiveProgram})`),
       upcomingProposals: [],
       evidenceCount: entityHits.length,
@@ -3666,8 +3921,27 @@ app.get("/v1/openapi.json", (_req, res) => {
           parameters: [
             { name: "target", in: "query", required: true, schema: { type: "string" } },
             { name: "windowDays", in: "query", schema: { type: "integer", enum: [7, 30] } },
+            { name: "asOfDate", in: "query", schema: { type: "string" } },
           ],
           responses: { "200": { description: "CorridorPulseRollup envelope" } },
+        },
+      },
+      "/v1/corridors/forecast": {
+        get: {
+          operationId: "get_corridor_forecast",
+          summary: "Retrieve calibrated point-in-time 30-day statistical corridor disruption forecast",
+          parameters: [
+            { name: "target", in: "query", required: true, schema: { type: "string" } },
+            { name: "asOfDate", in: "query", schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "CorridorDisruptionForecast envelope (kind: statistical_forecast)" } },
+        },
+      },
+      "/v1/datasets/manifests": {
+        get: {
+          operationId: "list_dataset_manifests",
+          summary: "Inspect DuckLake dataset manifests and completeness statuses",
+          responses: { "200": { description: "DatasetManifest[] envelope" } },
         },
       },
       "/v1/routes/evaluate": {

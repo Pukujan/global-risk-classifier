@@ -199,8 +199,8 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
       "extended_producer_responsibility"
     );
 
-    // Record holdout pass in OctoDB BI + Phoenix if configured
-    if (octoClient.hasApiKey) {
+    // Keep routine tests out of the application database unless explicitly requested.
+    if (octoClient.hasApiKey && process.env.OCTO_RECORD_HOLDOUT === "true") {
       await storage.recordBiEvent({
         id: `bi-holdout-${Date.now()}`,
         eventType: "holdout_eval",

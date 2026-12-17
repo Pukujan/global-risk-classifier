@@ -44,15 +44,30 @@ export class OctoStorageAdapter {
 
   constructor(private readonly client: OctoClient = octoClient) {}
 
+  private async sql<T = Record<string, unknown>>(statement: string, params?: unknown[]) {
+    const result = await this.client.querySql<T>(statement, params);
+    if (!result.ok) throw new Error("Octo PostgreSQL operation failed");
+    return result;
+  }
+
   async init(): Promise<StorageBackendMode> {
     if (this.mode) return this.mode;
     if (!this.initPromise) {
       this.initPromise = (async () => {
-        if (supabaseClient.isConfigured && (await supabaseClient.ping())) {
+        const pin = process.env.OCTO_APP_STORAGE;
+        if (pin && pin !== "graph" && pin !== "postgres") throw new Error("Invalid OCTO_APP_STORAGE");
+        if (pin === "graph") {
+          this.mode = "octo-graph";
+          return this.mode;
+        }
+        if (!pin && supabaseClient.isConfigured && (await supabaseClient.ping())) {
           this.mode = "supabase";
           return this.mode;
         }
         const pgReady = await ensurePostgresSchema(this.client);
+        if (!pgReady && pin === "postgres") {
+          throw new Error("PostgreSQL unavailable. Storage is pinned to prevent divergent writes.");
+        }
         this.mode = pgReady ? "octo-postgres" : "octo-graph";
         return this.mode;
       })();
@@ -85,7 +100,7 @@ export class OctoStorageAdapter {
       }));
     }
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM chat_sessions ORDER BY updated_at DESC LIMIT 50"
       );
       return res.rows.map((r) => ({
@@ -136,7 +151,7 @@ export class OctoStorageAdapter {
       };
     }
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM chat_sessions WHERE id = $1 LIMIT 1",
         [sessionId]
       );
@@ -187,7 +202,7 @@ export class OctoStorageAdapter {
       return;
     }
     if (mode === "octo-postgres") {
-      await this.client.querySql(
+      await this.sql(
         `INSERT INTO chat_sessions (id, title, mode, selected_product_json, facts_json, selected_locations_json, created_at, updated_at)
          VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8)
          ON CONFLICT (id) DO UPDATE SET
@@ -236,8 +251,10 @@ export class OctoStorageAdapter {
       return;
     }
     if (mode === "octo-postgres") {
-      await this.client.querySql("DELETE FROM chat_messages WHERE session_id = $1", [sessionId]);
-      await this.client.querySql("DELETE FROM chat_sessions WHERE id = $1", [sessionId]);
+      await this.sql(
+        "WITH removed AS (DELETE FROM chat_messages WHERE session_id = $1) DELETE FROM chat_sessions WHERE id = $1",
+        [sessionId]
+      );
       return;
     }
     await this.client.queryGraph(
@@ -268,7 +285,7 @@ export class OctoStorageAdapter {
       }));
     }
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM chat_messages WHERE session_id = $1 ORDER BY created_at ASC",
         [sessionId]
       );
@@ -312,7 +329,7 @@ export class OctoStorageAdapter {
       return;
     }
     if (mode === "octo-postgres") {
-      await this.client.querySql(
+      await this.sql(
         `INSERT INTO chat_messages (id, session_id, role, kind, content, payload_json, created_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
          ON CONFLICT (id) DO NOTHING`,
@@ -366,7 +383,7 @@ export class OctoStorageAdapter {
       }));
     }
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM seller_certificates WHERE session_id = $1 ORDER BY created_at DESC",
         [sessionId]
       );
@@ -413,7 +430,7 @@ export class OctoStorageAdapter {
       return;
     }
     if (mode === "octo-postgres") {
-      await this.client.querySql(
+      await this.sql(
         `INSERT INTO seller_certificates (id, session_id, standard, model_number, issuer, filename, verified, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (id) DO UPDATE SET verified = EXCLUDED.verified`,
@@ -453,10 +470,10 @@ export class OctoStorageAdapter {
   async saveResearchRun(run: ResearchRunResult): Promise<void> {
     const mode = await this.init();
     if (mode === "octo-postgres") {
-      await this.client.querySql(
-        `INSERT INTO research_runs (id, session_id, product_json, locations_json, as_of_date, status, results_json, created_at)
-         VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7::jsonb, $8)
-         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, results_json = EXCLUDED.results_json`,
+      await this.sql(
+        `INSERT INTO research_runs (id, session_id, product_json, locations_json, as_of_date, status, results_json, created_at, facts_json)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7::jsonb, $8, $9::jsonb)
+         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, results_json = EXCLUDED.results_json, facts_json = EXCLUDED.facts_json`,
         [
           run.runId,
           run.sessionId,
@@ -466,6 +483,7 @@ export class OctoStorageAdapter {
           "completed",
           JSON.stringify(run.reports),
           run.createdAt,
+          JSON.stringify(run.facts),
         ]
       );
       return;
@@ -492,7 +510,7 @@ export class OctoStorageAdapter {
   async listReviewQueue(): Promise<ReviewQueueItem[]> {
     const mode = await this.init();
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM review_queue ORDER BY created_at DESC LIMIT 100"
       );
       return res.rows.map((r) => ({
@@ -529,7 +547,7 @@ export class OctoStorageAdapter {
   async saveReviewItem(item: ReviewQueueItem): Promise<void> {
     const mode = await this.init();
     if (mode === "octo-postgres") {
-      await this.client.querySql(
+      await this.sql(
         `INSERT INTO review_queue (id, item_type, jurisdiction_id, title, payload_json, status, reviewer_role, decision_note, created_at, resolved_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
          ON CONFLICT (id) DO UPDATE SET
@@ -577,7 +595,7 @@ export class OctoStorageAdapter {
   async recordBiEvent(ev: BiEvent): Promise<void> {
     const mode = await this.init();
     if (mode === "octo-postgres") {
-      await this.client.querySql(
+      await this.sql(
         `INSERT INTO bi_events (id, event_type, session_id, jurisdiction_id, product_id, outcome, metadata_json, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
          ON CONFLICT (id) DO NOTHING`,
@@ -615,7 +633,7 @@ export class OctoStorageAdapter {
   async listBiEvents(): Promise<BiEvent[]> {
     const mode = await this.init();
     if (mode === "octo-postgres") {
-      const res = await this.client.querySql<Record<string, unknown>>(
+      const res = await this.sql<Record<string, unknown>>(
         "SELECT * FROM bi_events ORDER BY created_at DESC LIMIT 200"
       );
       return res.rows.map((r) => ({

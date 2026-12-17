@@ -180,11 +180,19 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
 
   const prefetchMutation = useMutation({
     mutationFn: async () => {
+      const adminToken = typeof window !== "undefined" ? sessionStorage.getItem("grc_admin_token") : null;
       const res = await fetch("/api/pipeline/prefetch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminToken ? { "x-admin-token": adminToken } : {}),
+        },
         body: JSON.stringify({}),
       });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `Prefetch request rejected (${res.status})`);
+      }
       return (await res.json()) as { results?: PrefetchItem[] };
     },
     onSuccess: async (json) => {
@@ -195,11 +203,19 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
 
   const promoteMutation = useMutation({
     mutationFn: async (id: string) => {
-      await fetch(`/api/ontology/promote/${id}`, {
+      const adminToken = typeof window !== "undefined" ? sessionStorage.getItem("grc_admin_token") : null;
+      const res = await fetch(`/api/ontology/promote/${id}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(adminToken ? { "x-admin-token": adminToken } : {}),
+        },
         body: JSON.stringify({ note: "Promoted from Knowledge Graph" }),
       });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `Promotion rejected (${res.status})`);
+      }
     },
     onSuccess: async () => {
       await onRefresh();
