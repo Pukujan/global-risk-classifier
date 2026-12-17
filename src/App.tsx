@@ -247,7 +247,7 @@ const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
   },
   sell: {
     label: "Sell",
-    cls: "bg-[#0B3328] text-[#A7F3D0] border-[#00F59B]/40",
+    cls: "bg-[#142336] text-[#78D5E3] border-[#78D5E3]/45",
   },
 };
 
@@ -432,8 +432,8 @@ export default function App() {
 
   const locateOnGlobe = (locationId: string) => {
     send({ type: "LOCATE_ON_GLOBE", locationId });
-    if (pathname !== "/") {
-      void navigate({ to: "/", search: (prev) => prev });
+    if (pathname !== "/globe") {
+      void navigate({ to: "/globe", search: (prev) => prev });
     }
   };
 
@@ -1991,8 +1991,8 @@ export default function App() {
                     : [{ id: "nyc", role: "sell" as const }]),
                 ];
                 send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
-                if (pathname !== "/") {
-                  void navigate({ to: "/", search: (prev) => prev });
+                if (pathname !== "/globe") {
+                  void navigate({ to: "/globe", search: (prev) => prev });
                 }
               }}
               onAskAboutPart={(q) => handleAsk("llm", q)}
@@ -2047,13 +2047,12 @@ export default function App() {
             />
           )}
 
-          {/* Live Draggable Country Hub Dock (Hover-Expandable, Drag Onto Parts/Nodes/Globe) */}
+          {/* Live Draggable Country Hub Dock on Globe & 3D Graph (Blueprint integrates Hubs inside its bottom dock) */}
           {!overviewOpen &&
             !chatFullscreen &&
             !walkActive &&
             !walkLoading &&
-            (workspace === "blueprint" ||
-              workspace === "graph" ||
+            (workspace === "graph" ||
               (workspace === "globe" && activePanel === "none")) && (
               <LiveHubDock
                 activeDragHub={activeDragHub}
@@ -2138,12 +2137,19 @@ export default function App() {
           onShareBrief={handleCopyShareBrief}
           routePopover={
             overlay === "route" ? (
-              <div className="absolute left-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[58px] w-[390px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[10px] border border-[#1E2936] bg-[#090D13]/96 backdrop-blur-xl text-[#F1F5F9] p-3 grid gap-3 shadow-2xl fade-slide-in">
+              <div
+                className={`absolute left-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[58px] w-[390px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[10px] border p-3 grid gap-3 shadow-2xl fade-slide-in ${
+                  workspace === "analytics"
+                    ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A]"
+                    : "border-[#1E2936] bg-[#0B1017]/96 backdrop-blur-xl text-[#F1F5F9]"
+                }`}
+              >
               <div className="grid gap-1.5">
                 {routeStops.map((stop, idx) => {
                   const loc = byId.get(stop.id);
                   const name = loc?.name.split(",")[0] ?? stop.id;
                   const roleMeta = ROLE_TAG[stop.role];
+                  const isClarityRoute = workspace === "analytics";
                   return (
                     <div
                       key={`${stop.id}-${idx}`}
@@ -2169,21 +2175,27 @@ export default function App() {
                       }}
                       onDragEnd={() => setDragRouteIdx(null)}
                       className={`flex items-center justify-between gap-2 rounded-[8px] border px-2.5 py-1.5 transition-colors cursor-grab active:cursor-grabbing ${
-                        dragRouteIdx === idx
-                          ? "border-[#00F59B]/65 bg-[#00F59B]/12"
-                          : "border-[#94C5E8]/15 bg-[#0D1924]/75"
+                        isClarityRoute
+                          ? dragRouteIdx === idx
+                            ? "border-[#15368A] bg-[#EEF2F7]"
+                            : "border-[#DCE3EE] bg-[#F5F7FA]"
+                          : dragRouteIdx === idx
+                          ? "border-[#78D5E3]/65 bg-[#78D5E3]/12"
+                          : "border-[#1E2936] bg-[#0E141C]"
                       }`}
                     >
                       <GripVertical
                         size={13}
-                        className="text-[#7C8E9E] shrink-0"
+                        className={isClarityRoute ? "text-[#5B677A] shrink-0" : "text-[#94A3B8] shrink-0"}
                       />
                       <button
                         type="button"
                         onClick={() => {
                           if (loc) send({ type: "LOCATE_ON_GLOBE", locationId: loc.id });
                         }}
-                        className="text-xs font-semibold text-[#EBF4FA] truncate hover:text-[#00F59B] cursor-pointer text-left flex-1"
+                        className={`text-xs font-semibold truncate cursor-pointer text-left flex-1 ${
+                          isClarityRoute ? "text-[#0F172A] hover:text-[#15368A]" : "text-[#F1F5F9] hover:text-[#78D5E3]"
+                        }`}
                       >
                         {name}
                       </button>
@@ -2203,7 +2215,11 @@ export default function App() {
                             onClick={() =>
                               send({ type: "REMOVE_STOP", index: idx })
                             }
-                            className="h-7 w-7 rounded-[6px] border border-[#94C5E8]/18 bg-[#081118] text-[#90A8BC] hover:text-[#EBF4FA] flex items-center justify-center cursor-pointer"
+                            className={`h-7 w-7 rounded-[6px] border flex items-center justify-center cursor-pointer ${
+                              isClarityRoute
+                                ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#5B677A] hover:text-[#E53935]"
+                                : "border-[#1E2936] bg-[#070A0E] text-[#94A3B8] hover:text-[#F1F5F9]"
+                            }`}
                           >
                             <X size={12} />
                           </button>
@@ -2214,7 +2230,7 @@ export default function App() {
                 })}
               </div>
 
-              <div className="grid gap-1.5 pt-2 border-t border-[#94C5E8]/14">
+              <div className={`grid gap-1.5 pt-2 border-t ${workspace === "analytics" ? "border-[#DCE3EE]" : "border-[#1E2936]"}`}>
                 <div className="relative">
                   <input
                     id="route-place-search"
@@ -2222,11 +2238,17 @@ export default function App() {
                     onChange={(e) => setPlaceSearchInput(e.target.value)}
                     placeholder=" "
                     aria-label="Add place"
-                    className="peer w-full h-9 rounded-[8px] border border-[#94C5E8]/22 bg-[#04080B] px-3 text-xs text-[#EBF4FA] outline-none focus:border-[#00F59B]"
+                    className={`peer w-full h-9 rounded-[8px] border px-3 text-xs outline-none ${
+                      workspace === "analytics"
+                        ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A] focus:border-[#15368A]"
+                        : "border-[#1E2936] bg-[#070A0E] text-[#F1F5F9] focus:border-[#78D5E3]"
+                    }`}
                   />
                   <label
                     htmlFor="route-place-search"
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
+                    className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 ${
+                      workspace === "analytics" ? "text-[#5B677A]" : "text-[#94A3B8]"
+                    }`}
                   >
                     Add place
                   </label>
@@ -2240,16 +2262,20 @@ export default function App() {
                         send({ type: "ADD_STOP", id: loc.id });
                         setPlaceSearchInput("");
                       }}
-                      className="px-2 py-1.5 rounded-[6px] border border-[#94C5E8]/15 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] flex items-center justify-between gap-1 cursor-pointer"
+                      className={`px-2 py-1.5 rounded-[6px] border text-left text-xs font-medium flex items-center justify-between gap-1 cursor-pointer ${
+                        workspace === "analytics"
+                          ? "border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-[#0F172A]"
+                          : "border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/50 text-[#F1F5F9]"
+                      }`}
                     >
                       <span className="truncate">{loc.name.split(",")[0]}</span>
-                      <Plus size={12} className="text-[#00F59B] shrink-0" />
+                      <Plus size={12} className={workspace === "analytics" ? "text-[#15368A] shrink-0" : "text-[#78D5E3] shrink-0"} />
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#94C5E8]/14">
+              <div className={`grid grid-cols-2 gap-1.5 pt-2 border-t ${workspace === "analytics" ? "border-[#DCE3EE]" : "border-[#1E2936]"}`}>
                 {ROUTE_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
@@ -2258,7 +2284,11 @@ export default function App() {
                       send({ type: "SET_ROUTE", stops: preset.stops });
                       send({ type: "CLOSE_OVERLAY" });
                     }}
-                    className="px-2.5 py-2 rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] cursor-pointer transition-colors"
+                    className={`px-2.5 py-2 rounded-[8px] border text-left text-xs font-medium cursor-pointer transition-colors ${
+                      workspace === "analytics"
+                        ? "border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-[#0F172A]"
+                        : "border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/50 text-[#F1F5F9]"
+                    }`}
                   >
                     {preset.label}
                   </button>
@@ -2295,7 +2325,7 @@ export default function App() {
                   className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                     drawerTone === "clarity"
                       ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#15368A] hover:border-[#15368A]"
-                      : "border-[#38BDF8]/45 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#00F59B]"
+                      : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3] hover:text-[#78D5E3]"
                   }`}
                 >
                   <Sparkles size={12} />
@@ -2309,7 +2339,7 @@ export default function App() {
                 className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                   drawerTone === "clarity"
                     ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                    : "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24"
+                    : "border-[#78D5E3]/50 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24"
                 }`}
               >
                 <Plus size={13} />
@@ -2372,10 +2402,10 @@ export default function App() {
                 className={`sticky top-0 inset-x-0 z-30 mb-3 rounded-[10px] border-2 border-dashed p-5 flex flex-col items-center justify-center gap-2 text-center pointer-events-none ${
                   drawerTone === "clarity"
                     ? "border-[#15368A] bg-[#EEF2F7]/95"
-                    : "border-[#00F59B] bg-[#04141E]/95"
+                    : "border-[#78D5E3] bg-[#070A0E]/95"
                 }`}
               >
-                <FileArchive size={26} className={drawerTone === "clarity" ? "text-[#15368A]" : "text-[#00F59B]"} />
+                <FileArchive size={26} className={drawerTone === "clarity" ? "text-[#15368A]" : "text-[#78D5E3]"} />
                 <span className={`text-sm font-semibold ${drawerTone === "clarity" ? "text-[#0F172A]" : "text-[#EBF4FA]"}`}>
                   Drop PDFs, product photos, spreadsheets, or a full ZIP project
                 </span>
@@ -2397,6 +2427,7 @@ export default function App() {
                   productName={activeProductName}
                   hasRoute={routeStops.length > 0}
                   busyQuery={busyQuery}
+                  tone={drawerTone}
                   onAskChip={(kind, label) => handleAsk(kind, label)}
                 />
               )}
@@ -2476,7 +2507,7 @@ export default function App() {
                                 key={`${f.name}-${fIdx}`}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[11px] text-[#BAE6FD]"
                               >
-                                <FileText size={11} className="text-[#00F59B]" />
+                                <FileText size={11} className="text-[#78D5E3]" />
                                 <span className="truncate max-w-[180px]">{f.name}</span>
                               </span>
                             ))}
@@ -2499,7 +2530,11 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => startCopilotTour(turn.tourSteps)}
-                                className="w-fit px-3 py-1.5 rounded-[8px] border border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                className={`w-fit px-3 py-1.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                                  drawerTone === "clarity"
+                                    ? "border-[#15368A]/35 bg-[#EEF2F7] text-[#15368A] hover:bg-[#E2E8F0]"
+                                    : "border-[#78D5E3]/55 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24"
+                                }`}
                               >
                                 <Sparkles size={13} />
                                 <span>Walk me around the workspace</span>
@@ -2552,9 +2587,13 @@ export default function App() {
                                 onClick={() =>
                                   handleSuggestAlternatives(turn.id)
                                 }
-                                className="w-fit px-3 py-1.5 rounded-[8px] border border-[#94C5E8]/25 bg-[#0D1924] text-[#EBF4FA] hover:border-[#00F59B]/50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                className={`w-fit px-3 py-1.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                                  drawerTone === "clarity"
+                                    ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#0F172A] hover:border-[#15368A]"
+                                    : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3]/50"
+                                }`}
                               >
-                                <GitBranch size={13} className="text-[#00F59B]" />
+                                <GitBranch size={13} className={drawerTone === "clarity" ? "text-[#15368A]" : "text-[#78D5E3]"} />
                                 <span>
                                   {turn.alternativesLoading
                                     ? "Checking..."
@@ -2642,7 +2681,11 @@ export default function App() {
                                           onClick={() =>
                                             handleAdoptRoute(alt.stops)
                                           }
-                                          className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/15 text-xs font-semibold text-[#00F59B] hover:bg-[#00F59B]/25 cursor-pointer"
+                                          className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold cursor-pointer ${
+                                            drawerTone === "clarity"
+                                              ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                                              : "border-[#78D5E3]/55 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25"
+                                          }`}
                                         >
                                           Use this route
                                         </button>
@@ -2668,7 +2711,7 @@ export default function App() {
               )}
 
               {busyQuery && !uploadingFiles && (
-                <div className="flex items-center gap-2 text-sm text-[#00F59B] fade-slide-in">
+                <div className={`flex items-center gap-2 text-sm fade-slide-in ${drawerTone === "clarity" ? "text-[#15368A]" : "text-[#78D5E3]"}`}>
                   <Globe size={15} className="animate-spin" />
                   <span>Analyzing route &amp; supply chain</span>
                 </div>
@@ -2696,7 +2739,7 @@ export default function App() {
                 className={`absolute right-4 -top-9 z-20 px-2.5 py-1 rounded-full border text-[11px] font-semibold shadow-lg cursor-pointer fade-slide-in ${
                   drawerTone === "clarity"
                     ? "border-[#15368A]/35 bg-[#FFFFFF] text-[#15368A] hover:bg-[#EEF2F7]"
-                    : "border-[#00F59B]/55 bg-[#061822]/95 text-[#00F59B] hover:bg-[#0B2A38]"
+                    : "border-[#78D5E3]/55 bg-[#0B1017]/95 text-[#78D5E3] hover:bg-[#141B24]"
                 }`}
               >
                 {busyQuery ? "↓ Streaming..." : "↓ Jump to latest"}
@@ -2707,7 +2750,7 @@ export default function App() {
               className={`${chatFullscreen ? "max-w-4xl mx-auto" : ""} rounded-[9px] border p-1.5 flex items-center gap-1.5 ${
                 drawerTone === "clarity"
                   ? "border-[#DCE3EE] bg-[#FFFFFF] focus-within:border-[#15368A]"
-                  : "border-[#94C5E8]/22 bg-[#04080B] focus-within:border-[#00F59B]/60"
+                  : "border-[#1E2936] bg-[#070A0E] focus-within:border-[#78D5E3]/60"
               }`}
             >
               <button
@@ -2719,7 +2762,7 @@ export default function App() {
                 className={`h-9 w-9 rounded-[7px] border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors ${
                   drawerTone === "clarity"
                     ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#5B677A] hover:text-[#15368A] hover:border-[#15368A]"
-                    : "border-[#94C5E8]/22 bg-[#081118] text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/55"
+                    : "border-[#1E2936] bg-[#0E141C] text-[#94A3B8] hover:text-[#78D5E3] hover:border-[#78D5E3]/55"
                 }`}
               >
                 <Paperclip size={15} />
@@ -2753,7 +2796,7 @@ export default function App() {
                 className={`h-9 w-9 rounded-[7px] border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 ${
                   drawerTone === "clarity"
                     ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                    : "border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28"
+                    : "border-[#78D5E3]/60 bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9]"
                 }`}
               >
                 <ArrowUp size={15} />
@@ -2799,7 +2842,7 @@ export default function App() {
                       onClick={() =>
                         send({ type: "TOGGLE_STOP", id: selectedLoc.id })
                       }
-                      className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] text-xs font-semibold cursor-pointer hover:bg-[#00F59B]/24"
+                      className="px-2.5 py-1 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/14 text-[#78D5E3] text-xs font-semibold cursor-pointer hover:bg-[#78D5E3]/24"
                     >
                       {inRoute ? "In route" : "Add to route"}
                     </button>
@@ -2817,8 +2860,8 @@ export default function App() {
                     onClick={() => setLocDrill("rules")}
                     className={`rounded-[10px] border py-2 px-1 flex flex-col items-center cursor-pointer transition-colors ${
                       locDrill === "rules"
-                        ? "border-[#00F59B]/60 bg-[#00F59B]/10"
-                        : "border-[#94C5E8]/14 bg-[#0D1924]/55 hover:border-[#38BDF8]/45"
+                        ? "border-[#78D5E3]/60 bg-[#78D5E3]/10"
+                        : "border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/45"
                     }`}
                   >
                     <MetricGauge
@@ -2898,7 +2941,7 @@ export default function App() {
                             } in ${selectedLoc.name.split(",")[0]} (include exact agencies, mandatory marks, origin rules, and duties)`
                           )
                         }
-                        className="px-2 py-0.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/22 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-0.5 rounded-[6px] border border-[#78D5E3]/45 bg-[#78D5E3]/12 text-[#78D5E3] hover:bg-[#78D5E3]/22 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Sparkles size={10} />
                         <span>Live scan</span>
@@ -2984,8 +3027,8 @@ export default function App() {
                           }}
                           className={`px-2 py-1.5 rounded-[7px] border text-[11px] font-semibold flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                             isSel
-                              ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                              : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#C2D6E6] hover:border-[#38BDF8]/50"
+                              ? "border-[#78D5E3] bg-[#78D5E3]/16 text-[#78D5E3]"
+                              : "border-[#1E2936] bg-[#0E141C] text-[#94A3B8] hover:border-[#78D5E3]/50"
                           }`}
                         >
                           <span className="truncate">{entry.label}</span>
@@ -3038,7 +3081,7 @@ export default function App() {
                               } in ${selectedLoc.name.split(",")[0]}?`
                             )
                           }
-                          className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <MessageSquare size={12} />
                           <span>Check live in Chat</span>
@@ -3053,8 +3096,8 @@ export default function App() {
                               key={rule.id}
                               className={`rounded-[9px] border transition-colors ${
                                 isOpen
-                                  ? "border-[#00F59B]/55 bg-[#0A1C26]"
-                                  : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
+                                  ? "border-[#78D5E3]/55 bg-[#0E141C]"
+                                  : "border-[#1E2936] bg-[#0B1017] hover:border-[#78D5E3]/45"
                               }`}
                             >
                               <button
@@ -3072,7 +3115,7 @@ export default function App() {
                                     {rule.title}
                                   </span>
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B]">
+                                    <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded-[4px] border border-[#78D5E3]/35 bg-[#78D5E3]/10 text-[#78D5E3]">
                                       {rule.code}
                                     </span>
                                     <span className="font-mono-code text-[10px] text-[#90A8BC]">
@@ -3084,7 +3127,7 @@ export default function App() {
                                   {isOpen ? (
                                     <ChevronDown
                                       size={14}
-                                      className="text-[#00F59B]"
+                                      className="text-[#78D5E3]"
                                     />
                                   ) : (
                                     <ChevronRight size={14} />
@@ -3106,7 +3149,7 @@ export default function App() {
                                           `Explain ${rule.title} (${rule.code}) in ${selectedLoc.name.split(",")[0]} in plain English`
                                         )
                                       }
-                                      className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                      className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                                     >
                                       <MessageSquare size={11} />
                                       <span>Explain in Chat</span>
@@ -3197,7 +3240,7 @@ export default function App() {
                                         `Explain the safety incident "${inc.title}" in ${selectedLoc.name.split(",")[0]} in plain English`
                                       )
                                     }
-                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <MessageSquare size={11} />
                                     <span>Explain in Chat</span>
@@ -3287,7 +3330,7 @@ export default function App() {
                                         `Explain "${u.title}" in ${selectedLoc.name.split(",")[0]} (${u.timeline}) in plain English`
                                       )
                                     }
-                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/15 text-[#00F59B] hover:bg-[#00F59B]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <MessageSquare size={11} />
                                     <span>Explain in Chat</span>
@@ -3326,11 +3369,11 @@ export default function App() {
                     onChange={(e) => setLocationQuestion(e.target.value)}
                     placeholder=" "
                     aria-label={`Ask about ${selectedLoc.name.split(",")[0]}`}
-                    className="peer w-full h-9 rounded-[8px] border border-[#94C5E8]/22 bg-[#04080B] px-3 text-sm text-[#EBF4FA] outline-none focus:border-[#00F59B]"
+                    className="peer w-full h-9 rounded-[8px] border border-[#1E2936] bg-[#070A0E] px-3 text-sm text-[#F1F5F9] outline-none focus:border-[#78D5E3]"
                   />
                   <label
                     htmlFor="location-ask-input"
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-[calc(100%-24px)]"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[#94A3B8] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-[calc(100%-24px)]"
                   >
                     Ask about {selectedLoc.name.split(",")[0]}
                   </label>
@@ -3339,7 +3382,7 @@ export default function App() {
                   type="submit"
                   disabled={!locationQuestion.trim() || busyQuery}
                   aria-label="Send"
-                  className="h-9 w-9 rounded-[7px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+                  className="h-9 w-9 rounded-[7px] border border-[#78D5E3]/60 bg-[#78D5E3] text-[#070A0E] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
                 >
                   <ArrowUp size={15} />
                 </button>
@@ -3354,7 +3397,7 @@ export default function App() {
                   onClick={() =>
                     send({ type: "SELECT_LOCATION", locationId: loc.id })
                   }
-                  className="px-3 py-2 rounded-[8px] border border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#00F59B]/45 text-left text-xs font-medium text-[#EBF4FA] flex items-center justify-between gap-1.5 cursor-pointer"
+                  className="px-3 py-2 rounded-[8px] border border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/45 text-left text-xs font-medium text-[#F1F5F9] flex items-center justify-between gap-1.5 cursor-pointer"
                 >
                   <span className="truncate">{loc.name.split(",")[0]}</span>
                   <span className="font-mono-code text-[11px] text-[#90A8BC]">
@@ -3420,7 +3463,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleAdoptRoute(previewStops)}
-            className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-[11px] font-semibold cursor-pointer"
+            className="px-2.5 py-1 rounded-[6px] border border-[#78D5E3]/55 bg-[#78D5E3]/16 text-[#78D5E3] hover:bg-[#78D5E3]/26 text-[11px] font-semibold cursor-pointer"
           >
             Use route
           </button>
@@ -3463,7 +3506,7 @@ export default function App() {
               type="submit"
               disabled={!askInput.trim() || busyQuery}
               aria-label="Send"
-              className="h-10 w-10 rounded-[8px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+              className="h-10 w-10 rounded-[8px] border border-[#78D5E3]/60 bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
             >
               <ArrowUp size={16} />
             </button>
@@ -3511,11 +3554,11 @@ export default function App() {
         <div
           role="region"
           aria-label="Co-Pilot Guided Tour"
-          className="fixed left-1/2 -translate-x-1/2 top-[68px] z-[65] w-[min(560px,calc(100vw-24px))] rounded-[12px] border border-[#00F59B]/55 bg-[#06141E]/95 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.65)] px-3.5 py-2.5 grid gap-1.5 fade-slide-in"
+          className="fixed left-1/2 -translate-x-1/2 top-[68px] z-[65] w-[min(560px,calc(100vw-24px))] rounded-[12px] border border-[#78D5E3]/45 bg-[#0B1017]/95 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.65)] px-3.5 py-2.5 grid gap-1.5 fade-slide-in"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="h-5 px-2 rounded-full bg-[#00F59B]/16 border border-[#00F59B]/45 text-[#00F59B] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
+              <span className="h-5 px-2 rounded-full bg-[#78D5E3]/16 border border-[#78D5E3]/45 text-[#78D5E3] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
                 <Sparkles size={10} />
                 <span>Co-Pilot</span>
               </span>
@@ -3544,7 +3587,7 @@ export default function App() {
                   )
                 }
                 aria-label={copilotTour.playing ? "Pause tour" : "Resume tour"}
-                className="h-6 w-6 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] flex items-center justify-center cursor-pointer"
+                className="h-6 w-6 rounded-[6px] border border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] flex items-center justify-center cursor-pointer"
               >
                 {copilotTour.playing ? <Pause size={11} /> : <Play size={11} />}
               </button>

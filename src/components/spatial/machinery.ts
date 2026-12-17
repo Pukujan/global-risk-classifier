@@ -22,22 +22,32 @@ export function lightStudio(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 }
 
 const lensGlass = "#194966";
-const reservoir = "#54859e";
+const reservoir = "#2c4050";
+
+export function dronePartVerticalRank(label: string): number {
+  const s = label.toLowerCase();
+  if (/spray|nozzle|tank|hopper|boom|atomizer|skid|landing/i.test(s)) return 0;
+  if (/flight controller|avionics|pcb|circuit|battery|power|sensor|gimbal|camera|lidar/i.test(s)) return 1;
+  if (/airframe|chassis|fuselage|canopy|frame/i.test(s)) return 2;
+  if (/propeller|rotor|brushless|propulsion|motor/i.test(s)) return 3;
+  return 1;
+}
 
 // Illustrative surface detail only. Batch repeated features by alloy so bolts,
 // fins and contacts don't each require an extra pair of draw calls.
 export function machineLayer(
   part: Pick<ComponentOriginItem, "shape" | "component" | "family" | "solids">,
+  options?: { isDroneAssembly?: boolean },
 ) {
-  const steel = "#adc4d4",
-    dark = "#243e55",
-    graphite = "#102135",
-    copper = "#ec9650";
+  const steel = "#7f93a6",
+    dark = "#18202b",
+    graphite = "#0f151d",
+    copper = "#c47d44";
   type Point = [number, number, number];
   const quarterTurn = Math.PI / 2;
   const sides = [-1, 1];
-  const brass = "#d6ae68";
-  const rubber = "#101922";
+  const brass = "#c8a35a";
+  const rubber = "#0b0f14";
 
   const batches = new Map<string, THREE.BufferGeometry[]>();
   function place(
@@ -175,17 +185,17 @@ export function machineLayer(
   }
 
   function airframe() {
-    // Broad shoulders taper into the nose. Each deck has a cut perimeter bevel.
+    // Stealth faceted matte-carbon industrial drone center body + 4 X-arms & motor pods
     const outline = new THREE.Shape();
-    outline.moveTo(-0.19, -0.45);
+    outline.moveTo(-0.22, -0.44);
     for (const [x, z] of [
-      [0.19, -0.45],
-      [0.32, -0.23],
-      [0.32, 0.17],
-      [0.19, 0.43],
-      [-0.19, 0.43],
-      [-0.32, 0.17],
-      [-0.32, -0.23],
+      [0.22, -0.44],
+      [0.36, -0.2],
+      [0.36, 0.2],
+      [0.22, 0.44],
+      [-0.22, 0.44],
+      [-0.36, 0.2],
+      [-0.36, -0.2],
     ]) {
       outline.lineTo(x, z);
     }
@@ -193,70 +203,47 @@ export function machineLayer(
     function deck(scale: number, h: number, y: number, color: string) {
       const shell = new THREE.ExtrudeGeometry(outline, {
         depth: h,
-        bevelSize: 0.015,
-        bevelThickness: 0.012,
+        bevelSize: 0.018,
+        bevelThickness: 0.014,
         bevelSegments: 2,
       });
       place(shell.rotateX(-quarterTurn).scale(scale, 1, scale), color, 0, y - h / 2);
     }
-    deck(0.79, 0.105, -0.084, dark);
-    deck(1, 0.122, 0.035, graphite);
-    deck(1.02, 0.026, 0.125, steel);
-    deck(0.83, 0.075, 0.181, dark);
-    deck(0.69, 0.018, 0.235, graphite);
+    deck(0.84, 0.075, -0.055, graphite);
+    deck(1.0, 0.095, 0.03, dark);
+    deck(0.92, 0.065, 0.11, dark);
+    deck(0.72, 0.045, 0.17, graphite);
     for (const s of sides) {
-      for (let i = -2; i <= 2; i++) slab(0.055, 0.02, 0.019, steel, s * 0.177, 0.255, i * 0.056);
-      for (const z of [-0.19, 0.16]) disk(0.021, 0.024, graphite, 0.153, 0.292 * s, z, 6);
+      for (let i = -2; i <= 2; i++) slab(0.05, 0.018, 0.018, steel, s * 0.18, 0.2, i * 0.055);
     }
 
-    disk(0.087, 0.036, steel, 0.27, 0, -0.105);
-    disk(0.029, 0.133, graphite, 0.347, 0, -0.105, 16);
-    disk(0.128, 0.042, dark, 0.42, 0, -0.105);
-    disk(0.133, 0.018, copper, 0.447, 0, -0.105);
-    place(new THREE.SphereGeometry(0.125, 32, 16).scale(1, 0.51, 1), steel, 0, 0.45, -0.105);
+    // Dual RTK GNSS mast on top deck
+    disk(0.022, 0.11, graphite, 0.24, 0, -0.14, 14);
+    disk(0.078, 0.026, dark, 0.305, 0, -0.14, 24);
+    disk(0.056, 0.012, steel, 0.32, 0, -0.14, 24);
 
-    for (const sx of sides)
+    // 4 swept carbon-fiber tubular arms + CNC clamps + open brushless motors + blades
+    for (const sx of sides) {
       for (const sz of sides) {
-        const x = sx * 0.68,
-          z = sz * 0.68;
+        const x = sx * 0.86;
+        const z = sz * 0.86;
         const yaw = (sx * sz * Math.PI) / 4;
-        slab(0.113, 0.086, 0.65, graphite, sx * 0.442, 0.038, sz * 0.442, yaw);
-        slab(0.048, 0.014, 0.64, dark, sx * 0.442, 0.081, sz * 0.442, yaw);
-        const rx = 0.303 * sx,
-          rz = 0.303 * sz;
-        slab(0.19, 0.13, 0.215, dark, rx, 0.041, rz, yaw);
-        slab(0.195, 0.032, 0.221, steel, rx, 0.116, rz, yaw);
-        studs(rx, 0.135, rz, 4, 0.091, 0.017);
-        for (const offset of [0.398, 0.55])
-          slab(0.131, 0.103, 0.029, steel, sx * offset, 0.038, sz * offset, yaw);
-        disk(0.156, 0.064, dark, 0.038, x, z, 32);
-        disk(0.14, 0.024, steel, 0.081, x, z, 32);
-        place(collar(0.087, 0.043, 0.036, 24), rubber, x, 0.103, z);
-        disk(0.04, 0.024, copper, 0.096, x, z, 16);
-        studs(x, 0.096, z, 6, 0.113, 0.014);
-
-        rod([0.195 * sx, -0.076, 0.204 * sz], [0.411 * sx, -0.414, 0.351 * sz], 0.032, steel);
-        rod([0.411 * sx, -0.414, 0.351 * sz], [0.225 * sx, -0.112, 0.025 * sz], 0.017, dark);
-        slab(0.114, 0.074, 0.211, rubber, 0.411 * sx, -0.448, 0.385 * sz);
+        const hand = sx * sz;
+        rod([sx * 0.28, 0.025, sz * 0.28], [x, 0.045, z], 0.034, graphite);
+        for (const offset of [0.42, 0.62]) {
+          slab(0.11, 0.082, 0.032, dark, sx * offset, 0.032, sz * offset, yaw);
+        }
+        // CNC motor mount pod + ventilated carbon motor bell
+        disk(0.115, 0.038, dark, 0.04, x, z, 28);
+        disk(0.095, 0.072, copper, 0.085, x, z, 24);
+        disk(0.106, 0.024, graphite, 0.118, x, z, 28);
+        disk(0.052, 0.034, steel, 0.142, x, z, 16);
+        for (const theta of [0, Math.PI]) {
+          place(blade(hand), steel, x, 0.155, z, theta + hand * 0.54);
+        }
+        disk(0.042, 0.028, graphite, 0.17, x, z, 16);
       }
-    for (const s of sides) {
-      pipe(
-        [
-          [0.411 * s, -0.373, -0.59],
-          [0.411 * s, -0.43, -0.478],
-          [0.411 * s, -0.43, 0.478],
-          [0.411 * s, -0.373, 0.59],
-        ],
-        0.032,
-        graphite,
-      );
-      slab(0.034, 0.216, 0.084, steel, s * 0.148, -0.17, 0.393);
     }
-    disk(0.161, 0.065, graphite, -0.093, 0, 0.367, 32);
-    rod([-0.18, -0.224, 0.395], [0.18, -0.224, 0.395], 0.049, copper);
-    place(new THREE.SphereGeometry(0.139, 32, 20), dark, 0, -0.224, 0.395);
-    face(0.118, 0.084, steel, 0, -0.224, 0.487);
-    objective(-0.224, 0.541, 0.295);
   }
 
   // Loft the blade from elliptical sections. Sweep, chord, camber and pitch all
@@ -266,14 +253,14 @@ export function machineLayer(
     const p = foil.getAttribute("position");
     for (let i = 0; i < p.count; i++) {
       const t = (p.getY(i) + 1) / 2;
-      const chord = p.getX(i) * (0.045 + 0.042 * t);
-      const camber = 0.009 * (1 - p.getX(i) ** 2) + 0.012 * p.getZ(i);
-      const pitch = hand * (0.57 - 0.36 * t);
+      const chord = p.getX(i) * (0.042 + 0.038 * t);
+      const camber = 0.008 * (1 - p.getX(i) ** 2) + 0.01 * p.getZ(i);
+      const pitch = hand * (0.54 - 0.34 * t);
       p.setXYZ(
         i,
-        0.028 + 0.455 * t,
+        0.025 + 0.56 * t,
         camber * Math.cos(pitch) - chord * Math.sin(pitch),
-        chord * Math.cos(pitch) + camber * Math.sin(pitch) + hand * 0.06 * t ** 2,
+        chord * Math.cos(pitch) + camber * Math.sin(pitch) + hand * 0.055 * t ** 2,
       );
     }
     foil.computeVertexNormals();
@@ -281,98 +268,92 @@ export function machineLayer(
   }
 
   function propulsion() {
-    disk(0.153, 0.067, graphite, -0.091, 0, 0, 8);
-    disk(0.104, 0.026, steel, -0.049, 0, 0, 8);
-    studs(0, -0.033, 0, 4, 0.069, 0.015);
-    for (const sx of sides)
+    // Clean carbon X-frame cross-hub + 4 long carbon arms + open brushless outrunners + long swept propellers
+    slab(0.46, 0.055, 0.46, graphite, 0, -0.02);
+    slab(0.36, 0.028, 0.36, dark, 0, 0.018);
+    studs(0, 0.036, 0, 4, 0.12, 0.016);
+    for (const sx of sides) {
       for (const sz of sides) {
-        const x = sx * 0.68,
-          z = sz * 0.68,
-          hand = sx * sz;
-        rod([sx * 0.08, -0.09, sz * 0.08], [x, -0.09, z], 0.024, graphite);
-        disk(0.15, 0.045, graphite, -0.115, x, z, 32);
-        disk(0.121, 0.163, copper, -0.026, x, z, 32);
-        radial(14, 0.129, (dx, dz, a) => slab(0.031, 0.146, 0.027, dark, x + dx, -0.02, z + dz, a));
-        disk(0.145, 0.034, dark, 0.06, x, z, 32);
-        place(collar(0.139, 0.096, 0.022, 32), steel, x, 0.084, z);
-        studs(x, 0.098, z, 6, 0.116, 0.012);
-        disk(0.073, 0.065, steel, 0.108, x, z, 12);
-        for (const theta of [0, Math.PI]) place(blade(hand), steel, x, 0.146, z, theta + hand * 0.54);
-        disk(0.071, 0.036, graphite, 0.164, x, z, 24);
-        disk(0.062, 0.013, copper, 0.187, x, z, 24);
-        place(new THREE.CylinderGeometry(0.014, 0.057, 0.085, 24), steel, x, 0.235, z);
-
-        place(collar(0.536, 0.518, 0.092, 64), dark, x, 0.121, z);
-        hoop(0.527, 0.008, steel, 0.166, x, z);
-        radial(4, 1, (dx, dz) => {
-          rod(
-            [x + dx * 0.124, -0.098, z + dz * 0.124],
-            [x + dx * 0.526, 0.086, z + dz * 0.526],
-            0.014,
-            dark,
-          );
-        });
+        const x = sx * 0.86;
+        const z = sz * 0.86;
+        const hand = sx * sz;
+        rod([sx * 0.18, -0.01, sz * 0.18], [x, 0.01, z], 0.032, graphite);
+        disk(0.112, 0.036, dark, 0.01, x, z, 28);
+        disk(0.094, 0.075, copper, 0.058, x, z, 24);
+        radial(12, 0.098, (dx, dz, a) => slab(0.024, 0.07, 0.02, dark, x + dx, 0.058, z + dz, a));
+        disk(0.105, 0.024, steel, 0.098, x, z, 24);
+        studs(x, 0.112, z, 6, 0.078, 0.01);
+        disk(0.055, 0.038, steel, 0.122, x, z, 14);
+        for (const theta of [0, Math.PI]) {
+          place(blade(hand), graphite, x, 0.145, z, theta + hand * 0.54);
+        }
+        disk(0.044, 0.028, graphite, 0.16, x, z, 16);
+        place(new THREE.CylinderGeometry(0.01, 0.042, 0.065, 20), steel, x, 0.198, z);
       }
+    }
+  }
+
+  function droneFlightController() {
+    // Precision compact central avionics PCB stack scaled to nest inside the drone center bay
+    slab(0.86, 0.048, 0.86, graphite, 0, 0);
+    slab(0.76, 0.022, 0.76, dark, 0, 0.032);
+    slab(0.32, 0.042, 0.32, steel, 0, 0.058);
+    slab(0.22, 0.024, 0.22, dark, 0, 0.088);
+    for (const sx of sides) {
+      for (const sz of sides) {
+        disk(0.024, 0.085, brass, 0.02, sx * 0.35, sz * 0.35, 8);
+      }
+    }
+    for (const s of sides) {
+      for (let i = -4; i <= 4; i++) {
+        slab(0.09, 0.018, 0.018, copper, s * 0.24, 0.052, i * 0.042);
+        slab(0.018, 0.018, 0.09, copper, i * 0.042, 0.052, s * 0.24);
+      }
+      for (let i = -1; i <= 1; i++) {
+        slab(0.09, 0.052, 0.075, steel, s * 0.34, 0.062, i * 0.14);
+      }
+    }
   }
 
   function spraySystem() {
-    // A translucent molded reservoir captured between a saddle and ribbed straps.
-    slab(1.016, 0.09, 0.767, steel, 0, -0.078);
-    slab(0.951, 0.087, 0.71, graphite, 0, -0.024);
-    slab(0.894, 0.38, 0.656, reservoir, 0, 0.166);
-    slab(0.782, 0.085, 0.568, reservoir, 0, 0.353);
-    for (const x of [-0.361, -0.271, 0.271, 0.361]) {
-      slab(0.037, 0.39, 0.68, dark, x, 0.17);
-      slab(0.041, 0.052, 0.587, steel, x, 0.381);
-      for (const z of [-0.346, 0.346]) disk(0.022, 0.028, graphite, -0.026, x, z, 6);
+    // Smoked dark molded tank, angled carbon landing skids & wide horizontal spray boom
+    slab(0.78, 0.055, 0.62, dark, 0, 0.19);
+    slab(0.72, 0.31, 0.56, reservoir, 0, 0.03);
+    slab(0.62, 0.065, 0.48, reservoir, 0, -0.14);
+    for (const x of [-0.26, 0.26]) {
+      slab(0.032, 0.33, 0.58, graphite, x, 0.03);
     }
+    place(collar(0.14, 0.1, 0.042), steel, 0, 0.225, -0.04);
+    disk(0.098, 0.052, graphite, 0.245, 0, -0.04);
+
+    // Twin angled tubular carbon landing skids + dampened foot tubes
     for (const s of sides) {
-      for (const z of [-0.149, 0.149]) slab(0.065, 0.366, 0.047, steel, s * 0.448, 0.141, z);
-      for (const y of [0.069, 0.154, 0.239]) slab(0.509, 0.018, 0.022, dark, 0, y, s * 0.328);
+      rod([s * 0.22, 0.18, -0.24], [s * 0.48, -0.34, -0.34], 0.022, graphite);
+      rod([s * 0.22, 0.18, 0.24], [s * 0.48, -0.34, 0.34], 0.022, graphite);
+      rod([s * 0.48, -0.34, -0.46], [s * 0.48, -0.34, 0.46], 0.026, rubber);
     }
-    place(collar(0.185, 0.136, 0.053), steel, 0, 0.406, -0.052);
-    disk(0.13, 0.077, graphite, 0.433, 0, -0.052);
-    disk(0.105, 0.014, copper, 0.473, 0, -0.052);
-    radial(24, 0.131, (x, z, a) => slab(0.015, 0.049, 0.014, dark, x, 0.45, z - 0.052, a));
-    studs(0, 0.434, -0.052, 8, 0.16, 0.013);
 
-    slab(0.57, 0.15, 0.333, dark, 0, -0.18);
-    face(0.132, 0.148, copper, -0.117, -0.212, 0.187);
-    face(0.109, 0.038, brass, -0.117, -0.212, 0.268);
-    face(0.071, 0.025, graphite, -0.117, -0.212, 0.289);
-    radial(8, 0.09, (x, y) => face(0.012, 0.02, steel, x - 0.117, y - 0.212, 0.289, 6));
-    slab(0.231, 0.128, 0.19, brass, 0.153, -0.208, 0.178);
-    face(0.048, 0.114, brass, 0.151, -0.218, 0.319, 12);
-    face(0.101, 0.065, graphite, 0.151, -0.218, 0.381);
-    face(0.086, 0.014, steel, 0.151, -0.218, 0.415);
-    radial(12, 0.068, (x, y) => face(0.006, 0.007, graphite, x + 0.151, y - 0.218, 0.423, 8));
-    rod([0.151, -0.218, 0.428], [0.19, -0.174, 0.428], 0.007, copper);
-
-    for (const y of [-0.173, -0.306]) rod([-1.156, y, 0.045], [1.156, y, 0.045], 0.027, steel);
-    for (const s of sides) {
-      for (let i = 0; i < 5; i++) {
-        const x = 0.278 + i * 0.173;
-        const dy = i % 2 ? 0.066 : -0.066;
-        rod([s * x, -0.24 + dy, 0.045], [s * (x + 0.173), -0.24 - dy, 0.045], 0.015, dark);
-      }
+    // Wide horizontal spray boom + pump manifold + 4 atomizing spray nozzles
+    slab(0.36, 0.11, 0.24, dark, 0, -0.18);
+    disk(0.068, 0.09, copper, -0.19, -0.08, 0.1, 16);
+    for (const y of [-0.24, -0.31]) {
+      rod([-1.28, y, 0.08], [1.28, y, 0.08], 0.02, graphite);
+    }
+    for (const sx of sides) {
       pipe(
         [
-          [s * 0.2, -0.225, 0.12],
-          [s * 0.324, -0.267, 0.118],
-          [s * 0.55, -0.33, 0.088],
-          [s * 1.011, -0.33, 0.088],
+          [sx * 0.16, -0.19, 0.09],
+          [sx * 0.42, -0.24, 0.09],
+          [sx * 1.12, -0.24, 0.09],
         ],
-        0.012,
+        0.011,
         copper,
       );
-      for (const x of [s * 0.463, s * 1.011]) {
-        slab(0.098, 0.177, 0.094, graphite, x, -0.24, 0.045);
-        disk(0.046, 0.083, copper, -0.359, x, 0.045, 16);
-        disk(0.066, 0.038, brass, -0.397, x, 0.045, 6);
-        place(new THREE.CylinderGeometry(0.044, 0.091, 0.081, 24), steel, x, -0.452, 0.045);
-        place(collar(0.094, 0.058, 0.025, 24), graphite, x, -0.496, 0.045);
-        disk(0.035, 0.028, copper, -0.501, x, 0.045, 16);
-        slab(0.045, 0.009, 0.012, rubber, x, -0.516, 0.045);
+      for (const x of [sx * 0.62, sx * 1.16]) {
+        slab(0.065, 0.11, 0.065, dark, x, -0.275, 0.08);
+        disk(0.032, 0.065, brass, -0.355, x, 0.08, 12);
+        place(new THREE.CylinderGeometry(0.024, 0.056, 0.058, 16), steel, x, -0.41, 0.08);
+        disk(0.022, 0.022, copper, -0.445, x, 0.08, 12);
       }
     }
   }
@@ -553,10 +534,14 @@ export function machineLayer(
   ];
   const buildFamily = (sparse || custom) && families.find(([pattern]) => pattern.test(label))?.[1];
 
-  if (sparse && isDroneRotors) propulsion();
-  else if (sparse && isSpraySystem) spraySystem();
+  const isDroneAssembly = Boolean(options?.isDroneAssembly);
+  const isFlightController = /flight controller|avionics|autopilot/i.test(label);
+
+  if ((sparse || isDroneAssembly) && isDroneRotors) propulsion();
+  else if ((sparse || isDroneAssembly) && isSpraySystem) spraySystem();
+  else if ((sparse || isDroneAssembly) && isFlightController) droneFlightController();
   else if (buildFamily) buildFamily();
-  else if (sparse && isDroneFrame) airframe();
+  else if ((sparse || isDroneAssembly) && isDroneFrame) airframe();
   else if (
     custom &&
     part.solids?.length &&
@@ -1143,12 +1128,26 @@ export function buildBlueprintModel(
       hitMeshes: dieHits,
     });
   } else {
+    const isDroneAssembly = components.some((c) =>
+      /drone|uav|quadcopter|hexacopter|spray boom|flight controller|brushless propulsion|liquid spray/i.test(
+        c.component,
+      ),
+    );
+    const orderedEntries = components.map((comp, idx) => ({
+      comp,
+      idx,
+      rank: isDroneAssembly ? dronePartVerticalRank(comp.component) : idx,
+    }));
+    if (isDroneAssembly) {
+      orderedEntries.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx));
+    }
+
     const halfHeights: number[] = [];
-    for (const comp of components) {
+    for (const { comp } of orderedEntries) {
       const grp = new THREE.Group();
       const lMats: THREE.LineBasicMaterial[] = [];
       const hits: THREE.Mesh[] = [];
-      const layers = machineLayer(comp);
+      const layers = machineLayer(comp, { isDroneAssembly });
       halfHeights.push(
         Math.max(...layers.map(({ geometry }) => geometry.boundingBox!.max.y)),
       );
@@ -1168,12 +1167,12 @@ export function buildBlueprintModel(
 
     // Preserve the minimum pitch of thin layers. Taller neighbors need enough
     // clearance for their actual geometry, including skids, masts and glands.
-    const pitch = Math.max(0.7, 2.45 / Math.max(1, parts.length - 1));
+    const pitch = Math.max(0.75, 2.45 / Math.max(1, parts.length - 1));
     for (let i = 1; i < parts.length; i++) {
       const span = halfHeights[i - 1] + halfHeights[i];
-      parts[i].restPos.y = parts[i - 1].restPos.y + Math.max(0.45, span - 0.09);
+      parts[i].restPos.y = parts[i - 1].restPos.y + Math.max(0.32, span - 0.14);
       parts[i].explodePos.y =
-        parts[i - 1].explodePos.y + Math.max(pitch, span + 0.13);
+        parts[i - 1].explodePos.y + Math.max(pitch, span + 0.16);
     }
     const last = parts.at(-1);
     if (last) {
@@ -1241,16 +1240,16 @@ export function renderPart(
     surface.emissiveIntensity = active ? 0.24 : 0.015;
   }
   for (const line of part.lineMats) {
-    line.color.set(active ? "#67ffd7" : "#9ee1ff");
+    line.color.set("#78D5E3");
     line.opacity = dim
       ? 0.09
       : active
-        ? 0.86
+        ? 0.85
         : wire
           ? 0.72
           : finish === "Studio"
             ? 0
-            : 0.32;
+            : 0.24;
     line.visible = line.opacity > 0;
   }
 }

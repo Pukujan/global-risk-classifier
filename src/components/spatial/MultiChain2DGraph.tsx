@@ -65,10 +65,10 @@ const TONE_STYLE: Record<
     text: "#BAE6FD",
   },
   accent: {
-    border: "#00F59B",
-    bg: "rgba(11, 51, 40, 0.88)",
-    dot: "#00F59B",
-    text: "#A7F3D0",
+    border: "#78D5E3",
+    bg: "rgba(20, 32, 46, 0.9)",
+    dot: "#78D5E3",
+    text: "#F1F5F9",
   },
   neutral: {
     border: "rgba(148, 197, 232, 0.4)",
@@ -240,7 +240,7 @@ export function MultiChain2DGraph({
         id: `${comp.id}->${origNodeId}`,
         from: comp.id,
         to: origNodeId,
-        color: ov ? "#00F59B" : "#38BDF8",
+        color: ov ? "#78D5E3" : "#38BDF8",
       });
     }
 
@@ -332,7 +332,7 @@ export function MultiChain2DGraph({
           id: `${tId}->${sId}`,
           from: tId,
           to: sId,
-          color: "#00F59B",
+          color: "#78D5E3",
         });
       }
       if (topRule) {
@@ -708,7 +708,7 @@ export function MultiChain2DGraph({
         if (hubId) handleHubDropOnNode(targetNode, hubId);
       }}
       className={`relative w-full h-full overflow-hidden bg-[#040A11] select-none cursor-grab active:cursor-grabbing rounded-[10px] transition-shadow ${
-        dropCanvasActive ? "ring-2 ring-[#00F59B]/75" : ""
+        dropCanvasActive ? "ring-2 ring-[#78D5E3]/75" : ""
       }`}
     >
       {/* Subtle 2D Blueprint Grid */}
@@ -850,8 +850,8 @@ export function MultiChain2DGraph({
                   width={n.w}
                   height={n.h}
                   rx={9}
-                  fill={isDrop ? "rgba(0, 245, 155, 0.22)" : st.bg}
-                  stroke={isDrop || isSel ? "#00F59B" : st.border}
+                  fill={isDrop ? "rgba(120, 213, 227, 0.22)" : st.bg}
+                  stroke={isDrop || isSel ? "#78D5E3" : st.border}
                   strokeWidth={isDrop || isSel ? 2.2 : 1.2}
                 />
                 <circle cx={14} cy={19} r={4} fill={st.dot} />
@@ -880,7 +880,7 @@ export function MultiChain2DGraph({
       </svg>
 
       {dropBanner && (
-        <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-[8px] border border-[#00F59B]/60 bg-[#06181F]/95 px-3 py-1 text-[11px] font-semibold text-[#00F59B] shadow-lg fade-slide-in">
+        <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 rounded-[8px] border border-[#78D5E3]/60 bg-[#0B1017]/95 px-3 py-1 text-[11px] font-semibold text-[#78D5E3] shadow-lg fade-slide-in">
           {dropBanner}
         </div>
       )}
@@ -902,7 +902,7 @@ export function MultiChain2DGraph({
             onClick={() => setAutoPan((v) => !v)}
             className={`px-2 py-0.5 rounded-[5px] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
               autoPan
-                ? "bg-[#00F59B]/18 text-[#00F59B]"
+                ? "bg-[#78D5E3]/18 text-[#78D5E3]"
                 : "text-[#90A8BC] hover:text-[#EBF4FA]"
             }`}
           >
@@ -935,7 +935,7 @@ export function MultiChain2DGraph({
               <button
                 type="button"
                 onClick={() => focusNode(activeNode)}
-                className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="px-2 py-0.5 rounded-[5px] border border-[#78D5E3]/55 bg-[#78D5E3]/16 text-[#78D5E3] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Maximize2 size={10} />
                 <span>Focus</span>
@@ -954,7 +954,7 @@ export function MultiChain2DGraph({
               <button
                 type="button"
                 onClick={() => onSelectNodeAsk(activeNode.question)}
-                className="px-2 py-0.5 rounded-[5px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] text-[10px] font-semibold cursor-pointer"
+                className="px-2 py-0.5 rounded-[5px] border border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] text-[10px] font-semibold cursor-pointer"
               >
                 Explain
               </button>

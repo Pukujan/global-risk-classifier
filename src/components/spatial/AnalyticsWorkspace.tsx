@@ -20,11 +20,11 @@ import {
 } from "recharts";
 import {
   AlertTriangle,
+  ArrowUpRight,
   BookOpen,
   CalendarClock,
   ChevronDown,
   ChevronRight,
-  Compass,
   ExternalLink,
   FileText,
   Globe,
@@ -60,12 +60,10 @@ import {
   RulingsView,
   SuppliersView,
   TariffsView,
-  ThreeTierTruthRibbon,
   UploadsView,
 } from "./HubSubViews.js";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -81,12 +79,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 const radarConfig = {
   score: { label: "Readiness", color: "#15368a" },
-} satisfies ChartConfig;
-
-const corridorConfig = {
-  disruptionPct: { label: "30-day risk (%)", color: "#15368a" },
-  elevated: { label: "Elevated risk", color: "#E64528" },
-  baselinePct: { label: "Baseline (%)", color: "#7b8fb5" },
 } satisfies ChartConfig;
 
 const historyConfig = {
@@ -137,10 +129,31 @@ function ScoreTrack({ score, tone }: { score: number; tone: string }) {
   );
 }
 
-function PillarRow({ pillar }: { pillar: FivePillarScorecardItem }) {
+const PILLAR_DISPLAY_ORDER: FivePillarScorecardItem["key"][] = [
+  "legal",
+  "esg",
+  "sanctions",
+  "tariff",
+  "geopolitical",
+];
+
+const PILLAR_SHORT_NAMES: Record<FivePillarScorecardItem["key"], string> = {
+  legal: "LEGAL",
+  esg: "ETHICS",
+  sanctions: "SANCTIONS",
+  tariff: "TARIFFS",
+  geopolitical: "LOGISTICS",
+};
+
+function PillarRow({ pillar, indexNum }: { pillar: FivePillarScorecardItem; indexNum: number }) {
   const [detail, setDetail] = useState<"closed" | "preview" | "expanded">("closed");
   const expanded = detail === "expanded";
-  const tone = pillarTones[pillar.riskLevel];
+  const isAlert = pillar.riskLevel === "Elevated";
+  const barTone = isAlert
+    ? "bg-[#E53935]"
+    : pillar.key === "geopolitical"
+    ? "bg-[#5E7088]"
+    : "bg-[#15368A]";
 
   return (
     <HoverCard
@@ -148,7 +161,7 @@ function PillarRow({ pillar }: { pillar: FivePillarScorecardItem }) {
       openDelay={250}
       closeDelay={100}
       onOpenChange={(open) => {
-        setDetail((current) => current === "expanded" ? current : open ? "preview" : "closed");
+        setDetail((current) => (current === "expanded" ? current : open ? "preview" : "closed"));
       }}
     >
       <HoverCardTrigger
@@ -162,30 +175,46 @@ function PillarRow({ pillar }: { pillar: FivePillarScorecardItem }) {
           type="button"
           aria-expanded={expanded}
           onClick={() => setDetail(expanded ? "closed" : "expanded")}
-          className={`grid w-full min-w-0 cursor-pointer grid-cols-1 content-start gap-2 rounded-lg border bg-[#FFFFFF] p-3 text-left text-xs transition-colors xl:p-4 [counter-increment:pillar] ${
-            pillar.riskLevel === "Elevated"
-              ? "border-[#E64528] shadow-[inset_0_3px_0_#E64528]"
-              : "border-[#DCE3EE] hover:border-[#15368A]/50 aria-expanded:border-[#15368A]"
+          className={`flex w-full min-w-0 cursor-pointer flex-col justify-between gap-4 rounded-[10px] border bg-[#FFFFFF] px-5 py-5 text-left transition-colors ${
+            expanded ? "min-h-[142px]" : "min-h-[142px]"
+          } ${
+            isAlert
+              ? "border-[#E53935]/40 border-t-[3px] border-t-[#E53935] hover:border-[#E53935]"
+              : "border-[#E2E8F0] hover:border-[#15368A]/50 aria-expanded:border-[#15368A]"
           }`}
         >
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#0F172A]">
-            <span aria-hidden className="font-medium text-[#5B677A] before:content-[counter(pillar,decimal-leading-zero)]" />
-            {pillar.shortLabel}
-            <ChevronDown aria-hidden size={13} className={`ml-auto shrink-0 text-[#5B677A] ${expanded ? "rotate-180" : ""}`} />
+          <span className="flex items-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5B677A]">
+            <span>{String(indexNum).padStart(2, "0")}</span>
+            <span>{PILLAR_SHORT_NAMES[pillar.key]}</span>
           </span>
-          <span className="flex flex-wrap items-center justify-between gap-1 lg:mt-3">
-            <strong className={`text-2xl font-semibold tracking-tight xl:text-3xl ${pillar.riskLevel === "Elevated" ? tone : "text-[#0F172A]"}`}>
-              {pillar.score}<span className="sr-only">/100</span>
+
+          <div className="flex items-baseline gap-1.5">
+            <strong
+              className={`text-[32px] xl:text-[36px] leading-none font-semibold tracking-tight tabular-nums ${
+                isAlert ? "text-[#E53935]" : "text-[#0F172A]"
+              }`}
+            >
+              {pillar.score}
+              <span className="sr-only">/100</span>
             </strong>
-            <Badge className={`border-current/30 bg-transparent px-1.5 text-[11px] ${tone}`}>
-              {pillar.riskLevel}
-            </Badge>
+            {isAlert && (
+              <span className="text-[18px] xl:text-[20px] font-semibold tracking-tight text-[#E53935]">
+                · Alert
+              </span>
+            )}
+          </div>
+
+          <span aria-hidden className="block h-[6px] w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+            <span
+              className={`block h-full rounded-full transition-all ${barTone}`}
+              style={{ width: `${Math.min(100, Math.max(4, pillar.score))}%` }}
+            />
           </span>
-          <ScoreTrack score={pillar.score} tone={tone} />
-          <span className="leading-relaxed text-[#5B677A] sm:min-h-[3.25em]">{pillar.headline}</span>
+
           {expanded && (
-            <span className="border-t border-[#DCE3EE] pt-2 leading-relaxed text-[#5B677A]">
-              <strong className="block text-[#0F172A]">{pillar.label}</strong>
+            <span className="border-t border-[#E2E8F0] pt-3 text-xs leading-relaxed text-[#5B677A]">
+              <strong className="mb-0.5 block font-semibold text-[#0F172A]">{pillar.label}</strong>
+              <span className="block text-[#0F172A]/85 mb-1">{pillar.headline}</span>
               {pillar.detail}
             </span>
           )}
@@ -197,6 +226,7 @@ function PillarRow({ pillar }: { pillar: FivePillarScorecardItem }) {
         className="surface-clarity w-72 max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] border-[#DCE3EE] bg-[#FFFFFF] p-3 text-xs leading-relaxed text-[#0F172A] shadow-xl"
       >
         <strong className="mb-1 block">{pillar.label}</strong>
+        <p className="m-0 mb-1 text-[#15368A] font-medium">{pillar.headline}</p>
         {pillar.detail}
       </HoverCardContent>
     </HoverCard>
@@ -398,23 +428,80 @@ export function AnalyticsWorkspace({
     [supplyChain, analytics, corridorForecasts, routeStops]
   );
 
+  const orderedScorecard = useMemo(() => {
+    const byKey = new Map(scorecard.map((item) => [item.key, item]));
+    return PILLAR_DISPLAY_ORDER.map((k) => byKey.get(k)).filter(
+      (item): item is FivePillarScorecardItem => Boolean(item)
+    );
+  }, [scorecard]);
+
   const corridorChartData = useMemo(
     () =>
-      corridorForecasts.map((c) => ({
-        name: c.corridorId
-          .replace("red_sea_suez", "Red Sea")
-          .replace("taiwan_strait", "Taiwan St.")
-          .replace("panama_canal", "Panama")
-          .replace("strait_of_hormuz", "Hormuz")
-          .replace("bab_el_mandeb", "Bab el-Mandeb")
-          .replace("strait_of_malacca", "Malacca"),
-        isElevated: c.disruptionProb30d >= 0.4,
-        disruptionPct: Math.round(c.disruptionProb30d * 1000) / 10,
-        baselinePct: Math.round(c.baselineRate30d * 1000) / 10,
-        portwatchDelta: c.portwatchTransitDeltaPct,
-      })),
+      [...corridorForecasts]
+        .sort((a, b) => b.disruptionProb30d - a.disruptionProb30d)
+        .slice(0, 5)
+        .map((c) => ({
+          id: c.corridorId,
+          name: c.corridorId
+            .replace("red_sea_suez", "Red Sea / Suez")
+            .replace("taiwan_strait", "Taiwan Strait")
+            .replace("panama_canal", "Panama Canal")
+            .replace("strait_of_hormuz", "Strait of Hormuz")
+            .replace("bab_el_mandeb", "Bab el-Mandeb")
+            .replace("strait_of_malacca", "Strait of Malacca"),
+          isElevated: c.disruptionProb30d >= 0.4,
+          disruptionPct: Math.round(c.disruptionProb30d * 100),
+          baselinePct: Math.round(c.baselineRate30d * 100),
+          portwatchDelta: c.portwatchTransitDeltaPct,
+        })),
     [corridorForecasts]
   );
+
+  const verifiedFeedAlerts = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      sourceLabel: string;
+      sourceUrl?: string;
+      askPrompt: string;
+    }> = [];
+    const primary = analytics;
+    const backup = rawAnalytics;
+    const incidents = primary?.incidents?.length ? primary.incidents : backup?.incidents ?? [];
+    const upcoming = primary?.futureOutlook?.length ? primary.futureOutlook : backup?.futureOutlook ?? [];
+    const rules = primary?.activeRulesList?.length ? primary.activeRulesList : backup?.activeRulesList ?? [];
+
+    for (const inc of incidents.slice(0, 2)) {
+      items.push({
+        id: `alert-inc-${inc.id}`,
+        title: inc.title,
+        sourceLabel: inc.sourceTitle || "Safety Recall",
+        sourceUrl: inc.sourceUrl,
+        askPrompt: `Explain the safety incident "${inc.title}" in ${inc.jurisdictionName} and how it affects my route.`,
+      });
+    }
+    for (const fut of upcoming.slice(0, 2)) {
+      if (items.length >= 4) break;
+      items.push({
+        id: `alert-fut-${fut.id}`,
+        title: fut.title,
+        sourceLabel: fut.sourceTitle || "Legislative Notice",
+        sourceUrl: fut.sourceUrl,
+        askPrompt: `Explain upcoming notice "${fut.title}" (${fut.jurisdictionName}) in plain English.`,
+      });
+    }
+    for (const rule of rules) {
+      if (items.length >= 4) break;
+      items.push({
+        id: `alert-rule-${rule.id}`,
+        title: `${rule.title} (${rule.jurisdictionName.split(",")[0]})`,
+        sourceLabel: rule.code || "Official Rule",
+        sourceUrl: rule.sourceUrl,
+        askPrompt: `Explain ${rule.title} (${rule.code}) in ${rule.jurisdictionName} in plain English.`,
+      });
+    }
+    return items.slice(0, 4);
+  }, [analytics, rawAnalytics]);
 
   const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
   const [historyMode, setHistoryMode] = useState<HistoryMode>("cumulative");
@@ -570,70 +657,56 @@ export function AnalyticsWorkspace({
   const activeHubMeta = HUB_ITEMS.find((h) => h.id === activeHubTab) ?? HUB_ITEMS[0];
 
   const workspace = (
-    <div className="surface-clarity fixed inset-0 overflow-y-auto overscroll-contain bg-[#F5F7FA] px-4 pt-[74px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+24px)] md:pr-6 md:pb-16 text-[#0F172A] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#15368A]">
-      <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-5">
-        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[#DCE3EE] pb-4">
-          <div className="grid min-w-0 grid-cols-1 gap-1.5">
-            <div className="inline-flex items-center gap-2 font-mono-code text-[11px] font-semibold tracking-[0.12em] uppercase text-[#15368A]">
-              <span className="inline-block size-2 bg-[#15368A]" />
+    <div className="surface-clarity fixed inset-0 overflow-y-auto overscroll-contain bg-[#F5F7FA] px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-16 text-[#0F172A] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#15368A]">
+      <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-6">
+        <header className="flex flex-wrap items-end justify-between gap-4 pb-1">
+          <div className="grid min-w-0 grid-cols-1 gap-2">
+            <div className="inline-flex items-center gap-2 font-mono-code text-[11px] font-semibold tracking-[0.14em] uppercase text-[#15368A]">
+              <span className="inline-block size-2.5 bg-[#15368A]" />
               <span>Intelligence Hub · {activeHubMeta.eyebrow}</span>
             </div>
-            <h1 className="m-0 text-2xl sm:text-3xl xl:text-4xl font-light tracking-tight text-[#0F172A]">
+            <h1 className="m-0 text-3xl sm:text-[38px] xl:text-[42px] leading-[1.08] font-light tracking-[-0.025em] text-[#0F172A]">
               Route risk. <strong className="font-semibold text-[#15368A]">Mapped clearly.</strong>
             </h1>
-            <p className="m-0 text-sm text-[#5B677A]">
-              {hasActiveResearch && scope === "active"
-                ? `Focused on ${activeTopicLabel || activeProducts[0]?.name || "current research"}${
-                    routeStops.length > 0
-                      ? ` · ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}`
-                      : ""
-                  }`
-                : totals
-                ? "Global catalog across reviewed markets"
-                : "No compliance data to display."}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {hasActiveResearch && (
-              <ToggleGroup
-                type="single"
-                aria-label="Analytics scope"
-                value={scope}
-                onValueChange={(value) => {
-                  if (value === "active" || value === "global") setScopeOverride(value);
-                }}
-                className={toggleGroupClass}
-              >
-                <ToggleGroupItem value="active" className={toggleItemClass}>Active Research</ToggleGroupItem>
-                <ToggleGroupItem value="global" className={toggleItemClass}>Global Catalog</ToggleGroupItem>
-              </ToggleGroup>
+            {hasActiveResearch && scope === "active" && (
+              <p className="m-0 text-[13px] font-medium text-[#5B677A]">
+                {activeTopicLabel || activeProducts[0]?.name || "Active research"}
+                {routeStops.length > 0 ? ` · ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : ""}
+              </p>
             )}
-            {onSelectDomain && (
-              <Select
-                value={selectedDomain ?? "all"}
-                onValueChange={(value) => {
-                  const domain = SCORE_DOMAIN_META.find((item) => item.id === value)?.id;
-                  onSelectDomain(domain);
-                }}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeHubTab === "overview" ? (
+              <button
+                type="button"
+                onClick={() => onSelectHubTab?.("uploads")}
+                className="inline-flex items-center gap-2 rounded-full border border-[#DCE3EE] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#15368A]/50 transition-colors cursor-pointer"
               >
-                <SelectTrigger
-                  aria-label="Filter regulations by domain"
-                  className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-[#DCE3EE] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#0F172A] tabular-nums"
+                <span
+                  aria-hidden="true"
+                  className={`size-2 rounded-full ${hasUploadedDocs ? "bg-[#16A34A]" : "bg-[#94C93D]"}`}
+                />
+                <span>
+                  {hasUploadedDocs
+                    ? "Official Rules + Factory Files Verified"
+                    : "Official Rules + Estimated Blueprint"}
+                </span>
+              </button>
+            ) : (
+              hasActiveResearch && (
+                <ToggleGroup
+                  type="single"
+                  aria-label="Analytics scope"
+                  value={scope}
+                  onValueChange={(value) => {
+                    if (value === "active" || value === "global") setScopeOverride(value);
+                  }}
+                  className={toggleGroupClass}
                 >
-                  <span className="shrink-0 font-medium text-[#5B677A]">Topic</span>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent
-                  collisionPadding={12}
-                  onKeyDown={(event) => event.stopPropagation()}
-                  className="surface-clarity z-[200] [&_[role=option]:focus]:text-[#15368A] border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A] tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-[#EEF2F7] [&_[data-state=checked]]:text-[#15368A]"
-                >
-                  <SelectItem value="all">All {SCORE_DOMAIN_META.length} Domains</SelectItem>
-                  {SCORE_DOMAIN_META.map((domain) => (
-                    <SelectItem key={domain.id} value={domain.id}>{domain.shortLabel}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                  <ToggleGroupItem value="active" className={toggleItemClass}>Active Research</ToggleGroupItem>
+                  <ToggleGroupItem value="global" className={toggleItemClass}>Global Catalog</ToggleGroupItem>
+                </ToggleGroup>
+              )
             )}
           </div>
         </header>
@@ -664,14 +737,6 @@ export function AnalyticsWorkspace({
             );
           })}
         </nav>
-
-        {activeHubTab === "overview" && (
-          <ThreeTierTruthRibbon
-            hasProduct={hasActiveResearch}
-            hasUploadedDocs={hasUploadedDocs}
-            onOpenUploads={() => onSelectHubTab?.("uploads")}
-          />
-        )}
 
         {activeHubTab === "suppliers" && (
           <SuppliersView
@@ -822,121 +887,215 @@ export function AnalyticsWorkspace({
             )}
           </section>
         )}
-        {/* 5-Pillar Risk Scorecard Radar + 30-Day Maritime Corridor Forecasts */}
-        <section aria-labelledby="pillar-title" className="grid min-w-0 grid-cols-1 gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 id="pillar-title" className="m-0 text-base font-semibold tracking-tight">5-Pillar Risk Scorecard</h2>
-              <span className="text-xs text-[#5B677A]">Higher scores mean lower exposure</span>
+        {/* Above-the-Fold 5-Pillar Swiss Cards */}
+        <section aria-label="5-Pillar Risk Scorecard" className="grid min-w-0 grid-cols-1">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 has-[button[aria-expanded=true]]:items-start">
+            {orderedScorecard.map((pillar, idx) => (
+              <PillarRow key={pillar.key} pillar={pillar} indexNum={idx + 1} />
+            ))}
+          </div>
+        </section>
+
+        {/* Above-the-Fold 2-Column Split: 30-Day Corridor Forecast + Active Alerts & Verified Sources */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="min-w-0 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-6 flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="m-0 text-[15px] font-semibold tracking-tight text-[#0F172A]">
+                30-Day Corridor Disruption Forecast
+              </h2>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Forecast sources"
+                    className="cursor-help text-[#94A3B8] hover:text-[#15368A] transition-colors"
+                  >
+                    <Info size={14} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent className="surface-clarity max-w-64 border-[#DCE3EE] bg-[#FFFFFF] text-xs text-[#0F172A]">
+                  Walk-forward probabilistic estimates from GDELT news sentiment and IMF PortWatch shipping flow.
+                </TooltipContent>
+              </Tooltip>
             </div>
+
+            {corridorForecastsQuery.isPending ? (
+              <Skeleton role="status" aria-label="Loading corridor forecasts" className="h-[192px]" />
+            ) : corridorChartData.length === 0 ? (
+              <p className="m-0 text-sm text-[#5B677A]">Corridor forecasts unavailable</p>
+            ) : (
+              <div className="relative grid gap-3.5 py-1">
+                {corridorChartData.map((c) => (
+                  <Tooltip key={c.id}>
+                    <TooltipTrigger asChild>
+                      <div className="grid grid-cols-[minmax(112px,136px)_1fr_42px] items-center gap-3 text-[13px] cursor-default">
+                        <span className="truncate font-medium text-[#1E293B]">{c.name}</span>
+                        <div className="relative h-6 flex items-center">
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 border-l border-[#E2E8F0]"
+                            style={{
+                              backgroundImage:
+                                "repeating-linear-gradient(to right, transparent 0, transparent calc(20% - 1px), #EEF2F7 calc(20% - 1px), #EEF2F7 20%)",
+                            }}
+                          />
+                          <div
+                            className={`relative z-10 h-3.5 rounded-r-[4px] transition-all ${
+                              c.isElevated ? "bg-[#E53935]" : "bg-[#15368A]"
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(6, c.disruptionPct))}%` }}
+                          />
+                        </div>
+                        <span
+                          className={`text-right font-semibold tabular-nums ${
+                            c.isElevated ? "text-[#E53935]" : "text-[#15368A]"
+                          }`}
+                        >
+                          {c.disruptionPct}%
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent className="surface-clarity border-[#DCE3EE] bg-[#FFFFFF] text-xs text-[#0F172A] shadow-md">
+                      <strong>{c.name}</strong>: {c.disruptionPct}% 30-day risk · {c.baselinePct}% historical baseline
+                      {c.portwatchDelta != null && ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ship traffic`}
+                    </TooltipContent>
+                  </Tooltip>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="min-w-0 rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-6 flex flex-col gap-3">
+            <h2 className="m-0 text-[15px] font-semibold tracking-tight text-[#0F172A]">
+              Active Alerts &amp; Verified Sources
+            </h2>
+
+            {verifiedFeedAlerts.length === 0 ? (
+              <p className="m-0 py-6 text-sm text-[#5B677A]">
+                No live alerts loaded for this market yet.
+              </p>
+            ) : (
+              <div className="grid divide-y divide-[#EEF2F6]">
+                {verifiedFeedAlerts.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3 min-w-0"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="font-mono-code text-xs text-[#94A3B8] shrink-0">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span className="text-[13px] font-medium text-[#0F172A] truncate">
+                        {item.title}
+                      </span>
+                    </div>
+
+                    {item.sourceUrl ? (
+                      <a
+                        href={item.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 whitespace-nowrap rounded-full border border-[#DCE3EE] bg-[#F8FAFC] hover:border-[#15368A] px-3 py-1 text-[11px] font-medium text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1 transition-colors"
+                      >
+                        <span className="max-w-[130px] truncate">{item.sourceLabel}</span>
+                        <ArrowUpRight size={11} className="shrink-0 text-[#5B677A]" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onAskRule(item.askPrompt)}
+                        className="shrink-0 whitespace-nowrap rounded-full border border-[#DCE3EE] bg-[#F8FAFC] hover:border-[#15368A] px-3 py-1 text-[11px] font-medium text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <span className="max-w-[130px] truncate">{item.sourceLabel}</span>
+                        <ArrowUpRight size={11} className="shrink-0 text-[#5B677A]" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Below-the-Fold Utility Strip + Deep Dive Analytics */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#DCE3EE]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-[0.1em] text-[#5B677A]">
+              Deep-Dive Breakdown
+            </span>
             <Badge className="border-[#DCE3EE] bg-[#FFFFFF] font-mono-code text-[#15368A]">
               Avg {Math.round(scorecard.reduce((sum, item) => sum + item.score, 0) / scorecard.length)}/100
             </Badge>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5 xl:gap-3 [counter-reset:pillar] has-[button[aria-expanded=true]]:items-start">
-            {scorecard.map((pillar) => <PillarRow key={pillar.key} pillar={pillar} />)}
+          <div className="flex flex-wrap items-center gap-2">
+            {hasActiveResearch && (
+              <ToggleGroup
+                type="single"
+                aria-label="Analytics scope"
+                value={scope}
+                onValueChange={(value) => {
+                  if (value === "active" || value === "global") setScopeOverride(value);
+                }}
+                className={toggleGroupClass}
+              >
+                <ToggleGroupItem value="active" className={toggleItemClass}>Active Research</ToggleGroupItem>
+                <ToggleGroupItem value="global" className={toggleItemClass}>Global Catalog</ToggleGroupItem>
+              </ToggleGroup>
+            )}
+            {onSelectDomain && (
+              <Select
+                value={selectedDomain ?? "all"}
+                onValueChange={(value) => {
+                  const domain = SCORE_DOMAIN_META.find((item) => item.id === value)?.id;
+                  onSelectDomain(domain);
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Filter regulations by domain"
+                  className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-[#DCE3EE] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#0F172A] tabular-nums"
+                >
+                  <span className="shrink-0 font-medium text-[#5B677A]">Topic</span>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent
+                  collisionPadding={12}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  className="surface-clarity z-[200] [&_[role=option]:focus]:text-[#15368A] border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A] tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-[#EEF2F7] [&_[data-state=checked]]:text-[#15368A]"
+                >
+                  <SelectItem value="all">All {SCORE_DOMAIN_META.length} Domains</SelectItem>
+                  {SCORE_DOMAIN_META.map((domain) => (
+                    <SelectItem key={domain.id} value={domain.id}>{domain.shortLabel}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        </div>
+
+        <section className={`${overviewCard} grid-rows-[auto_1fr]`}>
+          <div className="grid gap-0.5">
+            <h2 className="m-0 text-base font-semibold tracking-tight">Regulatory readiness</h2>
+            <span className="text-xs text-[#5B677A]">Readiness by pillar, scored out of 100</span>
+          </div>
+          <div className={`${chartFrame} grid grid-cols-1 place-items-center`}>
+            <ChartContainer config={radarConfig} className="aspect-auto h-[250px] w-full min-w-0 lg:h-[300px]">
+              <RadarChart data={scorecard} outerRadius="64%">
+                <PolarGrid stroke="#DCE3EE" />
+                <PolarAngleAxis dataKey="shortLabel" tick={{ fill: "#5B677A", fontSize: 11 }} />
+                <PolarRadiusAxis angle={90} domain={[0, 100]} tick={false} axisLine={false} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Radar
+                  dataKey="score"
+                  stroke="var(--color-score)"
+                  strokeWidth={2}
+                  fill="var(--color-score)"
+                  fillOpacity={0.2}
+                  dot={{ r: 3, fill: "var(--color-score)" }}
+                />
+              </RadarChart>
+            </ChartContainer>
           </div>
         </section>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className={`${overviewCard} grid-rows-[auto_1fr]`}>
-            <div className="grid gap-0.5">
-              <h2 className="m-0 text-base font-semibold tracking-tight">Regulatory readiness</h2>
-              <span className="text-xs text-[#5B677A]">Readiness by pillar, scored out of 100</span>
-            </div>
-            <div className={`${chartFrame} grid grid-cols-1 place-items-center`}>
-              <ChartContainer config={radarConfig} className="aspect-auto h-[250px] w-full min-w-0 lg:h-[320px]">
-                <RadarChart data={scorecard} outerRadius="64%">
-                  <PolarGrid stroke="#DCE3EE" />
-                  <PolarAngleAxis dataKey="shortLabel" tick={{ fill: "#5B677A", fontSize: 11 }} />
-                  <PolarRadiusAxis angle={90} domain={[0, 100]} tick={false} axisLine={false} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Radar
-                    dataKey="score"
-                    stroke="var(--color-score)"
-                    strokeWidth={2}
-                    fill="var(--color-score)"
-                    fillOpacity={0.2}
-                    dot={{ r: 3, fill: "var(--color-score)" }}
-                  />
-                </RadarChart>
-              </ChartContainer>
-            </div>
-          </section>
-
-          <section className={overviewCard}>
-            <div className="grid grid-cols-1 gap-0.5">
-              <h2 className="m-0 flex items-center gap-2 text-base font-semibold tracking-tight">
-                <Compass size={16} className="shrink-0 text-[#15368A]" />
-                30-Day Maritime Chokepoint Forecast
-              </h2>
-              <div className="flex items-center gap-1 text-xs text-[#5B677A]">
-                Disruption risk vs. historical baseline
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button type="button" aria-label="Forecast sources" className="cursor-help px-1 text-[#15368A]">
-                      <Info size={14} />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent className="surface-clarity max-w-64 border-[#DCE3EE] bg-[#FFFFFF] text-xs text-[#0F172A]">
-                    Estimates use GDELT news and IMF PortWatch ship traffic when available.
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            </div>
-
-            {corridorForecastsQuery.isPending ? (
-              <Skeleton role="status" aria-label="Loading corridor forecasts" className="h-[253px]" />
-            ) : corridorChartData.length === 0 ? (
-              <p className="m-0 text-sm text-[#5B677A]">Corridor forecasts unavailable</p>
-            ) : (
-              <>
-                <div className={chartFrame}>
-                  <ChartContainer config={corridorConfig} className="aspect-auto h-[235px] w-full">
-                    <BarChart layout="vertical" data={corridorChartData} margin={{ right: 14, top: 4 }}>
-                      <CartesianGrid {...gridStyle} vertical horizontal={false} />
-                      <XAxis type="number" {...axisStyle} unit="%" tickCount={5} height={24} />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        {...axisStyle}
-                        interval={0}
-                        width={100}
-                        tickFormatter={(name: string) => name.replaceAll(" ", "\u00a0")}
-                      />
-                      <ChartTooltip content={<ChartTooltipContent />} />
-                      <ChartLegend itemSorter={null} content={<ChartLegendContent />} />
-                      <Bar dataKey="disruptionPct" fill="var(--color-disruptionPct)" radius={[0, 3, 3, 0]}>
-                        {corridorChartData.map((c) => (
-                          <Cell key={c.name} fill={c.isElevated ? "var(--color-elevated)" : "var(--color-disruptionPct)"} />
-                        ))}
-                      </Bar>
-                      <Bar dataKey="baselinePct" fill="var(--color-baselinePct)" radius={[0, 3, 3, 0]} />
-                    </BarChart>
-                  </ChartContainer>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                  <div className="col-span-full flex items-center justify-between text-[#5B677A]">
-                    <span>{corridorChartData.length} corridors</span>
-                    <span>30-day risk / baseline</span>
-                  </div>
-                  <Separator className="col-span-full bg-[#DCE3EE]" />
-                  {corridorChartData.map((c) => (
-                    <div key={c.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[#DCE3EE] py-1.5 sm:odd:mr-2">
-                      <span className="font-semibold">{c.name}</span>
-                      <span className="tabular-nums text-[#5B677A]">
-                        <span className={c.isElevated ? pillarTones.Elevated : pillarTones.Low}>{c.disruptionPct}%</span>
-                        {" / "}<span className="text-[#5B677A]">{c.baselinePct}%</span>
-                        {c.portwatchDelta != null && ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ships`}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
           {kpiCards.map(({ id, label, value, accentCls, icon: Icon }) => {

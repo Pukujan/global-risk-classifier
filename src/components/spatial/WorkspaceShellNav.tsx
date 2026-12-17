@@ -193,7 +193,7 @@ export function WorkspaceShellNav({
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => onSelectWorkspace("globe")}
+              onClick={() => onSelectHubTab("overview")}
               aria-label="Global Risk Guide home"
               className="flex items-center shrink-0 rounded-[6px] py-1 pr-1 hover:opacity-85 transition-opacity cursor-pointer"
             >
@@ -411,13 +411,15 @@ export function WorkspaceShellNav({
             railExpanded ? "w-[220px]" : "w-[56px]"
           }`}
         >
-          <div className="flex-1 overflow-y-auto overflow-x-hidden py-3 flex flex-col gap-4">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden py-4 flex flex-col gap-4">
             {/* Group 1: 3D STUDIO */}
-            <div className="px-2 grid gap-1">
+            <div className={railExpanded && isClarity ? "grid gap-0.5" : "px-2 grid gap-1"}>
               {railExpanded && (
                 <div
-                  className={`px-2 pb-1 text-[10px] font-mono-code tracking-[0.14em] uppercase ${
-                    isClarity ? "text-[#5B677A]" : "text-[#64748B]"
+                  className={`${
+                    isClarity ? "px-5 pb-1.5 text-[10px] font-semibold tracking-[0.14em]" : "px-2 pb-1 text-[10px] font-mono-code tracking-[0.14em]"
+                  } uppercase ${
+                    isClarity ? "text-[#64748B]" : "text-[#64748B]"
                   }`}
                 >
                   3D Studio
@@ -434,13 +436,21 @@ export function WorkspaceShellNav({
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
                     onClick={() => onSelectWorkspace(item.id)}
-                    className={`relative w-full h-9 rounded-[7px] flex items-center cursor-pointer transition-colors ${
-                      railExpanded ? "px-2.5 gap-2.5 justify-start" : "justify-center"
+                    className={`relative w-full h-9 flex items-center cursor-pointer transition-colors ${
+                      railExpanded
+                        ? isClarity
+                          ? "px-5 justify-start"
+                          : "px-2.5 gap-2.5 justify-start rounded-[7px]"
+                        : "justify-center rounded-[7px]"
                     } ${
                       isClarity
                         ? active
-                          ? "bg-[#EEF2F7] text-[#15368A]"
-                          : "text-[#5B677A] hover:text-[#0F172A] hover:bg-[#F5F7FA]"
+                          ? railExpanded
+                            ? "text-[#15368A] font-semibold"
+                            : "bg-[#EEF2F7] text-[#15368A]"
+                          : railExpanded
+                            ? "text-[#1E293B] hover:text-[#15368A] font-medium"
+                            : "text-[#5B677A] hover:text-[#0F172A] hover:bg-[#F5F7FA]"
                         : active
                           ? "bg-[#141B24] text-[#F1F5F9]"
                           : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#0E141C]"
@@ -449,22 +459,26 @@ export function WorkspaceShellNav({
                     {active && (
                       <span
                         aria-hidden="true"
-                        className={`absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r ${
+                        className={`absolute left-0 ${
+                          isClarity && railExpanded ? "top-1.5 bottom-1.5 w-[3px]" : "top-1.5 bottom-1.5 w-[2px] rounded-r"
+                        } ${
                           isClarity ? "bg-[#15368A]" : "bg-[#78D5E3]"
                         }`}
                       />
                     )}
-                    <Icon
-                      size={16}
-                      className={
-                        active
-                          ? isClarity
-                            ? "text-[#15368A] shrink-0"
-                            : "text-[#78D5E3] shrink-0"
-                          : "shrink-0"
-                      }
-                    />
-                    {railExpanded && <span className="text-xs font-medium truncate">{item.label}</span>}
+                    {!(isClarity && railExpanded) && (
+                      <Icon
+                        size={16}
+                        className={
+                          active
+                            ? isClarity
+                              ? "text-[#15368A] shrink-0"
+                              : "text-[#78D5E3] shrink-0"
+                            : "shrink-0"
+                        }
+                      />
+                    )}
+                    {railExpanded && <span className="text-[13px] truncate">{item.label}</span>}
                   </button>
                 );
 
@@ -480,15 +494,17 @@ export function WorkspaceShellNav({
               })}
             </div>
 
-            <div className={`mx-2.5 border-t ${isClarity ? "border-[#DCE3EE]" : "border-[#1E2936]"}`} />
+            <div className={`${isClarity && railExpanded ? "mx-5" : "mx-2.5"} border-t ${isClarity ? "border-[#E2E8F0]" : "border-[#1E2936]"}`} />
 
-            {/* Group 2: INTELLIGENCE HUB (6 Scalable Sub-Dashboards) */}
-            <div className="px-2 grid gap-1">
+            {/* Group 2: INTELLIGENCE HUB */}
+            <div className={railExpanded && isClarity ? "grid gap-0.5" : "px-2 grid gap-1"}>
               {railExpanded ? (
                 <>
                   <div
-                    className={`px-2 pb-1 text-[10px] font-mono-code tracking-[0.14em] uppercase ${
-                      isClarity ? "text-[#5B677A]" : "text-[#64748B]"
+                    className={`${
+                      isClarity ? "px-5 pb-1.5 text-[10px] font-semibold tracking-[0.14em]" : "px-2 pb-1 text-[10px] font-mono-code tracking-[0.14em]"
+                    } uppercase ${
+                      isClarity ? "text-[#64748B]" : "text-[#64748B]"
                     }`}
                   >
                     Intelligence Hub
@@ -503,11 +519,15 @@ export function WorkspaceShellNav({
                         data-hand-page={item.id === "overview" ? "analytics" : undefined}
                         aria-current={active ? "page" : undefined}
                         onClick={() => onSelectHubTab(item.id)}
-                        className={`relative w-full h-9 px-2.5 rounded-[7px] flex items-center gap-2.5 text-left cursor-pointer transition-colors ${
+                        className={`relative w-full h-9 flex items-center text-left cursor-pointer transition-colors ${
+                          isClarity
+                            ? "px-5"
+                            : "px-2.5 gap-2.5 rounded-[7px]"
+                        } ${
                           isClarity
                             ? active
-                              ? "bg-[#EEF2F7] text-[#15368A] font-semibold"
-                              : "text-[#475569] hover:text-[#15368A] hover:bg-[#F5F7FA]"
+                              ? "text-[#15368A] font-semibold"
+                              : "text-[#1E293B] hover:text-[#15368A] font-medium"
                             : active
                               ? "bg-[#141B24] text-[#F1F5F9]"
                               : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#0E141C]"
@@ -516,22 +536,20 @@ export function WorkspaceShellNav({
                         {active && (
                           <span
                             aria-hidden="true"
-                            className={`absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r ${
+                            className={`absolute left-0 ${
+                              isClarity ? "top-1.5 bottom-1.5 w-[3px]" : "top-1.5 bottom-1.5 w-[2px] rounded-r"
+                            } ${
                               isClarity ? "bg-[#15368A]" : "bg-[#78D5E3]"
                             }`}
                           />
                         )}
-                        <Icon
-                          size={15}
-                          className={
-                            active
-                              ? isClarity
-                                ? "text-[#15368A] shrink-0"
-                                : "text-[#78D5E3] shrink-0"
-                              : "shrink-0"
-                          }
-                        />
-                        <span className="text-xs truncate">{item.label}</span>
+                        {!isClarity && (
+                          <Icon
+                            size={15}
+                            className={active ? "text-[#78D5E3] shrink-0" : "shrink-0"}
+                          />
+                        )}
+                        <span className="text-[13px] truncate">{item.label}</span>
                       </button>
                     );
                   })}
@@ -584,24 +602,24 @@ export function WorkspaceShellNav({
           </div>
 
           {/* Footer: Isolated 360° VR Lab Entry + Collapse Toggle */}
-          <div className={`p-2 border-t grid gap-1.5 ${isClarity ? "border-[#DCE3EE]" : "border-[#1E2936]"}`}>
+          <div className={`border-t grid gap-1 ${isClarity && railExpanded ? "px-5 py-3 border-[#E2E8F0]" : `p-2 ${isClarity ? "border-[#DCE3EE]" : "border-[#1E2936]"}`}`}>
             {railExpanded ? (
               <button
                 type="button"
                 data-hand-page="vr"
                 aria-label="Enter 360° VR Lab"
                 onClick={onEnterVrLab}
-                className={`w-full h-9 px-2.5 rounded-[7px] border text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                className={`w-full h-9 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                   isClarity
-                    ? "border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A]/45 text-[#1E293B] hover:text-[#15368A]"
-                    : "border-[#1E2936] bg-[#0E141C]/80 hover:border-[#78D5E3]/45 text-[#CBD5E1] hover:text-[#F1F5F9]"
+                    ? "text-[13px] font-medium text-[#1E293B] hover:text-[#15368A]"
+                    : "px-2.5 rounded-[7px] border border-[#1E2936] bg-[#0E141C]/80 hover:border-[#78D5E3]/45 text-xs font-medium text-[#CBD5E1] hover:text-[#F1F5F9]"
                 }`}
               >
                 <span className="inline-flex items-center gap-2 truncate">
-                  <Glasses size={15} className={isClarity ? "text-[#15368A] shrink-0" : "text-[#78D5E3] shrink-0"} />
+                  {!isClarity && <Glasses size={15} className="text-[#78D5E3] shrink-0" />}
                   <span className="truncate">360° VR Lab</span>
                 </span>
-                <ArrowUpRight size={13} className="opacity-70 shrink-0" />
+                <ArrowUpRight size={14} className="opacity-70 shrink-0" />
               </button>
             ) : (
               <Tooltip>

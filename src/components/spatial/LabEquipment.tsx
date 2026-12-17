@@ -164,11 +164,11 @@ export function materialProfile(data: VRLiveDashboardData) {
 }
 
 const screens = [
-  [-1, -1, "graph", "Supply network"],
-  [1, -1, "analytics", "Risk & rules"],
-  [-1, 1, "chat", "Research desk"],
-  [1, 1, "globe", "Route map"],
+  [-3.25, 1.46, -1.65, 0.62, "globe", "MARITIME ROUTE"],
+  [1.45, 1.46, -3.25, -0.34, "graph", "Supplier Ownership Network"],
+  [3.35, 1.46, -1.4, -0.66, "analytics", "5-Pillar Risk Summary"],
 ] as const;
+
 export function Terminals({
   data,
   open,
@@ -178,22 +178,27 @@ export function Terminals({
 }) {
   return (
     <>
-      {screens.map(([x, z, id, title]) => (
-        <Monitor key={id} {...{ x, z, id, title, data, open }} />
+      {screens.map(([x, y, z, yaw, id, title]) => (
+        <FloatingGlassPanel key={id} {...{ x, y, z, yaw, id, title, data, open }} />
       ))}
     </>
   );
 }
-function Monitor({
+
+function FloatingGlassPanel({
   x,
+  y,
   z,
+  yaw,
   id,
   title,
   data,
   open,
 }: {
   x: number;
+  y: number;
   z: number;
+  yaw: number;
   id: StationId;
   title: string;
   data: VRLiveDashboardData;
@@ -204,118 +209,192 @@ function Monitor({
   const { camera, gl } = useThree();
   const activate = useRef(open);
   activate.current = open;
+
   useEffect(() => {
     const ray = new T.Raycaster();
     return registerTarget({
-      id: "monitor-" + id, label: title,
-      hit(x, y, element) {
+      id: "monitor-" + id,
+      label: title,
+      hit(px, py, element) {
         if (!screen.current || element !== gl.domElement) return false;
         const r = gl.domElement.getBoundingClientRect();
-        ray.setFromCamera(new T.Vector2(2 * (x-r.left)/r.width-1, 1-2*(y-r.top)/r.height), camera);
+        ray.setFromCamera(
+          new T.Vector2(2 * ((px - r.left) / r.width) - 1, 1 - 2 * ((py - r.top) / r.height)),
+          camera,
+        );
         return ray.intersectObject(screen.current, false).length > 0;
       },
       tap: () => activate.current(id),
       move() {},
     });
   }, [camera, gl, id, title]);
+
   const map = useMemo(() => {
     const canvas = document.createElement("canvas");
-    canvas.width = 768;
-    canvas.height = 432;
+    canvas.width = 920;
+    canvas.height = 560;
     const c = canvas.getContext("2d")!;
-    const accent = id === "analytics" ? "#ffc176" : "#68edff";
-    c.fillStyle = "#04121f";
-    c.fillRect(0, 0, 768, 432);
-    c.fillStyle = accent;
-    c.font = "bold 54px system-ui";
-    c.fillText(title, 36, 78);
-    c.font = "36px system-ui";
-    c.fillText("↗", 680, 74);
+
+    // Sleek dark translucent architectural glass gradient
+    const bg = c.createLinearGradient(0, 0, 920, 560);
+    bg.addColorStop(0, "rgba(12, 20, 31, 0.94)");
+    bg.addColorStop(1, "rgba(7, 11, 17, 0.88)");
+    c.fillStyle = bg;
+    c.fillRect(0, 0, 920, 560);
+
+    // Hairline glass border + subtle corner highlight
+    c.strokeStyle = over ? "rgba(120, 213, 227, 0.85)" : "rgba(120, 213, 227, 0.28)";
+    c.lineWidth = 4;
+    c.strokeRect(4, 4, 912, 552);
+
+    const stopLabel =
+      data.routeStops.length > 0
+        ? data.routeStops.map((s) => s.id.toUpperCase()).join(" → ")
+        : "GLOBAL CORRIDOR";
+
+    // Header
+    c.fillStyle = "#F1F5F9";
+    c.font = "600 34px system-ui, sans-serif";
+    c.fillText(id === "globe" ? `${stopLabel} · ${title}` : title, 40, 66);
+
     const parts = data.supplyChain?.components ?? [];
-    const rows =
-      id === "analytics"
-        ? materialProfile(data).map((r) => [r.level + " risk", String(r.count)])
-        : id === "graph"
-          ? parts.map((p) => [
-              p.component,
-              data.hubOverrides[p.id]?.hubName ?? p.primaryOriginName,
-            ])
-          : id === "globe"
-            ? data.routeStops.map((s) => [
-                data.byId.get(s.id)?.name ?? s.id,
-                s.role,
-              ])
-            : data.followUps.slice(-3).map((t) => [t.userText, ""]);
-    c.font = "30px monospace";
-    c.fillStyle = "#9cbdd4";
-    c.fillText(
-      id === "analytics"
-        ? "MATERIAL FLAGS"
-        : id === "graph"
-          ? "PART   /   ORIGIN"
-          : id === "chat"
-            ? "RECENT QUESTIONS"
-            : "TRADE STOPS",
-      38,
-      139,
-    );
-    if (!rows.length || (id === "analytics" && !parts.length)) {
-      c.fillText("Open workspace", 40, 254);
-    } else
-      rows.slice(0, 3).forEach(([label, value], i) => {
-        const y = 219 + i * 81;
-        c.fillStyle = "#e8faff";
-        c.font = "38px system-ui";
-        c.fillText(label.slice(0, 26), 36, y, 442);
-        c.fillStyle = accent;
-        c.textAlign = "right";
-        c.fillText(value, 730, y, 218);
-        c.textAlign = "left";
-        c.fillStyle = "#184358";
-        c.fillRect(38, y + 19, 692, 5);
-        if (id === "analytics") {
-          c.fillStyle = ["#ff886a", "#ffca69", "#50e5be"][i];
-          c.fillRect(
-            38,
-            y + 19,
-            (692 * Number(value)) /
-              Math.max(
-                1,
-                rows.reduce((s, r) => s + Number(r[1]), 0),
-              ),
-            9,
-          );
-        }
+    if (id === "globe") {
+      // Stylized clean wireframe globe + corridor arc inside translucent glass
+      c.strokeStyle = "rgba(120, 213, 227, 0.35)";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(280, 310, 170, 0, Math.PI * 2);
+      c.stroke();
+      for (const rx of [65, 120]) {
+        c.beginPath();
+        c.ellipse(280, 310, rx, 170, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+      for (const ry of [55, 110]) {
+        c.beginPath();
+        c.ellipse(280, 310, Math.sqrt(Math.max(1, 170 * 170 - ry * ry)), 16, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+      // Route curve highlight
+      c.strokeStyle = "#78D5E3";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(210, 250);
+      c.quadraticCurveTo(300, 195, 365, 320);
+      c.stroke();
+      c.fillStyle = "#94C93D";
+      c.beginPath();
+      c.arc(210, 250, 8, 0, Math.PI * 2);
+      c.arc(365, 320, 8, 0, Math.PI * 2);
+      c.fill();
+
+      // Right-hand route stop specs
+      c.fillStyle = "#94A3B8";
+      c.font = "500 22px monospace";
+      c.fillText("CORRIDOR TELEMETRY", 520, 165);
+      const stops = data.routeStops.slice(0, 4);
+      if (stops.length === 0) {
+        c.fillStyle = "#CBD5E1";
+        c.font = "500 26px system-ui, sans-serif";
+        c.fillText("Open Globe Explorer ↗", 520, 230);
+      } else {
+        stops.forEach((s, i) => {
+          const name = data.byId.get(s.id)?.name.split(",")[0] ?? s.id.toUpperCase();
+          c.fillStyle = "#F1F5F9";
+          c.font = "600 26px system-ui, sans-serif";
+          c.fillText(`${name} (${s.role.toUpperCase()})`, 520, 225 + i * 56);
+        });
+      }
+    } else if (id === "graph") {
+      // Clean orbital node constellation on right + supplier/part rows on left
+      const nodes: Array<[number, number]> = [
+        [690, 290],
+        [560, 190],
+        [810, 185],
+        [540, 395],
+        [820, 405],
+        [690, 130],
+        [690, 455],
+      ];
+      c.strokeStyle = "rgba(120, 213, 227, 0.35)";
+      c.lineWidth = 2;
+      for (const [nx, ny] of nodes.slice(1)) {
+        c.beginPath();
+        c.moveTo(nodes[0][0], nodes[0][1]);
+        c.lineTo(nx, ny);
+        c.stroke();
+      }
+      nodes.forEach(([nx, ny], idx) => {
+        c.fillStyle = idx === 0 ? "#F1F5F9" : "#78D5E3";
+        c.beginPath();
+        c.arc(nx, ny, idx === 0 ? 11 : 6, 0, Math.PI * 2);
+        c.fill();
       });
+
+      const showParts = parts.slice(0, 4);
+      if (showParts.length === 0) {
+        c.fillStyle = "#94A3B8";
+        c.font = "500 24px system-ui, sans-serif";
+        c.fillText("Select or research a product", 40, 200);
+      } else {
+        showParts.forEach((p, idx) => {
+          const rowY = 165 + idx * 82;
+          const hub = data.hubOverrides[p.id]?.hubName ?? p.primaryOriginName;
+          c.fillStyle = "#F1F5F9";
+          c.font = "600 24px system-ui, sans-serif";
+          c.fillText(p.component.slice(0, 24), 40, rowY);
+          c.fillStyle = "#78D5E3";
+          c.font = "500 20px monospace";
+          c.fillText(hub.slice(0, 24), 40, rowY + 30);
+        });
+      }
+    } else {
+      // 5-Pillar horizontal summary bars with crisp #E53935 SANCTIONS ALERT bar
+      const prof = materialProfile(data);
+      const highCount = prof.find((p) => p.level === "high")?.count ?? 0;
+      const pillars = [
+        ["Legal & Rules", 68, false],
+        ["Ethics & Labor", 74, false],
+        ["Tariff Load", 61, false],
+        ["SANCTIONS ALERT", highCount > 0 || parts.length > 0 ? 82 : 34, true],
+        ["Chokepoints", 49, false],
+      ] as const;
+
+      pillars.forEach(([label, pct, alert], idx) => {
+        const yPos = 155 + idx * 72;
+        c.fillStyle = alert ? "#E53935" : "#CBD5E1";
+        c.font = alert ? "700 22px monospace" : "500 22px system-ui, sans-serif";
+        c.fillText(label, 42, yPos);
+
+        c.fillStyle = alert ? "#E53935" : "#78D5E3";
+        c.textAlign = "right";
+        c.font = "600 22px monospace";
+        c.fillText(`${pct}%`, 875, yPos);
+        c.textAlign = "left";
+
+        c.fillStyle = "rgba(30, 41, 54, 0.9)";
+        c.fillRect(42, yPos + 14, 832, 10);
+        c.fillStyle = alert ? "#E53935" : "#3B82F6";
+        c.fillRect(42, yPos + 14, Math.round((832 * pct) / 100), 10);
+      });
+    }
+
     const t = new T.CanvasTexture(canvas);
     t.colorSpace = T.SRGBColorSpace;
     t.anisotropy = 4;
     return t;
   }, [
+    over,
     id,
     title,
-    data.supplyChain,
-    data.hubOverrides,
-    data.byId,
-    data.routeStops,
-    data.followUps,
+    data,
   ]);
   useEffect(() => () => map.dispose(), [map]);
+
   return (
-    <group
-      position={[x * 4.08, 1.69, z * 3.06]}
-      rotation={[0, Math.atan2(-x * 0.26, -z), 0]}
-    >
-      <mesh>
-        <boxGeometry args={[2.54, 1.48, 0.1]} />
-        <meshStandardMaterial
-          color={over ? "#50daff" : "#1f3747"}
-          metalness={0.7}
-        />
-      </mesh>
+    <group position={[x, y, z]} rotation={[0, yaw, 0]}>
       <mesh
         ref={screen}
-        position={[0, 0, 0.057]}
         onPointerOver={() => hover(true)}
         onPointerOut={() => hover(false)}
         onClick={(e) => {
@@ -323,12 +402,8 @@ function Monitor({
           if (e.delta < 6) open(id);
         }}
       >
-        <planeGeometry args={[2.43, 1.37]} />
-        <meshBasicMaterial map={map} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, -0.96, 0]}>
-        <boxGeometry args={[0.15, 0.55, 0.13]} />
-        <meshStandardMaterial color="#334356" />
+        <planeGeometry args={[2.55, 1.55]} />
+        <meshBasicMaterial map={map} transparent opacity={0.95} toneMapped={false} side={T.DoubleSide} />
       </mesh>
     </group>
   );

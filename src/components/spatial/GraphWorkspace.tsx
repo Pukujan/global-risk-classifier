@@ -15,7 +15,6 @@ import {
 } from "./hubCatalog.js";
 import {
   Disclosure,
-  MetricGauge,
   Readout,
   SpatialPanelHost,
   type PanelPlacement,
@@ -194,7 +193,7 @@ export function GraphWorkspace({
           0.65 + 0.35 * Math.sin(angle * 2),
           Math.sin(angle) * 2.25
         ),
-        color: override ? "#00F59B" : "#38BDF8",
+        color: override ? "#78D5E3" : "#38BDF8",
       });
       links.push(["node-core", c.id]);
 
@@ -276,7 +275,7 @@ export function GraphWorkspace({
             ? "#38BDF8"
             : stop.role === "transit"
             ? "#F59E0B"
-            : "#00F59B",
+            : "#78D5E3",
         });
         links.push(["node-core", nodeId]);
         if (idx > 0) {
@@ -387,7 +386,7 @@ export function GraphWorkspace({
       if (!nodes.some(n => n.kind === kind || (kind === "route" && n.kind === "preview"))) continue;
       const rg = new THREE.TorusGeometry(r, 0.013, 6, 88);
       const rm = new THREE.MeshBasicMaterial({
-        color: y < 0 ? "#00F59B" : "#38BDF8",
+        color: y < 0 ? "#78D5E3" : "#38BDF8",
         transparent: true,
         opacity: 0.16,
       });
@@ -908,7 +907,7 @@ export function GraphWorkspace({
               <button
                 type="button"
                 onClick={onOpenResearch}
-                className="px-4 py-2.5 rounded-xl bg-emerald-300 text-slate-950 hover:bg-emerald-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <MessageSquare size={16} />
                 Open Research Chat
@@ -989,12 +988,12 @@ export function GraphWorkspace({
                 style={{ opacity: 0 }}
                 className={`absolute top-0 left-0 max-w-[min(200px,45%)] truncate px-2.5 py-1 rounded-[9px] border text-xs font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-opacity duration-150 ${
                   isDrop
-                    ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] font-semibold"
+                    ? "border-[#78D5E3] bg-[#78D5E3]/25 text-[#78D5E3] font-semibold"
                     : isSel || isHov
-                    ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B] font-semibold"
+                    ? "border-[#78D5E3] bg-[#78D5E3]/16 text-[#78D5E3] font-semibold"
                     : n.kind === "preview"
                     ? "border-[#F59E0B]/60 bg-[#3B2609]/85 text-[#FDE68A]"
-                    : "border-[#94C5E8]/28 bg-[#081118]/86 text-[#EBF4FA] hover:border-[#00F59B]"
+                    : "border-[#1E2936] bg-[#0B1017]/90 text-[#F1F5F9] hover:border-[#78D5E3]"
                 }`}
               >
                 {n.label}
@@ -1047,8 +1046,8 @@ export function GraphWorkspace({
                   onClick={() => { setHoveredId(null); setLayerFilter(f.id); }}
                   className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
                     layerFilter === f.id
-                      ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                      ? "bg-[#78D5E3]/16 text-[#78D5E3] border border-[#78D5E3]/45"
+                      : "text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent"
                   }`}
                 >
                   {f.label}
@@ -1125,7 +1124,7 @@ export function GraphWorkspace({
               <button
                 type="button"
                 onClick={() => onLocateOrigin(activeNode.originId!)}
-                className="h-8 px-2.5 rounded-[7px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#00F59B]/20 shrink-0"
+                className="h-8 px-2.5 rounded-[7px] border border-[#1E2936] bg-[#0E141C] text-[#78D5E3] text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:border-[#78D5E3]/50 shrink-0"
               >
                 <MapPin size={12} />
                 <span>Locate</span>
@@ -1148,13 +1147,20 @@ export function GraphWorkspace({
             <div className="spatial-focus-inner grid gap-4 content-start">
             <div className="grid grid-cols-2 gap-2">
               {activeNode.score != null && (
-                <MetricGauge value={activeNode.score} max={100} displayValue={String(activeNode.score)}
-                  label="Hub score" tone={activeNode.score >= 75 ? "accent" : "warn"} size={88} />
+                <div className="rounded-[9px] border border-[#1E2936] bg-[#0E141C] px-3 py-2.5 grid gap-0.5">
+                  <span className="text-[10px] font-medium text-[#94A3B8]">Hub score</span>
+                  <span className="text-base font-semibold tabular-nums text-[#F1F5F9]">
+                    {activeNode.score}/100
+                  </span>
+                </div>
               )}
               {activeNode.tariffPct != null && (
-                <MetricGauge value={activeNode.tariffPct} max={Math.max(35,activeNode.tariffPct)}
-                  displayValue={`~${activeNode.tariffPct}%`} label="Est. tariff"
-                  tone={activeNode.tariffPct >= 20 ? "warn" : "accent"} size={88} />
+                <div className="rounded-[9px] border border-[#1E2936] bg-[#0E141C] px-3 py-2.5 grid gap-0.5">
+                  <span className="text-[10px] font-medium text-[#94A3B8]">Est. tariff</span>
+                  <span className="text-base font-semibold tabular-nums text-[#78D5E3]">
+                    ~{activeNode.tariffPct}%
+                  </span>
+                </div>
               )}
               {activeNode.tariffPct == null && activeNode.kind !== "core" && (
                 <Readout label="Est. tariff" value="Unavailable" />
@@ -1190,16 +1196,16 @@ export function GraphWorkspace({
 
             {connectedNodes.length > 0 && (
               <div className="grid gap-2">
-                <span className="text-xs font-semibold text-[#EBF4FA]">
+                <span className="text-xs font-medium text-[#94A3B8]">
                   Connected nodes ({connectedNodes.length})
                 </span>
                 {connectedNodes.map((cn) => (
                   <button key={cn.id} type="button" onClick={() => setSelectedId(cn.id)}
-                    className="flex items-center gap-3 px-3 py-2.5 text-left text-sm text-sky-100 bg-sky-300/5 rounded-xl border border-sky-200/10 hover:bg-sky-300/10 cursor-pointer">
+                    className="flex items-center gap-3 px-3 py-2.5 text-left text-xs font-medium text-[#F1F5F9] bg-[#0E141C] rounded-[8px] border border-[#1E2936] hover:border-[#78D5E3]/40 cursor-pointer transition-colors">
                     <span className="shrink-0 size-2 rounded-full" style={{backgroundColor: cn.color}} />
                     <span className="flex-1 truncate">{cn.label}</span>
-                    <span className="text-xs text-sky-200/75">{cn.risk ?? cn.kind}</span>
-                    <ChevronRight size={14} />
+                    <span className="text-[11px] font-mono-code text-[#94A3B8]">{cn.risk ?? cn.kind}</span>
+                    <ChevronRight size={14} className="text-[#94A3B8]" />
                   </button>
                 ))}
               </div>
@@ -1214,7 +1220,7 @@ export function GraphWorkspace({
                   `Explain regulations, tariffs, and risks for ${activeNode.label} in my supply chain`
                 )
               }
-              className="w-full py-2.5 px-3 rounded-[8px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/20 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="w-full py-2.5 px-3 rounded-[8px] bg-[#F1F5F9] hover:bg-[#FFFFFF] text-[#070A0E] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <MessageSquare size={14} />
               <span>Deep dive in Chat</span>

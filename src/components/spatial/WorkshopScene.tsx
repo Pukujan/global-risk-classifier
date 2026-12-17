@@ -121,317 +121,44 @@ function dispose(root: T.Object3D) {
     }
   });
 }
-const steel = "#8299a7",
-  ink = "#111a23",
-  alloy = "#334451",
-  trim = "#0a1017",
-  ice = "+#84edff",
-  lamp = "+#e0f7ff",
-  amber = "+#ffac61";
+const steel = "#7f93a6",
+  ink = "#0b1017",
+  alloy = "#182230",
+  trim = "#080c12",
+  ice = "+#78d5e3";
 
 function workshop() {
   const { box, circle, drum, build } = fabrication();
 
-  box(ink, 0, 5.4, 0, 24, 0.2, 24);
-  for (let x = -10; x <= 10; x += 2) {
-    box(trim, x, -1.144, 0, 0.018, 0.01, 22);
-    box(trim, 0, -1.144, x, 22, 0.01, 0.018);
-    box(trim, x, 5, 0, 0.18, 0.65, 22);
-    box(alloy, x, 4.72, 0, 0.24, 0.06, 22);
-    for (const z of [-5, 0, 5]) box(lamp, x, 4.68, z, 0.045, 0.025, 3.8);
+  // Serene curved architectural gallery ceiling ring and matte circular floor lines
+  drum(ink, 0, 4.9, 0, 7.6, 0.2, false, 96);
+  for (const r of [2.5, 4.1, 5.6]) {
+    circle("#1a2634", 0, -1.142, 0, r, 0.006);
   }
-  // Panoramic window bays and steel transoms.
-  for (let i = 0; i < 16; i++) {
-    const a = ((i + 0.5) * tau) / 16;
-    function bay(
-      c: string,
-      x: number,
-      y: number,
-      z: number,
-      w: number,
-      h: number,
-      d: number,
-    ) {
-      box(
-        c,
-        x * Math.cos(a) + z * Math.sin(a),
-        y,
-        z * Math.cos(a) - x * Math.sin(a),
-        w,
-        h,
-        d,
-        a,
-      );
-    }
-    bay(trim, 0, 1.7, -8, 0.19, 6.2, 0.38);
-    bay(alloy, 0, 1.7, -7.8, 0.085, 6.2, 0.04);
-    for (const y of [-0.25, 3.83, 4.62]) {
-      bay(ink, 1.56, y, -7.98, 3.2, 0.16, 0.34);
-      bay(steel, 1.56, y + 0.09, -7.85, 3.2, 0.025, 0.09);
-    }
-    bay(trim, 1.56, -0.74, -8, 3.2, 0.92, 0.38);
-    bay(trim, 1.56, 4.28, -8, 3.2, 0.8, 0.38);
-    bay(lamp, 1.56, 3.72, -7.84, 2.84, 0.035, 0.06);
-    bay(ink, 1.56, 0.47, -7.97, 3.2, 0.04, 0.09);
-    if (i % 2) bay(amber, 0, 2.7, -7.765, 0.028, 0.84, 0.015);
+  for (let i = 0; i < 8; i++) {
+    const a = (tau * i) / 8;
+    box("#141d29", 3.9 * Math.sin(a), -1.144, 3.9 * Math.cos(a), 0.012, 0.006, 2.8, a);
   }
-  // Service benches with tool drawers, equipment racks and recessed strip lighting.
-  for (const s of [-1, 1]) {
-    for (const side of [-1, 1]) {
-      const x = 4.35 * s,
-        z = side * 4.2;
-      box(ink, x, 1.25, z, 2.65, 4.94, 0.95);
-      box(trim, x, 1.65, z - side * 0.49, 2.42, 2.05, 0.05);
-      for (let k = 0; k < 26; k++)
-        box(alloy, x, 0.7 + 0.074 * k, z - side * 0.525, 2.34, 0.014, 0.025);
-      box(steel, x, 2.78, z - side * 0.78, 2.64, 0.09, 0.64);
-      box(amber, x, 2.714, z - side * 0.92, 2.27, 0.034, 0.09);
-      box(ink, x, -0.36, z - side * 0.88, 2.86, 1.58, 1.25);
-      box(steel, x, 0.465, z - side * 0.88, 2.9, 0.085, 1.34, 0, 0, 0.027);
-      for (let k = -1; k <= 1; k++) {
-        for (let j = 0; j < 5; j++) {
-          box(
-            alloy,
-            x + k * 0.91,
-            0.2 - j * 0.276,
-            z - side * 1.514,
-            0.89,
-            0.26,
-            0.05,
-            0,
-            0,
-            0.014,
-          );
-          box(
-            trim,
-            x + k * 0.91,
-            0.286 - j * 0.276,
-            z - side * 1.55,
-            0.66,
-            0.04,
-            0.04,
-          );
-        }
-        box(
-          ink,
-          x + k * 0.78,
-          0.87,
-          z - side * 0.87,
-          0.7,
-          0.72,
-          0.6,
-          0,
-          0,
-          0.026,
-        );
-        for (let j = 0; j < 6; j++)
-          box(
-            trim,
-            x + k * 0.78,
-            0.65 + j * 0.084,
-            z - side * 1.18,
-            0.61,
-            0.045,
-            0.02,
-          );
-        box(
-          k === 1 ? amber : ice,
-          x + k * 0.78 + 0.18,
-          1.07,
-          z - side * 1.2,
-          0.16,
-          0.018,
-          0.01,
-        );
-      }
-      if (s < 0) {
-        box(trim, x, 1.73, z - side * 0.7, 2.18, 1.14, 0.16, 0, 0, 0.045);
-        box("+#0f2a38", x, 1.73, z - side * 0.79, 2.07, 1.02, 0.022);
-        for (let k = 0; k < 42; k++) {
-          const h = 0.17 + 0.1 * Math.sin(k * 0.29) + 0.03 * Math.sin(k * 1.5);
-          box(
-            "+#45889e",
-            x - 0.93 + k * 0.045,
-            1.47 + h * 0.5,
-            z - side * 0.81,
-            0.012,
-            h,
-            0.012,
-          );
-          box(
-            ice,
-            x - 0.93 + k * 0.045,
-            1.97 + 0.065 * Math.cos(k * 0.48),
-            z - side * 0.81,
-            0.02,
-            0.009,
-            0.01,
-          );
-        }
-      } else
-        for (let k = 0; k < 11; k++) {
-          const h = 0.21 + 0.42 * Math.abs(Math.sin(k * 3.46));
-          box(
-            steel,
-            x - 1.01 + 0.2 * k,
-            2.32 - h / 2,
-            z - side * 0.57,
-            0.041,
-            h,
-            0.06,
-          );
-          box(
-            k % 4 === 0 ? amber : ink,
-            x - 1.01 + 0.2 * k,
-            2.33,
-            z - side * 0.59,
-            0.076,
-            0.135,
-            0.07,
-          );
-        }
-    }
-    for (let j = 0; j < 5; j++) {
-      box(alloy, s * 6, 1.2, -2 + j, 0.8, 4.6, 0.95);
-      box(trim, s * 5.55, 1.2, -2 + j, 0.11, 4.26, 0.84);
-      for (let k = 0; k < 14; k++) {
-        box(ink, s * 5.48, -0.6 + 0.274 * k, -2 + j, 0.055, 0.23, 0.79);
-        box(
-          k % 5 ? ice : amber,
-          s * 5.44,
-          -0.6 + 0.274 * k,
-          -2.25 + j,
-          0.02,
-          0.013,
-          0.1,
-        );
-      }
-    }
+
+  // Single minimal matte-obsidian circular exhibition pedestal beneath the hovering drone
+  drum("#090d14", 0, -0.78, 0, 1.56, 0.74, false, 128);
+  drum("#111923", 0, -0.39, 0, 1.60, 0.045, false, 128);
+  drum("#0d131c", 0, -0.358, 0, 1.44, 0.022, false, 128);
+  circle(ice, 0, -0.356, 0, 1.46, 0.004);
+  circle("#243344", 0, -0.37, 0, 1.60, 0.004);
+  for (const r of [0.55, 0.98]) {
+    circle("#1e2936", 0, -0.345, 0, r, 0.003);
   }
-  // Turntable, machined rim, radial graduations, and emitter aperture.
-  drum(ink, 0, -0.71, 0, 1.21, 1);
-  for (const [y, r, h, c] of [
-    [-0.35, 2.12, 0.32, trim],
-    [-0.2, 2.13, 0.06, steel],
-    [-0.15, 2.07, 0.05, ink],
-    [-0.115, 2.06, 0.014, ice],
-    [-0.065, 2.1, 0.08, alloy],
-    [-0.018, 2.06, 0.02, ink],
-    [0, 1.65, 0.038, trim],
-    [0.027, 1.41, 0.024, alloy],
-    [0.045, 1.29, 0.018, ink],
-    [0.06, 0.77, 0.03, trim],
-  ] as const)
-    drum(c, 0, y, 0, r, h, false, 128);
-  for (const r of [0.49, 0.66, 0.78, 1.28, 1.44, 1.58, 1.93, 2.035])
-    circle(
-      r === 0.78 || r === 1.44 ? ice : steel,
-      0,
-      r < 1 ? 0.079 : r < 1.4 ? 0.054 : 0.022,
-      0,
-      r,
-      0.006,
-    );
-  for (let i = 0; i < 180; i++) {
-    const a = (tau * i) / 180;
-    box(
-      i % 5 ? alloy : ice,
-      1.81 * Math.sin(a),
-      0.007,
-      1.81 * Math.cos(a),
-      0.009,
-      0.014,
-      i % 5 ? 0.055 : 0.16,
-      a,
-    );
-    if (i % 9 === 0) {
-      drum(
-        steel,
-        1.988 * Math.sin(a),
-        0.01,
-        1.988 * Math.cos(a),
-        0.032,
-        0.022,
-        false,
-        8,
-      );
-      drum(
-        trim,
-        1.988 * Math.sin(a),
-        0.024,
-        1.988 * Math.cos(a),
-        0.016,
-        0.008,
-        false,
-        6,
-      );
-    }
-  }
+
   const room = build();
   room.traverse((m) => {
     if (m instanceof T.Mesh && m.material instanceof T.MeshStandardMaterial) {
-      m.material.envMapIntensity = 0.27;
-      m.material.roughness = 0.46;
+      m.material.envMapIntensity = 0.22;
+      m.material.roughness = 0.56;
       m.castShadow = m.receiveShadow = true;
     }
   });
   return room;
-}
-
-// Cylindrical distant skyline. Separate depths give parallax as the user orbits.
-function Skyline() {
-  const city = useMemo(() => {
-    const { box, build } = fabrication();
-    let seed = 112;
-    function rnd() {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    }
-    for (let i = 0; i < 184; i++) {
-      const a = i * 2.39996,
-        r = 18 + rnd() * 17,
-        w = 0.8 + rnd() * 2.5,
-        h = 4 + rnd() * 4 + (rnd() > 0.88 ? 2.8 : 0);
-      const x = Math.sin(a) * r,
-        z = Math.cos(a) * r;
-      box(r > 26 ? "+#283b4f" : "+#102030", x, h / 2 - 8, z, w, h, w, a);
-      for (let j = 0; j < 27; j++) {
-        const offset = ((Math.floor(rnd() * 6) - 2.5) * w) / 7;
-        box(
-          j % 4 ? "+#698a9c" : "+#eaa877",
-          x - Math.sin(a) * (w / 2 + 0.02) + offset * Math.cos(a),
-          h - 8 - 0.25 - Math.floor(rnd() * 17) * 0.26,
-          z - Math.cos(a) * (w / 2 + 0.02) - offset * Math.sin(a),
-          0.088,
-          0.042,
-          0.035,
-          a,
-        );
-      }
-    }
-    return build();
-  }, []);
-  useEffect(() => () => dispose(city), [city]);
-  return (
-    <>
-      <mesh>
-        <sphereGeometry args={[55, 48, 32]} />
-        <shaderMaterial
-          side={T.BackSide}
-          depthWrite={false}
-          vertexShader={`varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`}
-          fragmentShader={`varying vec3 v;void main(){
-          vec3 d=normalize(v);
-          float band=exp(-abs(d.y+.06)*11.);
-          float sunset=pow(max(0.,dot(d,normalize(vec3(-.54,-.06,-1.)))),18.);
-          vec3 sky=mix(vec3(.024,.055,.11),vec3(.25,.455,.62),band);
-          gl_FragColor=vec4(mix(sky,vec3(.93,.49,.31),sunset*band*.88),1.);
-        }`}
-        />
-      </mesh>
-      <primitive object={city} />
-    </>
-  );
 }
 
 function arm() {
@@ -833,7 +560,7 @@ export function WorkshopScene({
   selected: string | null;
   still: boolean;
 }) {
-  const { scene, gl, camera, size } = useThree();
+  const { scene, gl } = useThree();
   const room = useMemo(workshop, []);
   const stage = useRef<T.Group>(null);
   useFrame((_, dt) => {
@@ -855,7 +582,6 @@ export function WorkshopScene({
     <>
       <group ref={stage}>
         <Terminals {...terminals} />
-        <Skyline />
         <primitive object={room} />
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
@@ -864,17 +590,17 @@ export function WorkshopScene({
         >
           <planeGeometry args={[20, 20]} />
           <meshStandardMaterial
-            color="#111a25"
-            metalness={0.24}
-            roughness={0.83}
+            color="#080c12"
+            metalness={0.22}
+            roughness={0.86}
             envMapIntensity={0}
           />
         </mesh>
-        <hemisphereLight args={["#d2e6ff", "#1b2834", 0.62]} />
+        <hemisphereLight args={["#dbeeff", "#0b111a", 0.72]} />
         <directionalLight
-          position={[-5, 6, 1]}
-          color="#fff1df"
-          intensity={1.22}
+          position={[-4, 6, 3]}
+          color="#eef7ff"
+          intensity={1.35}
           castShadow
           shadow-mapSize-width={1024}
           shadow-mapSize-height={1024}
@@ -885,46 +611,24 @@ export function WorkshopScene({
           shadow-camera-bottom={-8}
         />
         <directionalLight
-          position={[3, 3, -4]}
-          color="#79daff"
-          intensity={1.3}
+          position={[4, 3, -3]}
+          color="#78d5e3"
+          intensity={1.4}
         />
         <pointLight
-          position={[0, 1.12, 0]}
-          color="#10dfff"
-          intensity={style === "Metal" ? 1 : 5}
-          distance={3.9}
+          position={[0, 1.35, 0]}
+          color="#78d5e3"
+          intensity={style === "Metal" ? 1.4 : 4.2}
+          distance={4.2}
         />
-        {[-1, 1].map((s) => (
-          <pointLight
-            key={s}
-            color="#ff9d56"
-            position={[4.3 * s, 2.45, -3.28]}
-            distance={3.4}
-            intensity={5}
-          />
-        ))}
-        {style === "Projection" && chain?.components.length ? (
-          <mesh position={[0, 1.42, 0]}>
-            <cylinderGeometry args={[1.52, 0.82, 2.64, 64, 1, true]} />
-            <shaderMaterial
-              transparent
-              side={T.DoubleSide}
-              blending={T.AdditiveBlending}
-              depthWrite={false}
-              vertexShader="varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}"
-              fragmentShader="varying vec2 u;void main(){float ray=pow(max(0.,sin(u.x*314.16)),12.);gl_FragColor=vec4(.07,.69,1.,(.075+.052*ray)*pow(1.-u.y,3.));}"
-            />
-          </mesh>
-        ) : null}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.093, 0]}>
-          <planeGeometry args={[3.7, 3.7]} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.34, 0]}>
+          <planeGeometry args={[3.2, 3.2]} />
           <shaderMaterial
             transparent
             blending={T.AdditiveBlending}
             depthWrite={false}
             vertexShader="varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}"
-            fragmentShader="varying vec2 u;void main(){float r=length(u-.5);gl_FragColor=vec4(.04,.74,1.,.58*exp(-14.*r*r)+.42*exp(-100.*abs(r-.211)));}"
+            fragmentShader="varying vec2 u;void main(){float r=length(u-.5);gl_FragColor=vec4(.47,.84,.89,.42*exp(-16.*r*r)+.3*exp(-110.*abs(r-.22)));}"
           />
         </mesh>
         {chain?.components.length ? (

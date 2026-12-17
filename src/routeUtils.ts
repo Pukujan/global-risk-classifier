@@ -1,7 +1,7 @@
 import type { SpatialWorkspace } from "./state/appMachine.js";
 import type { ScoreDomain } from "../server/dataModel.js";
 
-export type AppRoutePath = "/" | "/blueprint" | "/graph" | "/analytics" | "/vr";
+export type AppRoutePath = "/" | "/globe" | "/blueprint" | "/graph" | "/analytics" | "/vr";
 
 export const VALID_SCORE_DOMAINS: readonly ScoreDomain[] = [
   "customs_tariffs",
@@ -99,10 +99,10 @@ export function pathToSpatialView(pathname: string): {
 } {
   const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === "/vr") return { workspace: "globe", overviewOpen: true };
+  if (clean === "/globe") return { workspace: "globe", overviewOpen: false };
   if (clean === "/blueprint") return { workspace: "blueprint", overviewOpen: false };
   if (clean === "/graph") return { workspace: "graph", overviewOpen: false };
-  if (clean === "/analytics") return { workspace: "analytics", overviewOpen: false };
-  return { workspace: "globe", overviewOpen: false };
+  return { workspace: "analytics", overviewOpen: false };
 }
 
 export function spatialViewToPath(
@@ -110,8 +110,8 @@ export function spatialViewToPath(
   overviewOpen = false
 ): AppRoutePath {
   if (overviewOpen) return "/vr";
+  if (workspace === "globe") return "/globe";
   if (workspace === "blueprint") return "/blueprint";
   if (workspace === "graph") return "/graph";
-  if (workspace === "analytics") return "/analytics";
   return "/";
 }
