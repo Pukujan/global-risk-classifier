@@ -1834,8 +1834,31 @@ export default function App() {
     scrollChatToBottom();
   };
 
-  const handleAdoptRoute = async (stops: RouteStop[]) => {
+  const handlePreviewRoute = (stops: RouteStop[] | null) => {
+    send({ type: "SET_PREVIEW_ROUTE", stops });
+    if (stops && stops.length > 0) {
+      if (workspace !== "globe" || overviewOpen) {
+        goToWorkspace("globe");
+      }
+      if (isCompact) {
+        send({ type: "CLOSE_PANEL" });
+      }
+    }
+  };
+
+  const handleAdoptRoute = async (
+    stops: RouteStop[],
+    options?: { navigateToGlobe?: boolean }
+  ) => {
     send({ type: "ADOPT_ROUTE", stops });
+    if (options?.navigateToGlobe !== false) {
+      if (workspace !== "globe" || overviewOpen) {
+        goToWorkspace("globe");
+      }
+      if (isCompact) {
+        send({ type: "CLOSE_PANEL" });
+      }
+    }
     if (activeSessionId) {
       await syncSessionPatch(activeSessionId, {
         selectedLocations: stops.map((s) => s.id),
@@ -2120,10 +2143,7 @@ export default function App() {
                     ? nonOriginStops
                     : [{ id: "nyc", role: "sell" as const }]),
                 ];
-                send({ type: "SET_PREVIEW_ROUTE", stops: nextStops });
-                if (pathname !== "/globe") {
-                  void navigate({ to: "/globe", search: (prev) => prev });
-                }
+                handlePreviewRoute(nextStops);
               }}
               onAskAboutPart={(q) => handleAsk("llm", q)}
             />
@@ -2732,20 +2752,39 @@ export default function App() {
                                 )}
 
                                 {turn.alternatives.routes.map((alt) => {
+                                  const altSignature = alt.stops
+                                    .map((s) => `${s.id}:${s.role}`)
+                                    .join("|");
                                   const isPreviewing =
                                     previewStops !== null &&
                                     previewStops
                                       .map((s) => `${s.id}:${s.role}`)
-                                      .join("|") ===
-                                      alt.stops
-                                        .map((s) => `${s.id}:${s.role}`)
-                                        .join("|");
+                                      .join("|") === altSignature;
+                                  const isCurrentRoute =
+                                    routeStops.length > 0 &&
+                                    routeStops
+                                      .map((s) => `${s.id}:${s.role}`)
+                                      .join("|") === altSignature;
                                   return (
                                     <div
                                       key={alt.id}
-                                      className="rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/85 p-3 grid gap-2"
+                                      className={`rounded-[8px] border p-3 grid gap-2 ${
+                                        drawerTone === "clarity"
+                                          ? isPreviewing
+                                            ? "border-[#D97706]/55 bg-[#FFFBEB]"
+                                            : "border-[#DCE3EE] bg-[#F8FAFD]"
+                                          : isPreviewing
+                                            ? "border-[#F59E0B]/55 bg-[#1B1710]/90"
+                                            : "border-[#94C5E8]/20 bg-[#0D1924]/85"
+                                      }`}
                                     >
-                                      <div className="text-xs font-semibold text-[#EBF4FA]">
+                                      <div
+                                        className={`text-xs font-semibold ${
+                                          drawerTone === "clarity"
+                                            ? "text-[#0F172A]"
+                                            : "text-[#EBF4FA]"
+                                        }`}
+                                      >
                                         {alt.title}
                                       </div>
                                       <div className="flex flex-wrap gap-1">
@@ -2760,43 +2799,67 @@ export default function App() {
                                         ))}
                                       </div>
                                       {alt.summary && (
-                                        <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
+                                        <p
+                                          className={`m-0 text-xs leading-relaxed ${
+                                            drawerTone === "clarity"
+                                              ? "text-[#475569]"
+                                              : "text-[#90A8BC]"
+                                          }`}
+                                        >
                                           {alt.summary}
                                         </p>
                                       )}
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
                                         <button
                                           type="button"
-                                          onClick={() => {
-                                            send({
-                                              type: "SET_PREVIEW_ROUTE",
-                                              stops: isPreviewing
-                                                ? null
-                                                : alt.stops,
-                                            });
-                                            if (!isPreviewing && isCompact) {
-                                              send({ type: "CLOSE_PANEL" });
-                                            }
-                                          }}
-                                          className="px-2.5 py-1 rounded-[6px] border border-[#94C5E8]/25 bg-[#081118] text-xs font-semibold text-[#EBF4FA] hover:border-[#38BDF8] cursor-pointer"
-                                        >
-                                          {isPreviewing
-                                            ? "Hide preview"
-                                            : "Preview on globe"}
-                                        </button>
-                                        <button
-                                          type="button"
+                                          title="Compare this route temporarily on the Globe alongside your current route without saving"
                                           onClick={() =>
-                                            handleAdoptRoute(alt.stops)
+                                            handlePreviewRoute(
+                                              isPreviewing ? null : alt.stops
+                                            )
                                           }
                                           className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold cursor-pointer ${
                                             drawerTone === "clarity"
-                                              ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                                              : "border-[#78D5E3]/55 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25"
+                                              ? isPreviewing
+                                                ? "border-[#D97706] bg-[#FEF3C7] text-[#92400E]"
+                                                : "border-[#CBD5E1] bg-[#FFFFFF] text-[#1E293B] hover:border-[#15368A]"
+                                              : isPreviewing
+                                                ? "border-[#F59E0B] bg-[#F59E0B]/20 text-[#FDE68A]"
+                                                : "border-[#94C5E8]/25 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8]"
                                           }`}
                                         >
-                                          Use this route
+                                          {isPreviewing
+                                            ? "Hide comparison"
+                                            : "Compare on globe"}
                                         </button>
+                                        {isCurrentRoute ? (
+                                          <span
+                                            className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold ${
+                                              drawerTone === "clarity"
+                                                ? "border-[#0D9488]/35 bg-[#F0FDFA] text-[#0F766E]"
+                                                : "border-[#2DD4BF]/40 bg-[#0D332D]/70 text-[#5EEAD4]"
+                                            }`}
+                                          >
+                                            Active route
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            title="Switch your project route to these stops across the Globe and dashboards"
+                                            onClick={() =>
+                                              handleAdoptRoute(alt.stops, {
+                                                navigateToGlobe: true,
+                                              })
+                                            }
+                                            className={`px-2.5 py-1 rounded-[6px] border text-xs font-semibold cursor-pointer ${
+                                              drawerTone === "clarity"
+                                                ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                                                : "border-[#78D5E3]/55 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25"
+                                            }`}
+                                          >
+                                            Use this route
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -3629,24 +3692,26 @@ export default function App() {
 
       {/* Floating Preview Route Controls on Globe */}
       {workspace === "globe" && !overviewOpen && previewStops && previewStops.length > 0 && !chatFullscreen && (
-        <div className="fixed top-[94px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+        <div className="fixed top-[84px] md:top-[90px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
           <GitBranch size={13} className="text-[#F59E0B] shrink-0" />
           <span className="text-xs font-semibold text-[#FDE68A] truncate">
-            Preview:{" "}
+            Comparing:{" "}
             {previewStops
               .map((s) => byId.get(s.id)?.name.split(",")[0] ?? s.id.toUpperCase())
               .join(" → ")}
           </span>
           <button
             type="button"
-            onClick={() => handleAdoptRoute(previewStops)}
+            onClick={() =>
+              handleAdoptRoute(previewStops, { navigateToGlobe: false })
+            }
             className="px-2.5 py-1 rounded-[6px] border border-[#78D5E3]/55 bg-[#78D5E3]/16 text-[#78D5E3] hover:bg-[#78D5E3]/26 text-[11px] font-semibold cursor-pointer"
           >
-            Use route
+            Switch to this route
           </button>
           <button
             type="button"
-            onClick={() => send({ type: "SET_PREVIEW_ROUTE", stops: null })}
+            onClick={() => handlePreviewRoute(null)}
             className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/22 bg-[#0D1924] text-[#90A8BC] hover:text-[#EBF4FA] text-[11px] font-semibold cursor-pointer"
           >
             Dismiss

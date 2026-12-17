@@ -450,6 +450,11 @@ export function GlobeCanvas({
     [routeStops]
   );
 
+  const previewSignature = useMemo(
+    () => (previewStops ?? []).map((s) => `${s.id}:${s.role}`).join("|"),
+    [previewStops]
+  );
+
   const viewBox = useMemo(() => {
     const w = MAP_WIDTH / flatZoom;
     const h = MAP_HEIGHT / flatZoom;
@@ -921,9 +926,12 @@ export function GlobeCanvas({
     );
 
     const focusedLoc = focusLocationId ? byId.get(focusLocationId) : null;
+    const ringMap = new Map<string, { lat: number; lng: number }>();
+    for (const r of resolvedPreview) ringMap.set(r.loc.id, { lat: r.loc.lat, lng: r.loc.lon });
+    for (const r of resolvedActive) ringMap.set(r.loc.id, { lat: r.loc.lat, lng: r.loc.lon });
     const rings = focusedLoc
       ? [{ lat: focusedLoc.lat, lng: focusedLoc.lon }]
-      : resolvedActive.map((r) => ({ lat: r.loc.lat, lng: r.loc.lon }));
+      : Array.from(ringMap.values());
 
     const labels = selectableAtlas.map((loc) => ({
       loc,
@@ -936,20 +944,40 @@ export function GlobeCanvas({
         previewSet.has(loc.id),
     }));
 
-    // True 3D orbiting holographic HUD cards attached to each active route stop
-    const holoNodes = resolvedActive.map(({ stop, loc }) => {
-      const m = metricsById?.get(loc.id);
-      return {
-        loc,
-        lat: loc.lat,
-        lng: loc.lon,
-        role: stop.role,
-        name: loc.name.split(",")[0],
-        rules: m?.totalRules,
-        alerts: m ? m.incidentsCount + m.upcomingCount : undefined,
-        isFocused: loc.id === focusLocationId,
-      };
-    });
+    // True 3D orbiting holographic HUD cards attached to active and comparison stops
+    const activeIdSet = new Set(resolvedActive.map((r) => r.loc.id));
+    const holoNodes = [
+      ...resolvedActive.map(({ stop, loc }) => {
+        const m = metricsById?.get(loc.id);
+        return {
+          loc,
+          lat: loc.lat,
+          lng: loc.lon,
+          role: stop.role,
+          name: loc.name.split(",")[0],
+          rules: m?.totalRules,
+          alerts: m ? m.incidentsCount + m.upcomingCount : undefined,
+          isFocused: loc.id === focusLocationId,
+          isPreview: false,
+        };
+      }),
+      ...resolvedPreview
+        .filter(({ loc }) => !activeIdSet.has(loc.id))
+        .map(({ stop, loc }) => {
+          const m = metricsById?.get(loc.id);
+          return {
+            loc,
+            lat: loc.lat,
+            lng: loc.lon,
+            role: stop.role,
+            name: loc.name.split(",")[0],
+            rules: m?.totalRules,
+            alerts: m ? m.incidentsCount + m.upcomingCount : undefined,
+            isFocused: loc.id === focusLocationId,
+            isPreview: true,
+          };
+        }),
+    ];
 
     g.arcDashAnimateTime((d) =>
         reduceMotion ? 0 : (d as { isPreview: boolean }).isPreview ? 1400 : 2400
@@ -978,9 +1006,10 @@ export function GlobeCanvas({
           rules?: number;
           alerts?: number;
           isFocused: boolean;
+          isPreview?: boolean;
         };
-        const accent = ROLE_PIN_COLOR[item.role];
-        const roleText =
+        const accent = item.isPreview ? PREVIEW_PIN_COLOR : ROLE_PIN_COLOR[item.role];
+        const baseRoleText =
           item.role === "origin"
             ? "MADE"
             : item.role === "assemble"
@@ -990,6 +1019,7 @@ export function GlobeCanvas({
             : item.role === "use"
             ? "USE HERE"
             : "SELL";
+        const roleText = item.isPreview ? `PREVIEW · ${baseRoleText}` : baseRoleText;
 
         const wrap = document.createElement("div");
         wrap.style.display = "flex";
@@ -1008,7 +1038,9 @@ export function GlobeCanvas({
         card.style.borderRadius = "12px";
         card.style.background = "linear-gradient(145deg, rgba(18,42,62,.96), rgba(5,16,30,.93))";
         card.style.backdropFilter = "blur(6px)";
-        card.style.border = `1px solid ${item.isFocused ? "#E0F2FE" : accent + "66"}`;
+        card.style.border = item.isPreview
+          ? `1px dashed ${accent}`
+          : `1px solid ${item.isFocused ? "#E0F2FE" : accent + "66"}`;
         card.style.boxShadow = `0 8px 24px #02081066, inset 0 1px 0 ${accent}20`;
         card.style.color = "#E6F4F8";
         card.style.fontFamily = "Inter, system-ui, sans-serif";
@@ -1091,7 +1123,8 @@ export function GlobeCanvas({
           reduceMotion ? 0 : 800
         );
       } else {
-        const mid = getRouteMidpoint(resolvedActive);
+        const cameraStops = resolvedPreview.length > 0 ? resolvedPreview : resolvedActive;
+        const mid = getRouteMidpoint(cameraStops);
         controls.autoRotate = !paused && !reduceMotion && resolvedActive.length === 0 && resolvedPreview.length === 0;
         g.pointOfView(
           { lat: clamp(mid.lat - 6, -38, 28), lng: mid.lng, altitude: 2.22 },
@@ -1110,7 +1143,7 @@ export function GlobeCanvas({
         setPan2d({ x: 0, y: 0 });
       }
     }
-  }, [focusLocationId, routeSignature, viewMode, byId]);
+  }, [focusLocationId, routeSignature, previewSignature, viewMode, byId, webglReady]);
 
   // Keep a route stationary while the user reads its stops.
   useEffect(() => {
@@ -1160,7 +1193,8 @@ export function GlobeCanvas({
           reduceMotion ? 0 : 600
         );
       } else {
-        const mid = getRouteMidpoint(resolvedActive);
+        const cameraStops = resolvedPreview.length > 0 ? resolvedPreview : resolvedActive;
+        const mid = getRouteMidpoint(cameraStops);
         controls.autoRotate = !paused && !reduceMotion && resolvedActive.length === 0 && resolvedPreview.length === 0;
         globeRef.current.pointOfView(
           { lat: mid.lat, lng: mid.lng, altitude: 2.05 },
