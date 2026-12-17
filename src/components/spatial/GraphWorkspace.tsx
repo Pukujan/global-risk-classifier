@@ -193,7 +193,7 @@ export function GraphWorkspace({
           0.65 + 0.35 * Math.sin(angle * 2),
           Math.sin(angle) * 2.25
         ),
-        color: override ? "#00F59B" : "#38BDF8",
+        color: override ? "#78D5E3" : "#38BDF8",
       });
       links.push(["node-core", c.id]);
 
@@ -275,7 +275,7 @@ export function GraphWorkspace({
             ? "#38BDF8"
             : stop.role === "transit"
             ? "#F59E0B"
-            : "#00F59B",
+            : "#78D5E3",
         });
         links.push(["node-core", nodeId]);
         if (idx > 0) {
@@ -386,7 +386,7 @@ export function GraphWorkspace({
       if (!nodes.some(n => n.kind === kind || (kind === "route" && n.kind === "preview"))) continue;
       const rg = new THREE.TorusGeometry(r, 0.013, 6, 88);
       const rm = new THREE.MeshBasicMaterial({
-        color: y < 0 ? "#00F59B" : "#38BDF8",
+        color: y < 0 ? "#78D5E3" : "#38BDF8",
         transparent: true,
         opacity: 0.16,
       });
@@ -907,7 +907,7 @@ export function GraphWorkspace({
               <button
                 type="button"
                 onClick={onOpenResearch}
-                className="px-4 py-2.5 rounded-xl bg-emerald-300 text-slate-950 hover:bg-emerald-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <MessageSquare size={16} />
                 Open Research Chat
@@ -988,12 +988,12 @@ export function GraphWorkspace({
                 style={{ opacity: 0 }}
                 className={`absolute top-0 left-0 max-w-[min(200px,45%)] truncate px-2.5 py-1 rounded-[9px] border text-xs font-medium whitespace-nowrap cursor-pointer backdrop-blur-md transition-opacity duration-150 ${
                   isDrop
-                    ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] font-semibold"
+                    ? "border-[#78D5E3] bg-[#78D5E3]/25 text-[#78D5E3] font-semibold"
                     : isSel || isHov
-                    ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B] font-semibold"
+                    ? "border-[#78D5E3] bg-[#78D5E3]/16 text-[#78D5E3] font-semibold"
                     : n.kind === "preview"
                     ? "border-[#F59E0B]/60 bg-[#3B2609]/85 text-[#FDE68A]"
-                    : "border-[#94C5E8]/28 bg-[#081118]/86 text-[#EBF4FA] hover:border-[#00F59B]"
+                    : "border-[#1E2936] bg-[#0B1017]/90 text-[#F1F5F9] hover:border-[#78D5E3]"
                 }`}
               >
                 {n.label}
@@ -1046,8 +1046,8 @@ export function GraphWorkspace({
                   onClick={() => { setHoveredId(null); setLayerFilter(f.id); }}
                   className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
                     layerFilter === f.id
-                      ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                      ? "bg-[#78D5E3]/16 text-[#78D5E3] border border-[#78D5E3]/45"
+                      : "text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent"
                   }`}
                 >
                   {f.label}

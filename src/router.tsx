@@ -33,9 +33,15 @@ const rootRoute = createRootRoute({
   component: RootShell,
 });
 
-const globeRoute = createRoute({
+const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  component: EmptyPageOutlet,
+});
+
+const globeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/globe",
   component: EmptyPageOutlet,
 });
 
@@ -64,6 +70,7 @@ const vrRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
+  indexRoute,
   globeRoute,
   blueprintRoute,
   graphRoute,

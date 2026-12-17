@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {buildBlueprintModel, renderPart, finishes, lightStudio, type Finish} from "./machinery.js";
+import {
+  buildBlueprintModel,
+  dronePartVerticalRank,
+  renderPart,
+  finishes,
+  lightStudio,
+  type Finish,
+} from "./machinery.js";
 import * as THREE from "three";
 import { registerTarget } from "../../hands/targets.js";
 import { Box, ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, Pause, Play, RotateCcw, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
@@ -11,6 +18,7 @@ import type {
 import type { GyroState } from "./useGyroscope.js";
 import {
   buildHubOverride,
+  DRAGGABLE_HUBS,
   SPATIAL_HUB_MIME,
   type ComponentHubOverride,
   type SpatialHubPreset,
@@ -96,7 +104,7 @@ export function BlueprintWorkspace({
   onLocateOrigin,
   onPreviewAlternateOrigin,
   onAskAboutPart,
-  productPicker,
+  productPicker: _productPicker,
   onOpenResearch,
 }: {
   supplyChain: SupplyChainAnalysis | null;
@@ -147,6 +155,7 @@ export function BlueprintWorkspace({
     Record<string, "primary" | "alternate">
   >({});
   const [compareOpen, setCompareOpen] = useState(false);
+  const [hubsMenuOpen, setHubsMenuOpen] = useState(false);
 
   const explodeRef = useRef(explodeFactor);
   explodeRef.current = explodeFactor;
@@ -201,33 +210,54 @@ export function BlueprintWorkspace({
     }
   }, [components, selectedId]);
 
-  const calloutDefs = useMemo(
-    () =>
-      components.map((c, idx) => {
-        const total = Math.max(1, components.length);
-        // Procedural parts stack bottom-up. Preset catalogs list the top part first.
-        const row = preset === "procedural" ? total - 1 - idx : idx;
-        const y = Math.round(24 + (row / Math.max(1, total - 1)) * 44);
-        const override = hubOverrides[c.id];
-        const mode = hubModeByPart[c.id] ?? "primary";
-        const codeId = override
-          ? override.code
-          : (mode === "alternate"
-              ? c.alternateOriginId ?? c.primaryOriginId
-              : c.primaryOriginId
-            ).toUpperCase();
-        return {
-          id: c.id,
-          label: c.component,
-          code: codeId,
-          side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
-          y: total === 1 ? 48 : y,
-          overridden: Boolean(override),
-          highMaterialRisk: c.rawMaterials.some((material) => material.riskLevel === "high"),
-        };
-      }),
-    [components, hubModeByPart, hubOverrides, preset]
-  );
+  const calloutDefs = useMemo(() => {
+    const isDroneAssembly =
+      preset === "procedural" &&
+      components.some((c) =>
+        /drone|uav|quadcopter|hexacopter|spray boom|flight controller|brushless propulsion|liquid spray/i.test(
+          c.component
+        )
+      );
+    const rankedOrder = isDroneAssembly
+      ? [...components]
+          .map((c, idx) => ({
+            id: c.id,
+            idx,
+            rank: dronePartVerticalRank(c.component),
+          }))
+          .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+      : null;
+
+    return components.map((c, idx) => {
+      const total = Math.max(1, components.length);
+      // Procedural parts stack bottom-up (ranked top-to-bottom on screen). Preset catalogs list top part first.
+      const bottomUpPos = rankedOrder
+        ? rankedOrder.findIndex((entry) => entry.id === c.id)
+        : idx;
+      const row = preset === "procedural" ? total - 1 - bottomUpPos : idx;
+      const y = Math.round(24 + (row / Math.max(1, total - 1)) * 46);
+      const override = hubOverrides[c.id];
+      const mode = hubModeByPart[c.id] ?? "primary";
+      const codeId = override
+        ? override.code
+        : (mode === "alternate"
+            ? c.alternateOriginId ?? c.primaryOriginId
+            : c.primaryOriginId
+          ).toUpperCase();
+      const lockedRisk =
+        c.rawMaterials.some((material) => material.riskLevel === "high") ||
+        (c.primaryTariffPct ?? 0) >= 20;
+      return {
+        id: c.id,
+        label: c.component,
+        code: codeId,
+        side: row % 2 === 0 ? ("right" as const) : ("left" as const),
+        y: total === 1 ? 48 : y,
+        overridden: Boolean(override),
+        lockedRisk,
+      };
+    });
+  }, [components, hubModeByPart, hubOverrides, preset]);
 
   const calloutDefsRef = useRef(calloutDefs);
   calloutDefsRef.current = calloutDefs;
@@ -694,7 +724,6 @@ export function BlueprintWorkspace({
         <div ref={mountRef} className="relative w-full h-full" />
 
         <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col gap-2">
-          {productPicker && <div className="flex flex-wrap items-start gap-2">{productPicker}</div>}
         {hoveredComp && !inspectorOpen && !dropTargetPartId && (
           <div data-blueprint-hover="true" className="pointer-events-none max-w-full self-start rounded-md border border-[#1E2936] bg-[#0E141C]/92 px-3.5 py-2 flex items-center gap-3 backdrop-blur-md fade-slide-in">
             <div className="min-w-0">
@@ -834,30 +863,30 @@ export function BlueprintWorkspace({
                 setInspectorTab("parts");
                 setInspectorOpen(true);
               }}
-              title={`${c.label} · ${c.code}${c.highMaterialRisk ? " · High-risk material" : ""}`}
+              title={`${c.label} · ${c.code}${c.lockedRisk ? " · Elevated supply / duty risk" : ""}`}
               aria-pressed={isSel}
               style={{ top: `${c.y}%` }}
               className={`absolute ${
                 c.side === "right"
-                  ? "right-[3%] @3xl:right-[8%]"
-                  : "left-[3%] @3xl:left-[8%]"
-              } -translate-y-1/2 max-w-[27%] @lg:max-w-[30%] @3xl:max-w-[23%] flex items-center gap-1.5 px-2 py-1.5 rounded-md border bg-[#0E141C]/92 font-mono-code text-[11px] uppercase cursor-pointer transition-colors backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-[#78D5E3] ${
+                  ? "right-[3%] @3xl:right-[7%]"
+                  : "left-[3%] @3xl:left-[7%]"
+              } -translate-y-1/2 max-w-[29%] @lg:max-w-[30%] @3xl:max-w-[24%] flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border bg-[#0B1017]/94 font-mono-code text-[11px] tracking-[0.04em] uppercase cursor-pointer transition-colors backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-[#78D5E3] ${
                 isDrop
                   ? "border-[#78D5E3] text-[#78D5E3] ring-2 ring-[#78D5E3]/25"
                   : isSel || isHov
-                  ? "border-[#78D5E3] text-[#78D5E3]"
+                  ? "border-[#78D5E3] text-[#F1F5F9]"
                   : c.overridden
-                  ? "border-[#78D5E3]/60 text-[#F1F5F9]"
-                  : "border-[#1E2936] text-[#F1F5F9]"
+                  ? "border-[#78D5E3]/55 text-[#F1F5F9]"
+                  : "border-[#243242] text-[#F1F5F9]"
               }`}
             >
               <span aria-hidden className="hidden @3xl:inline text-[#78D5E3]">[{String(index + 1).padStart(2, "0")}]</span>
               <span className="truncate">{c.label}</span>
-              <span className="hidden @lg:inline shrink-0">· {c.code}</span>
-              {c.highMaterialRisk && (
-                <span className="shrink-0 rounded-sm bg-[#E53935] px-1 text-[10px] font-semibold leading-4 text-[#F1F5F9]">
-                  <span className="sr-only">High material risk</span>
-                  <span className="hidden @3xl:inline" aria-hidden>Risk</span>
+              <span className="hidden @lg:inline shrink-0 text-[#94A3B8]">· {c.code}</span>
+              {c.lockedRisk && (
+                <span className="shrink-0 rounded-[3px] bg-[#E53935] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] leading-none text-[#FFFFFF]">
+                  <span className="sr-only">Risk Lock</span>
+                  <span className="hidden @3xl:inline" aria-hidden>LOCK</span>
                   <span className="@3xl:hidden" aria-hidden>!</span>
                 </span>
               )}
@@ -898,98 +927,131 @@ export function BlueprintWorkspace({
         )}
 
         {components.length > 0 && (
-          <>
-            <div className="pointer-events-none absolute top-16 right-5 hidden @4xl:block">
-              <p className="m-0 text-[10px] uppercase font-mono-code tracking-[.18em] text-[#78D5E3]">
-                {preset === "procedural" ? "Schematic" : "Blueprint"} · {components.length} {components.length === 1 ? "part" : "parts"}
-              </p>
-
-            </div>
-
-            <div className="absolute bottom-[120px] md:bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[96%] pointer-events-none">
-              <p className="hidden @2xl:block m-0 rounded-md bg-[#070A0E]/80 px-2 py-1 text-xs text-[#F1F5F9]/80">
-                Drag to orbit · Shift + drag to pan · Scroll to zoom · Select a part to inspect
-              </p>
-              <div role="group" aria-label="Blueprint controls" className="pointer-events-auto flex max-w-full flex-col @2xl:flex-row @2xl:flex-wrap items-center justify-center gap-1 rounded-xl border border-[#1E2936] bg-[#0E141C]/92 p-1.5 text-[#F1F5F9] shadow-lg backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]">
-                <div role="group" aria-label="Render style" className="flex items-center rounded-lg border border-[#1E2936] bg-[#070A0E]/60 p-0.5">
-                  {finishes.map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={finish === mode}
-                      onClick={() => setFinish(mode)}
-                      className="h-8 rounded-md px-2 text-xs text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-                <span aria-hidden className="mx-2 hidden h-5 w-px bg-[#1E2936] @3xl:block" />
-                <div className="flex items-center gap-1">
+          <div className="absolute bottom-[74px] md:bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 max-w-[96vw] pointer-events-none">
+            {hubsMenuOpen && (
+              <div
+                data-spatial-dock="true"
+                className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full rounded-xl border border-[#1E2936] bg-[#0B1017]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md fade-slide-in"
+              >
+                {DRAGGABLE_HUBS.map((hub) => (
                   <button
+                    key={hub.id}
                     type="button"
-                    aria-label="Exploded view"
-                    aria-pressed={explodeFactor > 0}
-                    onClick={() => setExplodeFactor(v => v > 0 ? 0 : 1)}
-                    className="flex h-10 items-center gap-2 rounded-md px-2 text-xs font-medium hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
-                  >
-                    <Expand size={15} />
-                    <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
-                  </button>
-                  <input
-                    aria-label="Part separation"
-                    aria-valuetext={`${Math.round(explodeFactor * 100)}%`}
-                    type="range"
-                    min="0"
-                    max="1.3"
-                    step="0.01"
-                    value={explodeFactor}
-                    onChange={e => setExplodeFactor(e.currentTarget.valueAsNumber)}
-                    className="hidden @lg:block mx-2 h-1 w-20 cursor-pointer accent-[#78D5E3] @3xl:w-24"
-                  />
-                  <button
-                    type="button"
-                    title={spinning ? "Pause rotation" : "Start rotation"}
-                    aria-label="Auto-rotate"
-                    aria-pressed={spinning}
-                    className="grid size-10 shrink-0 place-items-center rounded-md hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
-                    onClick={() => setSpinning(v => !v)}
-                  >
-                    {spinning ? <Pause size={16} /> : <Play size={16} />}
-                  </button>
-                  <button
-                    type="button"
-                    title="Reset view"
-                    aria-label="Reset view"
-                    className="grid size-10 shrink-0 place-items-center rounded-md hover:bg-[#1E2936]"
-                    onClick={() => {
-                      setSpinning(false);
-                      resetView.current?.();
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(SPATIAL_HUB_MIME, hub.id);
+                      e.dataTransfer.setData("text/plain", hub.id);
+                      e.dataTransfer.effectAllowed = "copyMove";
                     }}
-                  >
-                    <RotateCcw size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Assembly (${assemblySteps.length})`}
-                    aria-pressed={inspectorOpen && inspectorTab === "assembly"}
                     onClick={() => {
-                      if (inspectorOpen && inspectorTab === "assembly") {
-                        setInspectorOpen(false);
-                      } else {
-                        setInspectorTab("assembly");
-                        setInspectorOpen(true);
-                      }
+                      const targetId = activeComp?.id ?? components[0]?.id;
+                      if (targetId) applyDroppedHub(targetId, hub.id);
+                      setHubsMenuOpen(false);
                     }}
-                    className="flex h-10 items-center gap-1.5 rounded-md border border-[#1E2936] px-2 text-xs font-medium transition-colors hover:bg-[#1E2936] aria-pressed:border-[#78D5E3]/60 aria-pressed:text-[#78D5E3]"
+                    className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#1E2936] bg-[#0E141C] px-2.5 py-1 text-[11px] font-medium text-[#F1F5F9] hover:border-[#78D5E3]/55 hover:text-[#78D5E3] whitespace-nowrap cursor-pointer transition-colors"
                   >
-                    <Wrench size={15} />
-                    <span className="hidden @3xl:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
+                    <span>{hub.name}</span>
+                    <span className="font-mono-code text-[10px] text-[#94A3B8]">~{hub.tariffPct}%</span>
                   </button>
-                </div>
+                ))}
+              </div>
+            )}
+
+            <div
+              role="group"
+              aria-label="Blueprint controls"
+              className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-[#1E2936] bg-[#0B1017]/94 px-2 py-1 text-[#F1F5F9] shadow-xl backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]"
+            >
+              <div role="group" aria-label="Render style" className="flex items-center rounded-lg bg-[#070A0E]/80 p-0.5">
+                {finishes.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={finish === mode}
+                    onClick={() => setFinish(mode)}
+                    className="h-8 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#F1F5F9]"
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <span aria-hidden className="mx-1.5 hidden h-5 w-px bg-[#1E2936] @2xl:block" />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Exploded view"
+                  aria-pressed={explodeFactor > 0}
+                  onClick={() => setExplodeFactor((v) => (v > 0 ? 0 : 1))}
+                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                >
+                  <Expand size={14} />
+                  <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
+                </button>
+                <input
+                  aria-label="Part separation"
+                  aria-valuetext={`${Math.round(explodeFactor * 100)}%`}
+                  type="range"
+                  min="0"
+                  max="1.3"
+                  step="0.01"
+                  value={explodeFactor}
+                  onChange={(e) => setExplodeFactor(e.currentTarget.valueAsNumber)}
+                  className="hidden @lg:block mx-1.5 h-1 w-20 cursor-pointer accent-[#78D5E3]"
+                />
+                <span aria-hidden className="hidden h-5 w-px bg-[#1E2936] @2xl:block" />
+                <button
+                  type="button"
+                  title={spinning ? "Pause rotation" : "Start rotation"}
+                  aria-label="Auto-rotate"
+                  aria-pressed={spinning}
+                  className="grid size-8 shrink-0 place-items-center rounded-md text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:text-[#78D5E3]"
+                  onClick={() => setSpinning((v) => !v)}
+                >
+                  {spinning ? <Pause size={14} /> : <Play size={14} />}
+                </button>
+                <button
+                  type="button"
+                  title="Reset view"
+                  aria-label="Reset view"
+                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9]"
+                  onClick={() => {
+                    setSpinning(false);
+                    resetView.current?.();
+                  }}
+                >
+                  <RotateCcw size={13} />
+                  <span className="hidden @2xl:inline">Reset</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Switch sourcing hub"
+                  aria-pressed={hubsMenuOpen}
+                  onClick={() => setHubsMenuOpen((v) => !v)}
+                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                >
+                  <Layers size={13} />
+                  <span className="hidden @2xl:inline">Hubs</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Assembly (${assemblySteps.length})`}
+                  aria-pressed={inspectorOpen && inspectorTab === "assembly"}
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === "assembly") {
+                      setInspectorOpen(false);
+                    } else {
+                      setInspectorTab("assembly");
+                      setInspectorOpen(true);
+                    }
+                  }}
+                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                >
+                  <Wrench size={13} />
+                  <span className="hidden @3xl:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
+                </button>
               </div>
             </div>
-          </>
+          </div>
         )}
         </div>
       </div>

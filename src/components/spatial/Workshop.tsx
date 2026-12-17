@@ -194,9 +194,9 @@ export function Workshop({
     if (!gyroEnabled) setTilt(false);
   }, [gyroEnabled]);
   const [menu, setMenu] = useState<LabMenu>(null);
-  const [style, setStyle] = useState<WorkshopStyle>("Projection");
+  const [style, setStyle] = useState<WorkshopStyle>("Metal");
   const [selected, setSelected] = useState<string | null>(null);
-  const [exploded, setExploded] = useState(false);
+  const [exploded, setExploded] = useState(true);
   const [still, setStill] = useState(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
@@ -352,24 +352,9 @@ export function Workshop({
         </Canvas>
       </div>
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_42%,transparent_28%,#05080D66_82%,#05080Dcc),linear-gradient(0deg,#05080D99,transparent_35%)]" />
-      <header className={labHeader + " items-start justify-between gap-3"}>
+      <header className={labHeader + " items-start justify-start"}>
         <button type="button" aria-label="Exit VR Lab" onClick={onExit} className={labButton}>
           <ArrowLeft size={16} /> Exit VR Lab
-        </button>
-        <div hidden={!!expanded || (!wide && !!panel)} className={labTitle + " order-last w-[calc(100%-132px)] sm:order-none sm:w-auto sm:flex-1 sm:max-w-[42vw] sm:pt-1"}>
-          {data.productPicker}
-          <p className="mt-1 truncate text-xs text-[#94A3B8]">
-            {data.supplyChainLoading
-              ? "Building projection…"
-              : chain?.unavailable
-                ? "Projection unavailable"
-                : active
-                  ? [data.routeStops.length ? data.routeLabel : null, chain.components.length + " parts", "Schematic"].filter(Boolean).join("   /   ")
-                  : ""}
-          </p>
-        </div>
-        <button type="button" onClick={onPanorama} aria-label="Open 360° workshop" className={labButton}>
-          <Compass size={16} className="text-[#78D5E3]" /> 360° room
         </button>
       </header>
       <div hidden={drawing || !!expanded || (!wide && !!panel)}>
@@ -505,6 +490,12 @@ export function Workshop({
           )}
           {menu === "tools" && (
             <div className={labDrawer + " grid-cols-2"}>
+              <button type="button" className={labAction} onClick={() => {
+                setMenu(null);
+                onPanorama();
+              }}>
+                <Compass size={16} className="text-[#78D5E3]" /> 360° panorama
+              </button>
               <button type="button" className={labAction} onClick={() => {
                 recenter((n) => n + 1);
                 setWalking(false);

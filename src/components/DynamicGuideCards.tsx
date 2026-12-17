@@ -470,14 +470,17 @@ export function ReadyPromptBar({
   productName,
   hasRoute = false,
   busyQuery,
+  tone = "telemetry",
   onAskChip,
 }: {
   primaryProductType: ProductSpec["type"] | null;
   productName?: string | null;
   hasRoute?: boolean;
   busyQuery?: boolean;
+  tone?: "clarity" | "telemetry";
   onAskChip: (kind: "llm" | "upcoming", label: string) => void;
 }) {
+  const isClarity = tone === "clarity";
   // Blank / fresh guide state: strictly industry-neutral starter prompts (ZERO hardcoded e-bike/UL 2849!)
   if (!primaryProductType) {
     const starterChips = [
@@ -506,15 +509,15 @@ export function ReadyPromptBar({
     return (
       <section className="grid gap-5 py-2 fade-slide-in">
         <div>
-          <h3 className="text-[22px] leading-tight font-semibold tracking-tight text-sky-50">
+          <h3 className={`text-[22px] leading-tight font-semibold tracking-tight ${isClarity ? "text-[#0F172A]" : "text-[#F1F5F9]"}`}>
             What are you researching?
           </h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+          <p className={`mt-2 text-sm leading-relaxed ${isClarity ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>
             Describe a product and where you plan to sell it, or attach a parts list.
           </p>
         </div>
         <div>
-          <h4 className="mb-2 text-xs font-medium text-sky-200">Try an example</h4>
+          <h4 className={`mb-2 text-xs font-semibold ${isClarity ? "text-[#15368A]" : "text-[#78D5E3]"}`}>Try an example</h4>
           <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))]">
             {starterChips.map((chip) => (
               <button
@@ -522,10 +525,14 @@ export function ReadyPromptBar({
                 type="button"
                 disabled={busyQuery}
                 onClick={() => onAskChip("llm", chip.prompt)}
-                className="group flex items-center justify-between gap-3 text-left rounded-xl border border-sky-100/10 bg-sky-200/5 px-3.5 py-3 text-[13px] font-medium cursor-pointer transition-colors hover:bg-sky-200/10 hover:border-sky-200/35 disabled:opacity-45"
+                className={`group flex items-center justify-between gap-3 text-left rounded-xl border px-3.5 py-3 text-[13px] font-medium cursor-pointer transition-colors disabled:opacity-45 ${
+                  isClarity
+                    ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A] hover:border-[#15368A] hover:bg-[#F5F7FA]"
+                    : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3]/50 hover:bg-[#141B24]"
+                }`}
               >
                 {chip.label}
-                <ArrowRight size={15} className="shrink-0 text-sky-200/60 group-hover:text-sky-100"/>
+                <ArrowRight size={15} className={`shrink-0 ${isClarity ? "text-[#15368A]/70 group-hover:text-[#15368A]" : "text-[#78D5E3]/70 group-hover:text-[#78D5E3]"}`} />
               </button>
             ))}
           </div>

@@ -182,9 +182,9 @@ export function LiveHubDock({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#7DD3FC] whitespace-nowrap cursor-pointer shrink-0 pr-1"
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#F1F5F9] whitespace-nowrap cursor-pointer shrink-0 pr-1"
         >
-          <Layers size={12} className="text-[#00F59B]" />
+          <Layers size={12} className="text-[#78D5E3]" />
           <span>Hubs</span>
         </button>
 
@@ -214,13 +214,13 @@ export function LiveHubDock({
                   }}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-[7px] border text-[11px] font-semibold whitespace-nowrap select-none cursor-grab active:cursor-grabbing transition-all shrink-0 ${
                     isDragging
-                      ? "border-[#00F59B] bg-[#00F59B]/22 text-[#00F59B] scale-95"
-                      : "border-[#94C5E8]/22 bg-[#0D1924]/85 text-[#EBF4FA] hover:border-[#00F59B]/60 hover:text-[#00F59B]"
+                      ? "border-[#78D5E3] bg-[#78D5E3]/20 text-[#78D5E3] scale-95"
+                      : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3]/60 hover:text-[#78D5E3]"
                   }`}
                 >
-                  <GripVertical size={10} className="text-[#7C8E9E]" />
+                  <GripVertical size={10} className="text-[#94A3B8]" />
                   <span>{hub.name}</span>
-                  <span className="font-mono-code text-[10px] text-[#90A8BC]">
+                  <span className="font-mono-code text-[10px] text-[#94A3B8]">
                     ~{hub.tariffPct}%
                   </span>
                 </div>
