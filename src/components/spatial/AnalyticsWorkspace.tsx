@@ -55,6 +55,7 @@ import {
 } from "../../lib/analyticsPivot.js";
 import { HUB_ITEMS, type HubTabId } from "./WorkspaceShellNav.js";
 import {
+  DataBenchmarksView,
   LogisticsView,
   RulingsView,
   SuppliersView,
@@ -712,6 +713,10 @@ export function AnalyticsWorkspace({
             onUploadFiles={onUploadFiles}
             onOpenProjects={onOpenProjects}
           />
+        )}
+
+        {activeHubTab === "benchmarks" && (
+          <DataBenchmarksView onAskRule={onAskRule} />
         )}
 
         {activeHubTab === "overview" && (

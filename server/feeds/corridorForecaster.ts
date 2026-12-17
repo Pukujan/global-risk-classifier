@@ -232,8 +232,179 @@ function clampProb(p: number): number {
   return Number(Math.max(0.01, Math.min(0.99, p)).toFixed(4));
 }
 
+interface LogisticFeatureVector {
+  xZVol: number; // Clamped Z-score volume anomaly
+  xNegTone: number; // Negative media escalation magnitude (>= 0)
+  xPortWatch: number; // Port transit drop contraction signal
+  xAdvisory: number; // Active official maritime advisories
+}
+
+interface LogisticWeights {
+  biasOffset: number;
+  wZVol: number;
+  wNegTone: number;
+  wPortWatch: number;
+  wAdvisory: number;
+}
+
+const PRIOR_WEIGHTS: LogisticWeights = {
+  biasOffset: 0,
+  wZVol: 0.72,
+  wNegTone: 0.35,
+  wPortWatch: 1.0,
+  wAdvisory: 0.9,
+};
+
+function computeFeatureVector(params: {
+  gdeltZVol: number | null;
+  gdeltTone7d: number | null;
+  portwatchTransitDeltaPct: number | null;
+  activeOfficialAdvisories: number;
+}): LogisticFeatureVector {
+  const xZVol =
+    params.gdeltZVol !== null ? Math.max(-2.0, Math.min(4.0, params.gdeltZVol)) : 0;
+  const xNegTone =
+    params.gdeltTone7d !== null && params.gdeltTone7d < -2.0
+      ? Math.min(4.0, -2.0 - params.gdeltTone7d)
+      : 0;
+  const pwDelta = params.portwatchTransitDeltaPct;
+  const xPortWatch =
+    pwDelta === null
+      ? 0
+      : pwDelta < -5.0
+        ? Math.min(1.9, Math.abs(pwDelta) / 20)
+        : pwDelta > 5.0
+          ? -Math.min(0.4, pwDelta * 0.015)
+          : 0;
+  const xAdvisory = Math.min(2.0, Math.max(0, params.activeOfficialAdvisories));
+  return { xZVol, xNegTone, xPortWatch, xAdvisory };
+}
+
+function scoreLogistic(
+  baseLogit: number,
+  w: LogisticWeights,
+  x: LogisticFeatureVector
+): number {
+  const logit =
+    baseLogit +
+    w.biasOffset +
+    w.wZVol * x.xZVol +
+    w.wNegTone * x.xNegTone +
+    w.wPortWatch * x.xPortWatch +
+    w.wAdvisory * x.xAdvisory;
+  return clampProb(sigmoid(logit));
+}
+
+/**
+ * River-style prequential Online L2-Regularized Logistic Regression trained strictly on
+ * matured 30-day delayed outcomes (`addDaysIso(obs.date, 30) <= asOfDate`).
+ * Promotes learned weights only when prequential Brier beats or matches the cold-start prior.
+ */
+function fitOnlineLogisticModel(params: {
+  visibleHistory: CorridorDailyObservation[];
+  asOfDate: string;
+  baselineRate30d: number;
+  includeNonCommercial: boolean;
+}): { weights: LogisticWeights; promoted: boolean } {
+  const { visibleHistory, asOfDate, baselineRate30d, includeNonCommercial } = params;
+  const baseLogit = Math.log(baselineRate30d / (1 - baselineRate30d));
+  const maturedIndices: number[] = [];
+
+  for (let i = 0; i < visibleHistory.length; i += 1) {
+    const obs = visibleHistory[i];
+    if (
+      typeof obs.disruptionOccurredNext30d === "boolean" &&
+      addDaysIso(obs.date, 30) <= asOfDate
+    ) {
+      maturedIndices.push(i);
+    }
+  }
+
+  const maturedPositives = maturedIndices.filter(
+    (idx) => visibleHistory[idx].disruptionOccurredNext30d
+  ).length;
+  const maturedNegatives = maturedIndices.length - maturedPositives;
+
+  // Require both classes to be well-represented before letting online SGD override the cold-start prior
+  if (maturedIndices.length < 45 || maturedPositives < 15 || maturedNegatives < 15) {
+    return { weights: PRIOR_WEIGHTS, promoted: false };
+  }
+
+  const w: LogisticWeights = { ...PRIOR_WEIGHTS, biasOffset: 0 };
+  const l2Lambda = 0.03;
+  let onlinePosBrier = 0;
+  let priorPosBrier = 0;
+  let onlineNegBrier = 0;
+  let priorNegBrier = 0;
+  let evalPos = 0;
+  let evalNeg = 0;
+
+  for (let step = 0; step < maturedIndices.length; step += 1) {
+    const idx = maturedIndices[step];
+    const obs = visibleHistory[idx];
+    const histSlice = visibleHistory.slice(0, idx + 1);
+    let gdeltZVol: number | null = null;
+    let gdeltTone7d: number | null = null;
+    if (histSlice.length >= 14) {
+      const anomaly = computeGdeltBaselineAnomaly(
+        histSlice.map((o) => ({ date: o.date, value: o.gdeltVolume })),
+        histSlice.map((o) => ({ date: o.date, value: o.gdeltTone }))
+      );
+      gdeltZVol = anomaly.zVol;
+      gdeltTone7d = anomaly.meanTone7d;
+    }
+
+    const pwRaw = includeNonCommercial ? obs.portwatchTransitDeltaPct : null;
+    const x = computeFeatureVector({
+      gdeltZVol,
+      gdeltTone7d,
+      portwatchTransitDeltaPct:
+        pwRaw !== null && Number.isFinite(pwRaw) ? Number(pwRaw.toFixed(1)) : null,
+      activeOfficialAdvisories: obs.officialAdvisoryActive ? 1 : 0,
+    });
+
+    const y = obs.disruptionOccurredNext30d ? 1 : 0;
+    const pOnline = scoreLogistic(baseLogit, w, x);
+    const pPrior = scoreLogistic(baseLogit, PRIOR_WEIGHTS, x);
+
+    // Dual-class prequential Brier referee after initial warmup
+    if (step >= 14) {
+      const bOnline = (pOnline - y) ** 2;
+      const bPrior = (pPrior - y) ** 2;
+      if (y === 1) {
+        evalPos += 1;
+        onlinePosBrier += bOnline;
+        priorPosBrier += bPrior;
+      } else {
+        evalNeg += 1;
+        onlineNegBrier += bOnline;
+        priorNegBrier += bPrior;
+      }
+    }
+
+    // Online L2-regularized gradient updates across normalized signal slopes
+    const lr = 0.05 / Math.sqrt(1 + step * 0.015);
+    const err = pOnline - y;
+    w.wZVol = Math.max(0.0, Math.min(3.0, w.wZVol - lr * (err * x.xZVol + l2Lambda * (w.wZVol - PRIOR_WEIGHTS.wZVol))));
+    w.wNegTone = Math.max(0.0, Math.min(3.0, w.wNegTone - lr * (err * x.xNegTone + l2Lambda * (w.wNegTone - PRIOR_WEIGHTS.wNegTone))));
+    w.wPortWatch = Math.max(0.0, Math.min(3.0, w.wPortWatch - lr * (err * x.xPortWatch + l2Lambda * (w.wPortWatch - PRIOR_WEIGHTS.wPortWatch))));
+    w.wAdvisory = Math.max(0.0, Math.min(3.5, w.wAdvisory - lr * (err * x.xAdvisory + l2Lambda * (w.wAdvisory - PRIOR_WEIGHTS.wAdvisory))));
+  }
+
+  const totalEval = evalPos + evalNeg;
+  const promoted =
+    evalPos >= 25 &&
+    evalNeg >= 40 &&
+    (onlinePosBrier + onlineNegBrier) / totalEval <= (priorPosBrier + priorNegBrier) / totalEval - 0.012 &&
+    onlinePosBrier / evalPos <= priorPosBrier / evalPos + 0.01 &&
+    onlineNegBrier / evalNeg <= priorNegBrier / evalNeg + 0.01;
+  return { weights: promoted ? w : PRIOR_WEIGHTS, promoted };
+}
+
 /**
  * Calibrated 30-day statistical corridor disruption forecaster.
+ * Uses River-style online logistic regression on strictly matured 30d delayed labels,
+ * falling back to the cold-start logistic prior until learned weights beat it on Brier.
  * Strictly enforces point-in-time filtering (`obs.date <= asOfDate`) to prevent lookahead leakage.
  */
 export function forecastCorridor30d(params: {
@@ -242,6 +413,7 @@ export function forecastCorridor30d(params: {
   dailyHistory: CorridorDailyObservation[];
   activeOfficialAdvisoriesCount?: number;
   includeNonCommercial?: boolean;
+  mode?: "auto" | "prior_only";
 }): CorridorDisruptionForecast {
   const asOfDate = params.asOfDate.slice(0, 10);
   const includeNonCommercial =
@@ -257,7 +429,7 @@ export function forecastCorridor30d(params: {
     unknownGaps.push("non_commercial_portwatch_disabled");
   }
 
-  // Only labels whose 30-day evaluation window has already matured by `asOfDate` can calibrate base rate
+  // Only labels whose 30-day evaluation window has already matured by `asOfDate` can train/calibrate
   const maturedLabeled = visibleHistory.filter(
     (obs) =>
       typeof obs.disruptionOccurredNext30d === "boolean" &&
@@ -293,37 +465,19 @@ export function forecastCorridor30d(params: {
     params.activeOfficialAdvisoriesCount ?? (latestObs?.officialAdvisoryActive ? 1 : 0)
   );
 
-  let logit = Math.log(baselineRate30d / (1 - baselineRate30d));
   const drivers: string[] = [];
-
-  if (gdeltZVol !== null) {
-    const zContribution = 0.72 * Math.max(-2.0, Math.min(4.0, gdeltZVol));
-    logit += zContribution;
-    if (gdeltZVol >= 1.25) {
-      drivers.push(`GDELT 7d media volume surge (+${gdeltZVol.toFixed(2)}σ above baseline)`);
-    }
+  if (gdeltZVol !== null && gdeltZVol >= 1.25) {
+    drivers.push(`GDELT 7d media volume surge (+${gdeltZVol.toFixed(2)}σ above baseline)`);
   }
-
   if (gdeltTone7d !== null && gdeltTone7d < -2.0) {
-    const toneContribution = Math.min(1.4, (-2.0 - gdeltTone7d) * 0.35);
-    logit += toneContribution;
     drivers.push(`Negative media tone (${gdeltTone7d.toFixed(1)}) indicating heightened escalation`);
   }
-
-  if (portwatchTransitDeltaPct !== null) {
-    if (portwatchTransitDeltaPct < -5.0) {
-      const pwContribution = Math.min(1.9, Math.abs(portwatchTransitDeltaPct) * 0.05);
-      logit += pwContribution;
-      drivers.push(
-        `IMF PortWatch transit contraction (${portwatchTransitDeltaPct.toFixed(1)}% YoY, non-commercial R&D)`
-      );
-    } else if (portwatchTransitDeltaPct > 5.0) {
-      logit -= Math.min(0.4, portwatchTransitDeltaPct * 0.015);
-    }
+  if (portwatchTransitDeltaPct !== null && portwatchTransitDeltaPct < -5.0) {
+    drivers.push(
+      `IMF PortWatch transit contraction (${portwatchTransitDeltaPct.toFixed(1)}% YoY, non-commercial R&D)`
+    );
   }
-
   if (activeOfficialAdvisories > 0) {
-    logit += Math.min(1.8, activeOfficialAdvisories * 0.9);
     drivers.push(
       `${activeOfficialAdvisories} active official maritime advisories (MARAD / canal notice)`
     );
@@ -333,7 +487,24 @@ export function forecastCorridor30d(params: {
     drivers.push("Within normal historical variability band for this corridor");
   }
 
-  const disruptionProb30d = clampProb(sigmoid(logit));
+  const features = computeFeatureVector({
+    gdeltZVol,
+    gdeltTone7d,
+    portwatchTransitDeltaPct,
+    activeOfficialAdvisories,
+  });
+  const baseLogit = Math.log(baselineRate30d / (1 - baselineRate30d));
+  const useOnline = params.mode !== "prior_only";
+  const fitted = useOnline
+    ? fitOnlineLogisticModel({
+        visibleHistory,
+        asOfDate,
+        baselineRate30d,
+        includeNonCommercial,
+      })
+    : { weights: PRIOR_WEIGHTS, promoted: false };
+
+  const disruptionProb30d = scoreLogistic(baseLogit, fitted.weights, features);
   const effectiveSampleCount = Math.max(14, maturedLabeled.length || visibleHistory.length);
   const halfWidth = Math.max(0.06, Math.min(0.28, 1.15 / Math.sqrt(effectiveSampleCount)));
 
@@ -353,7 +524,9 @@ export function forecastCorridor30d(params: {
     portwatchTransitDeltaPct,
     activeOfficialAdvisories,
     drivers,
-    modelVersion: "grc-corridor-forecast-v1",
+    modelVersion: fitted.promoted
+      ? "grc-corridor-online-logreg-v2"
+      : "grc-corridor-prior-v1",
     nonCommercialFeaturesUsed: portwatchTransitDeltaPct !== null,
     unknownGaps,
   };
@@ -361,7 +534,8 @@ export function forecastCorridor30d(params: {
 
 /**
  * Rolling walk-forward backtest evaluating strictly point-in-time 30-day predictions
- * vs realized forward disruption outcomes. Never exposes future data to cutoff `t`.
+ * vs realized forward disruption outcomes. Benchmarks online logistic regression against
+ * both the trailing historical base rate and the hand-weighted cold-start prior.
  */
 export function runWalkForwardBacktest(
   corridorId: CorridorId | string,
@@ -372,21 +546,33 @@ export function runWalkForwardBacktest(
   const minTrainDays = Math.max(30, options?.minTrainDays ?? 90);
   const stepDays = Math.max(1, options?.stepDays ?? 1);
 
-  const pairs: Array<{ pred: number; base: number; actual: number }> = [];
+  const pairs: Array<{ pred: number; prior: number; base: number; actual: number; onlineActive: boolean }> = [];
   for (let t = minTrainDays; t < sorted.length - 30; t += stepDays) {
     const obs = sorted[t];
     if (typeof obs.disruptionOccurredNext30d !== "boolean") continue;
+    const prefix = sorted.slice(0, t + 1);
     const pred = forecastCorridor30d({
       corridorId,
       asOfDate: obs.date,
-      dailyHistory: sorted.slice(0, t + 1),
+      dailyHistory: prefix,
       activeOfficialAdvisoriesCount: obs.officialAdvisoryActive ? 1 : 0,
       includeNonCommercial: options?.includeNonCommercial,
+      mode: "auto",
+    });
+    const prior = forecastCorridor30d({
+      corridorId,
+      asOfDate: obs.date,
+      dailyHistory: prefix,
+      activeOfficialAdvisoriesCount: obs.officialAdvisoryActive ? 1 : 0,
+      includeNonCommercial: options?.includeNonCommercial,
+      mode: "prior_only",
     });
     pairs.push({
       pred: pred.disruptionProb30d,
+      prior: prior.disruptionProb30d,
       base: pred.baselineRate30d,
       actual: obs.disruptionOccurredNext30d ? 1 : 0,
+      onlineActive: pred.modelVersion === "grc-corridor-online-logreg-v2",
     });
   }
 
@@ -398,6 +584,9 @@ export function runWalkForwardBacktest(
       brierModel: 0,
       brierBaseline: 0,
       brierSkillScore: 0,
+      brierPrior: 0,
+      brierSkillPrior: 0,
+      modelKind: "cold_start_prior",
       calibrationBuckets: [],
     };
   }
@@ -405,11 +594,17 @@ export function runWalkForwardBacktest(
   const brierModel = Number(
     (pairs.reduce((acc, p) => acc + (p.pred - p.actual) ** 2, 0) / pairs.length).toFixed(4)
   );
+  const brierPrior = Number(
+    (pairs.reduce((acc, p) => acc + (p.prior - p.actual) ** 2, 0) / pairs.length).toFixed(4)
+  );
   const brierBaseline = Number(
     (pairs.reduce((acc, p) => acc + (p.base - p.actual) ** 2, 0) / pairs.length).toFixed(4)
   );
   const brierSkillScore = Number(
     (1 - brierModel / Math.max(brierBaseline, 1e-6)).toFixed(4)
+  );
+  const brierSkillPrior = Number(
+    (1 - brierPrior / Math.max(brierBaseline, 1e-6)).toFixed(4)
   );
 
   const ranges: Array<[string, number, number]> = [
@@ -449,6 +644,11 @@ export function runWalkForwardBacktest(
     brierModel,
     brierBaseline,
     brierSkillScore,
+    brierPrior,
+    brierSkillPrior,
+    modelKind: pairs.some((p) => p.onlineActive)
+      ? "online_logistic_regression"
+      : "cold_start_prior",
     calibrationBuckets,
   };
 }

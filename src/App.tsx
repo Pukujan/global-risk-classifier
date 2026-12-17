@@ -36,7 +36,6 @@ import {
   Search,
   Share2,
   Sparkles,
-  Terminal,
   X,
 } from "lucide-react";
 import {
@@ -72,7 +71,6 @@ import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
 import { WorkspaceShellNav, type HubTabId } from "./components/spatial/WorkspaceShellNav.js";
-import { ApiMcpShowcasePanel } from "./components/spatial/ApiMcpShowcasePanel.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
 import type { ScoreDomain } from "../server/dataModel.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
@@ -534,6 +532,9 @@ export default function App() {
 
   const sourcesModalOpen = overlay === "ontology";
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
+  const drawerTone: "clarity" | "telemetry" = workspace === "analytics" ? "clarity" : "telemetry";
+  const drawerPlacement: PanelPlacement =
+    !isCompact && workspace === "analytics" ? "right" : panelPlacement;
   const globeShift: "none" | "left" | "right" | "up" | "down" =
     activePanel === "none" || chatFullscreen
       ? "none"
@@ -2040,7 +2041,7 @@ export default function App() {
               uploadingFiles={uploadingFiles}
               hasUploadedDocs={Boolean(uploadedDocContext.trim())}
               onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
-              onOpenApiPanel={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
+              onOpenApiPanel={() => selectHubTab("benchmarks")}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskRule={(q) => handleAsk("llm", q)}
             />
@@ -2118,6 +2119,11 @@ export default function App() {
           onSelectHubTab={(tab) => selectHubTab(tab)}
           onEnterVrLab={() => setVrOverview(true)}
           onTogglePanel={(panel) => {
+            if (panel === "api") {
+              if (activePanel !== "none") send({ type: "CLOSE_PANEL" });
+              selectHubTab("benchmarks");
+              return;
+            }
             if (panel === "projects") setProjectsFullscreenDefault(false);
             send({ type: "TOGGLE_PANEL", panel });
           }}
@@ -2275,7 +2281,8 @@ export default function App() {
               : "Research Chat — New guide"
           }
           icon={<MessageSquare size={15} />}
-          placement={panelPlacement}
+          placement={drawerPlacement}
+          tone={drawerTone}
           fullscreen={chatFullscreen}
           canFullscreen={!isCompact}
           headerExtra={
@@ -2285,7 +2292,11 @@ export default function App() {
                   type="button"
                   aria-label="Start guided room tour"
                   onClick={() => startCopilotTour()}
-                  className="h-8 px-2.5 rounded-[8px] border border-[#38BDF8]/45 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    drawerTone === "clarity"
+                      ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#15368A] hover:border-[#15368A]"
+                      : "border-[#38BDF8]/45 bg-[#0C2A3E]/85 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#00F59B]"
+                  }`}
                 >
                   <Sparkles size={12} />
                   <span>Tour</span>
@@ -2295,7 +2306,11 @@ export default function App() {
                 type="button"
                 aria-label="New research chat"
                 onClick={handleStartNewGuide}
-                className="h-8 px-2.5 rounded-[8px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  drawerTone === "clarity"
+                    ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                    : "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24"
+                }`}
               >
                 <Plus size={13} />
                 <span>New</span>
@@ -2348,15 +2363,23 @@ export default function App() {
               if (!el) return;
               setChatHasBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 48);
             }}
-            className="flex-1 overflow-y-auto p-4 relative"
+            className={`flex-1 overflow-y-auto p-4 relative ${
+              drawerTone === "clarity" ? "bg-[#FFFFFF] text-[#0F172A]" : ""
+            }`}
           >
             {chatDragOver && (
-              <div className="sticky top-0 inset-x-0 z-30 mb-3 rounded-[10px] border-2 border-dashed border-[#00F59B] bg-[#04141E]/95 p-5 flex flex-col items-center justify-center gap-2 text-center pointer-events-none">
-                <FileArchive size={26} className="text-[#00F59B]" />
-                <span className="text-sm font-semibold text-[#EBF4FA]">
+              <div
+                className={`sticky top-0 inset-x-0 z-30 mb-3 rounded-[10px] border-2 border-dashed p-5 flex flex-col items-center justify-center gap-2 text-center pointer-events-none ${
+                  drawerTone === "clarity"
+                    ? "border-[#15368A] bg-[#EEF2F7]/95"
+                    : "border-[#00F59B] bg-[#04141E]/95"
+                }`}
+              >
+                <FileArchive size={26} className={drawerTone === "clarity" ? "text-[#15368A]" : "text-[#00F59B]"} />
+                <span className={`text-sm font-semibold ${drawerTone === "clarity" ? "text-[#0F172A]" : "text-[#EBF4FA]"}`}>
                   Drop PDFs, product photos, spreadsheets, or a full ZIP project
                 </span>
-                <span className="text-xs text-[#90A8BC]">
+                <span className={`text-xs ${drawerTone === "clarity" ? "text-[#5B677A]" : "text-[#90A8BC]"}`}>
                   I'll unpack and read every file, then map your real parts and supply chain
                 </span>
               </div>
@@ -2653,8 +2676,14 @@ export default function App() {
             </div>
           </div>
 
-          {/* Docked Ask Input inside Dark-Glass Chat Panel */}
-          <div className="relative p-2.5 shrink-0 border-t border-[#94C5E8]/15 bg-[#081118]/95">
+          {/* Docked Ask Input inside Chat Panel */}
+          <div
+            className={`relative p-2.5 shrink-0 border-t ${
+              drawerTone === "clarity"
+                ? "border-[#DCE3EE] bg-[#F5F7FA]"
+                : "border-[#94C5E8]/15 bg-[#081118]/95"
+            }`}
+          >
             {chatHasBelow && (
               <button
                 type="button"
@@ -2664,16 +2693,22 @@ export default function App() {
                     behavior: "smooth",
                   });
                 }}
-                className="absolute right-4 -top-9 z-20 px-2.5 py-1 rounded-full border border-[#00F59B]/55 bg-[#061822]/95 text-[#00F59B] text-[11px] font-semibold shadow-lg cursor-pointer hover:bg-[#0B2A38] fade-slide-in"
+                className={`absolute right-4 -top-9 z-20 px-2.5 py-1 rounded-full border text-[11px] font-semibold shadow-lg cursor-pointer fade-slide-in ${
+                  drawerTone === "clarity"
+                    ? "border-[#15368A]/35 bg-[#FFFFFF] text-[#15368A] hover:bg-[#EEF2F7]"
+                    : "border-[#00F59B]/55 bg-[#061822]/95 text-[#00F59B] hover:bg-[#0B2A38]"
+                }`}
               >
                 {busyQuery ? "↓ Streaming..." : "↓ Jump to latest"}
               </button>
             )}
             <form
               onSubmit={handleSubmitAsk}
-              className={`${
-                chatFullscreen ? "max-w-4xl mx-auto" : ""
-              } rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B] p-1.5 flex items-center gap-1.5 focus-within:border-[#00F59B]/60`}
+              className={`${chatFullscreen ? "max-w-4xl mx-auto" : ""} rounded-[9px] border p-1.5 flex items-center gap-1.5 ${
+                drawerTone === "clarity"
+                  ? "border-[#DCE3EE] bg-[#FFFFFF] focus-within:border-[#15368A]"
+                  : "border-[#94C5E8]/22 bg-[#04080B] focus-within:border-[#00F59B]/60"
+              }`}
             >
               <button
                 type="button"
@@ -2681,7 +2716,11 @@ export default function App() {
                 onClick={() => chatFileInputRef.current?.click()}
                 title="Attach PDF, product photo, spreadsheet, or full ZIP project"
                 aria-label="Upload project files"
-                className="h-9 w-9 rounded-[7px] border border-[#94C5E8]/22 bg-[#081118] text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/55 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors"
+                className={`h-9 w-9 rounded-[7px] border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors ${
+                  drawerTone === "clarity"
+                    ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#5B677A] hover:text-[#15368A] hover:border-[#15368A]"
+                    : "border-[#94C5E8]/22 bg-[#081118] text-[#90A8BC] hover:text-[#00F59B] hover:border-[#00F59B]/55"
+                }`}
               >
                 <Paperclip size={15} />
               </button>
@@ -2692,13 +2731,17 @@ export default function App() {
                   onChange={(e) => setAskInput(e.target.value)}
                   placeholder=" "
                   aria-label="Research a product, material or trade route"
-                  className="peer w-full h-9 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
+                  className={`peer w-full h-9 bg-transparent px-1.5 text-sm outline-none ${
+                    drawerTone === "clarity" ? "text-[#0F172A]" : "text-[#EBF4FA]"
+                  }`}
                 />
                 <label
                   htmlFor={
                     chatFullscreen ? "fullscreen-ask-input" : "panel-ask-input"
                   }
-                  className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
+                  className={`pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 ${
+                    drawerTone === "clarity" ? "text-[#5B677A]" : "text-[#90A8BC]"
+                  }`}
                 >
                   Ask anything or drop PDF / ZIP
                 </label>
@@ -2707,7 +2750,11 @@ export default function App() {
                 type="submit"
                 disabled={!askInput.trim() || busyQuery}
                 aria-label="Send"
-                className="h-9 w-9 rounded-[7px] border border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28 flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+                className={`h-9 w-9 rounded-[7px] border flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 ${
+                  drawerTone === "clarity"
+                    ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                    : "border-[#00F59B]/60 bg-[#00F59B]/18 text-[#00F59B] hover:bg-[#00F59B]/28"
+                }`}
               >
                 <ArrowUp size={15} />
               </button>
@@ -2721,7 +2768,8 @@ export default function App() {
         <SpatialPanelHost
           title={selectedLoc?.name ?? "Location Telemetry"}
           icon={<MapPin size={15} />}
-          placement={panelPlacement}
+          placement={drawerPlacement}
+          tone={drawerTone}
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
@@ -3324,7 +3372,8 @@ export default function App() {
         <SpatialPanelHost
           title="Projects & Chats"
           icon={<FolderOpen size={15} />}
-          placement={panelPlacement}
+          placement={drawerPlacement}
+          tone={drawerTone}
           defaultFullscreen={projectsFullscreenDefault}
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
@@ -3340,6 +3389,7 @@ export default function App() {
               activeSessionId={activeSessionId}
               shareCopied={shareCopied}
               examples={EXAMPLE_PROMPTS}
+              tone={drawerTone}
               onStartNew={handleStartNewGuide}
               onOpenSession={handleOpenSavedSession}
               onDeleteSession={handleDeleteSession}
@@ -3354,49 +3404,6 @@ export default function App() {
               }}
             />
           </div>
-        </SpatialPanelHost>
-      )}
-
-      {/* Open /v1 Risk Data API & 5-Tool MCP Showcase Drawer */}
-      {!overviewOpen && activePanel === "api" && (
-        <SpatialPanelHost
-          title="Open /v1 Risk Data API & MCP"
-          icon={<Terminal size={15} />}
-          placement={panelPlacement}
-          onFlip={() =>
-            send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
-          }
-          onClose={() => send({ type: "CLOSE_PANEL" })}
-        >
-          <ApiMcpShowcasePanel
-            activeProducts={effectiveProducts}
-            routeStops={routeStops}
-            asOfDate={facts.asOfDate}
-            selectedDomain={urlScoreDomain}
-            onSelectDomain={setUrlScoreDomain}
-            onOpenAnalytics={() => {
-              send({ type: "CLOSE_PANEL" });
-              goToWorkspace("analytics");
-            }}
-            onApplyPresetToWorkspace={({ productName, stops }) => {
-              send({
-                type: "SET_PRODUCTS",
-                products: [
-                  {
-                    id: `prod-custom-${productName
-                      .toLowerCase()
-                      .replace(/[^a-z0-9]+/g, "-")}`,
-                    name: productName,
-                    type: "custom",
-                    isStandalone: true,
-                    salesChannel: facts.salesChannel,
-                  },
-                ],
-              });
-              send({ type: "SET_ROUTE", stops });
-              goToWorkspace("globe");
-            }}
-          />
         </SpatialPanelHost>
       )}
 

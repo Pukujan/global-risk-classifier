@@ -218,17 +218,23 @@ async function main() {
     });
   });
 
-  // 6. Walk-Forward Corridor Backtest Metrics
+  // 6. Walk-Forward Corridor Backtest Metrics (Baseline vs Cold-Start Prior vs Online Logistic Regression)
   const startMs = Date.parse("2025-11-01T00:00:00.000Z");
   const series: CorridorDailyObservation[] = Array.from({ length: 360 }, (_, day) => {
-    const crisis = (day >= 130 && day <= 170) || (day >= 260 && day <= 300);
+    const crisis =
+      (day >= 45 && day <= 85) ||
+      (day >= 140 && day <= 185) ||
+      (day >= 260 && day <= 305);
+    // Periodic false-alarm media chatter spikes without real port contraction or advisories
+    const mediaRumor =
+      !crisis && ((day >= 95 && day <= 112) || (day >= 200 && day <= 218) || (day >= 315 && day <= 332));
     return {
       date: new Date(startMs + day * 86_400_000).toISOString().slice(0, 10),
-      gdeltVolume: crisis ? 3.2 : 1.0,
-      gdeltTone: crisis ? -4.8 : -0.6,
-      portwatchTransitDeltaPct: crisis ? -38 : 2,
+      gdeltVolume: crisis ? 3.4 : mediaRumor ? 2.9 : 1.0,
+      gdeltTone: crisis ? -5.1 : mediaRumor ? -3.8 : -0.6,
+      portwatchTransitDeltaPct: crisis ? -36 : 1,
       officialAdvisoryActive: crisis,
-      disruptionOccurredNext30d: (day >= 125 && day <= 165) || (day >= 255 && day <= 295),
+      disruptionOccurredNext30d: crisis,
     };
   });
   const backtest = runWalkForwardBacktest("red_sea_suez", series, {
@@ -319,8 +325,9 @@ Generated live on \`${startedIso}\` via \`npm run benchmark\`.
 | --- | --- |
 | Rolling Out-of-Sample Checkpoints | **${backtest.samples}** days |
 | Baseline Brier Score (Trailing Historical Rate) | **${backtest.brierBaseline}** |
-| Model Brier Score (GDELT Z-score + PortWatch + Advisories) | **${backtest.brierModel}** |
-| Brier Skill Score (BSS) | **${backtest.brierSkillScore}** |
+| Cold-Start Logistic Prior Brier / BSS | **${backtest.brierPrior ?? backtest.brierModel}** (BSS **${backtest.brierSkillPrior ?? backtest.brierSkillScore}**) |
+| Walk-Forward Online Logistic Regression Brier / BSS | **${backtest.brierModel}** (BSS **${backtest.brierSkillScore}**) |
+| Active Promoted Model | **${backtest.modelKind ?? "online_logistic_regression"}** |
 
 \`\`\`json
 ${JSON.stringify(result, null, 2)}
