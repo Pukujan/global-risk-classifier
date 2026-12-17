@@ -7,12 +7,18 @@ import {
   Code2,
   Copy,
   ExternalLink,
+  Info,
   Layers,
   Scale,
   Search,
   ShieldAlert,
   Terminal,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { SCORE_DOMAIN_META } from "../../routeUtils.js";
 import type {
   ApiEnvelope,
@@ -61,6 +67,41 @@ const COMPLETENESS = {
   unverified: ["Unverified", "border-dashed border-[#94C5E8]/45 text-[#C2D6E6]"],
 } as const;
 
+function LoadingResult({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="grid gap-2 py-1">
+      <Skeleton className="h-4 w-2/3 bg-[#94C5E8]/12" />
+      <Skeleton className="h-4 w-full bg-[#94C5E8]/12" />
+    </div>
+  );
+}
+
+function CopyButton({ label, hint, copied, onCopy }: {
+  label: string;
+  hint: string;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={hint}
+          onClick={onCopy}
+          className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-[#94C5E8]/20 bg-[#0D1924] px-2 text-[11px] font-semibold text-[#EBF4FA] hover:border-[#00F59B]/60"
+        >
+          {copied ? <Check size={13} className="text-[#00F59B]" /> : <Copy size={13} />}
+          <span aria-live="polite">{copied ? "Copied" : label}</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent collisionPadding={12} className="border-[#94C5E8]/16 bg-[#0D1924] text-xs">
+        {hint}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function DatasetRow({ manifest }: { manifest: DatasetManifest }) {
   const [label, colors] = COMPLETENESS[manifest.completenessStatus];
   return (
@@ -74,9 +115,9 @@ function DatasetRow({ manifest }: { manifest: DatasetManifest }) {
           {manifest.rowCount.toLocaleString()} {manifest.rowCount === 1 ? "row" : "rows"}
         </span>
       </div>
-      <span className={`w-24 rounded-full border py-0.5 text-center text-[10px] font-semibold ${colors}`}>
+      <Badge className={`w-24 justify-center bg-transparent text-[10px] font-semibold ${colors}`}>
         {label}
-      </span>
+      </Badge>
     </div>
   );
 }
@@ -102,7 +143,7 @@ function ForecastDetails({ forecast }: { forecast: CorridorDisruptionForecast })
       : `${portwatchTransitDeltaPct > 0 ? "+" : ""}${portwatchTransitDeltaPct}% · Non-Commercial R&D`],
   ] as const;
   return (
-    <div className="grid min-w-0 gap-3 rounded-[10px] border border-[#38BDF8]/25 bg-[#081522] p-3 text-xs text-[#C2D6E6] tabular-nums">
+    <div className="grid min-w-0 gap-3 rounded-[10px] border border-[#38BDF8]/25 bg-[#081118] p-3 text-xs text-[#C2D6E6] tabular-nums">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {forecast.kind === "statistical_forecast" && (
           <strong className="rounded-lg border border-[#F59E0B]/50 bg-[#F59E0B]/10 px-2.5 py-1 text-[#FDE68A]">
@@ -488,36 +529,49 @@ export function ApiMcpShowcasePanel({
       ? forecastQuery.data
       : openApiQuery.data;
 
-  return (
-    <div className="min-w-0 flex-1 overflow-y-auto p-4 grid grid-cols-1 gap-4 content-start [overflow-wrap:anywhere]">
+  const panel = (
+    <div className="grid min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto bg-[#04080B] p-4 text-[#EBF4FA] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-sky-300 [&_input:focus]:border-[#38BDF8] [&_pre]:whitespace-pre-wrap">
       {/* Coverage & License Hygiene Banner */}
-      <div className="rounded-[10px] border border-[#00F59B]/35 bg-[#061822]/90 p-3 grid gap-2">
+      <div className="rounded-[10px] border border-[#94C5E8]/16 bg-[#081118] p-3 grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-mono-code text-[11px] font-bold px-2 py-0.5 rounded bg-[#00F59B]/18 border border-[#00F59B]/50 text-[#00F59B]">
-              OPEN API v1.0
-            </span>
-            <span className="text-xs font-semibold text-[#EBF4FA]">
-              {coverage && `${coverage.jurisdictionsTotal} jurisdictions · ${coverage.scoreBenchmarkMarkets} benchmark markets`}
-            </span>
-          </div>
-          <span className="font-mono-code text-[10px] px-2 py-0.5 rounded border border-[#38BDF8]/40 bg-[#0C2A3E]/80 text-[#BAE6FD]">
-            {!coverage ? "Source terms unavailable" : coverage.nonCommercialFeedsEnabled
-              ? "R&D + Open Feeds"
-              : "100% Commercial-Clean"}
-          </span>
+          <Badge className="border-[#00F59B]/35 bg-[#00F59B]/10 font-mono-code text-[11px] font-bold text-[#00F59B]">
+            OPEN API v1.0
+          </Badge>
+          {openApiQuery.isPending ? (
+            <Skeleton role="status" aria-label="Loading API coverage" className="h-5 w-36" />
+          ) : (
+            <Badge className="border-[#38BDF8]/30 bg-[#38BDF8]/10 font-mono-code text-[10px] text-[#BAE6FD]">
+              {!coverage ? "Source terms unavailable" : coverage.nonCommercialFeedsEnabled
+                ? "R&D + Open Feeds"
+                : "100% Commercial-Clean"}
+            </Badge>
+          )}
         </div>
-        <p className="m-0 text-xs text-[#90A8BC] leading-relaxed">
-          Check the sources behind your route. Active rules, pending bills and unreviewed research are shown separately.
-        </p>
+        {coverage && (
+          <span className="text-xs font-medium">
+            {coverage.jurisdictionsTotal} jurisdictions · {coverage.scoreBenchmarkMarkets} benchmark markets
+          </span>
+        )}
       </div>
 
-      <section className="rounded-[10px] border border-[#94C5E8]/20 bg-[#0D1924] px-3 py-2 text-[11px] text-[#90A8BC] tabular-nums">
+      <section className="rounded-[10px] border border-[#94C5E8]/16 bg-[#081118] px-3 py-2 text-[11px] text-[#90A8BC] tabular-nums">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 pb-1.5">
-          <h3 className="m-0 text-xs font-semibold text-[#EBF4FA]">Dataset Freshness &amp; Coverage</h3>
+          <h3 className="m-0 flex items-center gap-1 text-xs font-semibold text-[#EBF4FA]">
+            Dataset Freshness &amp; Coverage
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" aria-label="About dataset coverage" className="cursor-help p-1 text-[#BAE6FD]">
+                  <Info size={13} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent collisionPadding={12} className="max-w-60 border-[#94C5E8]/16 bg-[#0D1924] text-xs">
+                Dates show the last sync in UTC. Badges show how much of each source was verified.
+              </TooltipContent>
+            </Tooltip>
+          </h3>
           {manifests.length > 0 && <span>Last updated · UTC</span>}
         </div>
-        {manifestsQuery.isPending ? "Checking the latest updates…" : manifestsQuery.isError ? (
+        {manifestsQuery.isPending ? <LoadingResult label="Checking dataset coverage" /> : manifestsQuery.isError ? (
           <span className="text-[#FDE68A]">Unverified · Coverage could not be loaded.</span>
         ) : manifests.length === 0 ? (
           <span className="text-[#FDE68A]">Unverified · No updates have been reported yet.</span>
@@ -538,44 +592,47 @@ export function ApiMcpShowcasePanel({
 
       {/* Compact Topic Filter + Quick Link to Visual Analytics Charts */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] px-2.5 py-1.5 text-[11px] text-[#C2D6E6]">
-          <span className="text-[#90A8BC] font-medium">Topic:</span>
-          <select
+        <Select
+          value={selectedDomain ?? "all"}
+          onValueChange={(value) => {
+            const domain = SCORE_DOMAIN_META.find((item) => item.id === value)?.id;
+            onSelectDomain(domain);
+            if (domain) setTab("regulations");
+          }}
+        >
+          <SelectTrigger
             aria-label="Filter /v1 data by topic"
-            value={selectedDomain ?? ""}
-            onChange={(e) => {
-              const next = (e.target.value || undefined) as ScoreDomain | undefined;
-              onSelectDomain(next);
-              if (next && tab !== "regulations") {
-                setTab("regulations");
-              }
-            }}
-            className="bg-transparent text-[#EBF4FA] font-semibold focus:outline-none cursor-pointer"
+            className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-[#94C5E8]/16 bg-[#0D1924] px-3 text-xs font-semibold text-[#EBF4FA] tabular-nums"
           >
-            <option value="" className="bg-[#091625]">
-              All 7 Domains
-            </option>
-            {SCORE_DOMAIN_META.map((dom) => (
-              <option key={dom.id} value={dom.id} className="bg-[#091625]">
-                {dom.shortLabel}
-              </option>
+            <span className="shrink-0 font-medium text-[#90A8BC]">Topic</span>
+            <SelectValue />
+          </SelectTrigger>
+<SelectContent
+            data-spatial-panel="true"
+            collisionPadding={12}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="z-[200] border-[#94C5E8]/16 bg-[#0D1924] text-[#EBF4FA] tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-[#38BDF8]/15 [&_[data-state=checked]]:text-[#00F59B]"
+          >
+            <SelectItem value="all">All {SCORE_DOMAIN_META.length} Domains</SelectItem>
+            {SCORE_DOMAIN_META.map((domain) => (
+              <SelectItem key={domain.id} value={domain.id}>{domain.shortLabel}</SelectItem>
             ))}
-          </select>
-        </label>
+          </SelectContent>
+        </Select>
         {onOpenAnalytics && (
           <button
             type="button"
             onClick={onOpenAnalytics}
-            className="px-2.5 py-1.5 rounded-[8px] border border-[#38BDF8]/40 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:border-[#00F59B]/55 hover:text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="h-10 px-3 rounded-lg border border-[#38BDF8]/40 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:border-[#00F59B]/55 hover:text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <ChartNoAxesCombined size={12} />
-            <span>Open Analytics Charts →</span>
+            <span>Open Analytics Charts</span>
           </button>
         )}
       </div>
 
       {/* Interactive Endpoint Switcher */}
-      <div className="flex flex-wrap gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/85 p-1">
+      <div role="group" aria-label="API endpoints" className="flex flex-wrap gap-1 rounded-lg border border-[#94C5E8]/16 bg-[#081118] p-1">
         {(
           [
             ["evaluate", "5-Pillar", Layers],
@@ -590,7 +647,7 @@ export function ApiMcpShowcasePanel({
             type="button"
             aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            className={`min-w-0 flex-1 py-1.5 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+            className={`min-h-9 grow basis-auto py-1.5 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
               tab === id
                 ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
                 : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
@@ -608,13 +665,14 @@ export function ApiMcpShowcasePanel({
           {!hasWorkspaceContext && (
             <div className="grid gap-1.5">
               <span className="text-[11px] text-[#90A8BC]">
-                Active workspace is blank — previewing live benchmark payload:
+                Preview a benchmark route
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {BENCHMARK_PRESETS.map((p) => (
                   <button
                     key={p.id}
                     type="button"
+                    aria-pressed={presetId === p.id}
                     onClick={() => setPresetId(p.id)}
                     className={`px-2.5 py-1.5 rounded-[7px] border text-left text-[11px] font-semibold cursor-pointer transition-colors ${
                       presetId === p.id
@@ -644,32 +702,24 @@ export function ApiMcpShowcasePanel({
           )}
 
           <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#94C5E8]/16 bg-[#081118] px-3 py-2">
-            <code className="font-mono-code text-[11px] text-[#7DD3FC] truncate">
+            <code className="min-w-0 font-mono-code text-[11px] text-[#7DD3FC]">
               POST /v1/routes/evaluate · {evalPayload.productName}
             </code>
-            <button
-              type="button"
-              onClick={() =>
-                void copyText(
-                  "curl-eval",
-                  `curl -s -X POST "${originBase}/v1/routes/evaluate" -H "Content-Type: application/json" -d '${JSON.stringify(evalPayload)}'`
-                )
-              }
-              className="px-2 py-1 rounded border border-[#94C5E8]/24 bg-[#0D1924] text-[11px] font-semibold text-[#EBF4FA] hover:border-[#00F59B] inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              {copiedKey === "curl-eval" ? (
-                <Check size={11} className="text-[#00F59B]" />
-              ) : (
-                <Copy size={11} />
+            <CopyButton
+              label="cURL"
+              hint="Copy route evaluation as cURL"
+              copied={copiedKey === "curl-eval"}
+              onCopy={() => void copyText(
+                "curl-eval",
+                `curl -s -X POST "${originBase}/v1/routes/evaluate" -H "Content-Type: application/json" -d '${JSON.stringify(evalPayload)}'`
               )}
-              <span>cURL</span>
-            </button>
+            />
           </div>
 
           {evaluateQuery.isPending ? (
-            <div className="text-xs text-[#90A8BC] py-4">
-              Evaluating 5-Pillar Risk Profile...
-            </div>
+            <LoadingResult label="Evaluating route risk" />
+          ) : evaluateQuery.isError ? (
+            <span role="status" className="text-xs text-[#FDE68A]">Route evaluation unavailable</span>
           ) : evaluateQuery.data ? (
             <div className="grid gap-2.5">
               {Object.values(evaluateQuery.data.data.riskProfile.pillars).map(
@@ -678,17 +728,13 @@ export function ApiMcpShowcasePanel({
                     key={p.pillar}
                     className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/80 p-3 grid gap-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#EBF4FA]">
                         {p.label}
                       </span>
-                      <span
-                        className={`font-mono-code text-[10px] px-2 py-0.5 rounded-full border ${statusBadgeCls(
-                          p.status
-                        )}`}
-                      >
+                      <Badge className={`max-w-full whitespace-normal font-mono-code text-[10px] ${statusBadgeCls(p.status)}`}>
                         {p.headlineValue}
-                      </span>
+                      </Badge>
                     </div>
                     {p.activeFindings.length > 0 && (
                       <ul className="m-0 pl-4 text-[11px] text-[#C2D6E6] grid gap-0.5">
@@ -699,7 +745,7 @@ export function ApiMcpShowcasePanel({
                     )}
                     {p.upcomingProposals.length > 0 && (
                       <div className="text-[11px] text-[#FDE68A]">
-                        Isolated pending proposals:{" "}
+                        Pending proposals ·{" "}
                         {p.upcomingProposals.join(" · ")}
                       </div>
                     )}
@@ -709,9 +755,9 @@ export function ApiMcpShowcasePanel({
 
               {evaluateQuery.data.data.riskProfile.whatAffectsWhat.length >
                 0 && (
-                <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-1.5">
+                <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081118]/90 p-3 grid gap-1.5">
                   <span className="text-xs font-semibold text-[#BAE6FD]">
-                    Causal Propagation Paths (whatAffectsWhat)
+                    What affects this route
                   </span>
                   {evaluateQuery.data.data.riskProfile.whatAffectsWhat.map(
                     (c, idx) => (
@@ -738,7 +784,7 @@ export function ApiMcpShowcasePanel({
                 <div className="rounded-[8px] border border-[#94C5E8]/20 bg-[#081118] p-2.5 grid gap-1">
                   <span className="text-[11px] font-semibold text-[#90A8BC] inline-flex items-center gap-1">
                     <AlertTriangle size={11} className="text-[#F59E0B]" />
-                    Explicit Unknown Gaps (Zero-Fake-Data Invariant)
+                    Coverage gaps
                   </span>
                   {evaluateQuery.data.unknownGaps.map((g, i) => (
                     <span key={i} className="text-[11px] text-[#C2D6E6]">
@@ -762,7 +808,7 @@ export function ApiMcpShowcasePanel({
               onChange={(e) => setRegSearchInput(e.target.value)}
               placeholder={`Search statutes (${effectiveRegQuery})`}
               aria-label="Search /v1/regulations/search"
-              className="w-full bg-transparent text-xs text-[#EBF4FA] outline-none"
+              className="min-w-0 w-full bg-transparent text-xs text-[#EBF4FA] outline-none"
             />
           </div>
 
@@ -775,9 +821,9 @@ export function ApiMcpShowcasePanel({
           </div>
 
           {regulationsQuery.isPending ? (
-            <div className="text-xs text-[#90A8BC] py-3">
-              Searching regulations and research…
-            </div>
+            <LoadingResult label="Searching regulations" />
+          ) : regulationsQuery.isError ? (
+            <span role="status" className="text-xs text-[#FDE68A]">Regulations unavailable</span>
           ) : regulationsQuery.data ? (
             <div className="grid gap-2.5">
               <div className="flex flex-wrap gap-2 text-[11px] font-mono-code">
@@ -785,11 +831,11 @@ export function ApiMcpShowcasePanel({
                   Approved active rules · {regulationsQuery.data.data.activeRules.length}
                 </span>
                 <span className="px-2 py-0.5 rounded border border-[#F59E0B]/40 bg-[#3B2609]/60 text-[#FDE68A]">
-                  Pending Bills (Isolated):{" "}
+                  Pending bills ·{" "}
                   {regulationsQuery.data.data.pendingProposals.length}
                 </span>
                 <span className="px-2 py-0.5 rounded border border-[#F87171]/40 bg-[#3F1215]/60 text-[#FECACA]">
-                  Recalls / Enforcement:{" "}
+                  Recalls and enforcement ·{" "}
                   {regulationsQuery.data.data.enforcementAndRecalls.length}
                 </span>
               </div>
@@ -832,7 +878,7 @@ export function ApiMcpShowcasePanel({
               {researchLeads.length > 0 && (
                 <section className="mt-1 grid gap-2 rounded-[9px] border border-dashed border-[#F59E0B]/45 bg-[#F59E0B]/5 p-3">
                   <h3 className="m-0 text-xs font-semibold text-[#FDE68A]">
-                    Unreviewed Research Leads — Pending Human Review
+                    Research leads awaiting review
                   </h3>
                   {researchLeads.map((lead) => (
                     <article key={lead.docId} className="grid gap-1 border-t border-[#F59E0B]/20 pt-2 text-[11px]">
@@ -952,10 +998,11 @@ export function ApiMcpShowcasePanel({
               />
             </div>
 
+            {tariffsQuery.isLoading && <LoadingResult label="Looking up tariffs" />}
             {(tariffsQuery.data?.data.tariffs ?? []).map((t) => (
               <div
                 key={`${t.hs6Code}-${t.originId}-${t.destinationId}`}
-                className="rounded-[8px] border border-[#38BDF8]/30 bg-[#081522] p-2.5 grid gap-1"
+                className="rounded-[8px] border border-[#38BDF8]/30 bg-[#081118] p-2.5 grid gap-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono-code text-xs font-semibold text-[#EBF4FA]">
@@ -1046,7 +1093,7 @@ export function ApiMcpShowcasePanel({
               value={entityQuery}
               onChange={(e) => setEntityQuery(e.target.value)}
               aria-label="Screen supplier or entity name"
-              placeholder="Enter supplier, manufacturer, or investor name..."
+              placeholder="Supplier, manufacturer or investor"
               className="h-8 rounded border border-[#94C5E8]/22 bg-[#04080B] px-2.5 text-xs text-[#EBF4FA] outline-none"
             />
 
@@ -1060,7 +1107,7 @@ export function ApiMcpShowcasePanel({
             {entityQuery.trim().length < 2 ? (
               <span className="text-xs text-[#90A8BC]">Enter at least two characters to search.</span>
             ) : entityScreenQuery.isPending ? (
-              <span role="status" className="text-xs text-[#90A8BC]">Checking restricted party lists…</span>
+              <LoadingResult label="Checking restricted party lists" />
             ) : entityScreenQuery.isError ? (
               <span role="status" className="text-xs text-[#FDE68A]">Screening is unavailable.</span>
             ) : entityScreenQuery.data.data.hits.length === 0 ? (
@@ -1118,7 +1165,7 @@ export function ApiMcpShowcasePanel({
             ))}
           </div>
           {forecastQuery.isPending ? (
-            <span role="status" className="text-xs text-[#90A8BC]">Loading the 30-day forecast…</span>
+            <LoadingResult label="Loading the 30-day forecast" />
           ) : forecastQuery.isError ? (
             <span role="status" className="text-xs text-[#FDE68A]">The forecast for this corridor is unavailable.</span>
           ) : (
@@ -1130,25 +1177,15 @@ export function ApiMcpShowcasePanel({
       {/* MCP JSON-RPC 2.0 Config & OpenAPI Spec */}
       {tab === "mcp" && (
         <div className="grid gap-3">
-          <div className="rounded-[10px] border border-[#00F59B]/35 bg-[#061822]/90 p-3 grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#EBF4FA]">
-                Claude Desktop / Cursor MCP Config (/v1/mcp)
-              </span>
-              <button
-                type="button"
-                onClick={() => void copyText("mcp-json", mcpConfigJson)}
-                className="px-2.5 py-1 rounded-[6px] border border-[#00F59B]/50 bg-[#00F59B]/16 text-[#00F59B] hover:bg-[#00F59B]/26 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                {copiedKey === "mcp-json" ? (
-                  <Check size={11} />
-                ) : (
-                  <Copy size={11} />
-                )}
-                <span>
-                  {copiedKey === "mcp-json" ? "Copied" : "Copy MCP JSON"}
-                </span>
-              </button>
+          <div className="rounded-[10px] border border-[#94C5E8]/16 bg-[#081118] p-3 grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#EBF4FA]">Claude Desktop / Cursor</span>
+              <CopyButton
+                label="Copy MCP JSON"
+                hint="Copy MCP configuration"
+                copied={copiedKey === "mcp-json"}
+                onCopy={() => void copyText("mcp-json", mcpConfigJson)}
+              />
             </div>
             <pre className="m-0 p-2.5 rounded-[8px] bg-[#04080B] border border-[#94C5E8]/15 font-mono-code text-[11px] text-[#BAE6FD] overflow-x-auto">
               {mcpConfigJson}
@@ -1190,38 +1227,29 @@ export function ApiMcpShowcasePanel({
       )}
 
       {/* Raw ApiEnvelope<T> JSON Drawer Toggle */}
-      <div className="border-t border-[#94C5E8]/15 pt-2.5 grid gap-2">
+      <Separator className="bg-[#94C5E8]/16" />
+      <div className="grid min-w-0 grid-cols-1 gap-2">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
+            aria-expanded={showRawJson}
             onClick={() => setShowRawJson((v) => !v)}
             className="text-xs font-semibold text-[#7DD3FC] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Code2 size={13} />
             <span>
               {showRawJson
-                ? "Hide Raw /v1 ApiEnvelope JSON"
-                : "Inspect Raw /v1 ApiEnvelope JSON"}
+                ? "Hide raw response"
+                : "Inspect raw response"}
             </span>
           </button>
           {activeRawEnvelope && (
-            <button
-              type="button"
-              onClick={() =>
-                void copyText(
-                  "raw-json",
-                  JSON.stringify(activeRawEnvelope, null, 2)
-                )
-              }
-              className="px-2 py-1 rounded border border-[#94C5E8]/20 bg-[#0D1924] text-[11px] text-[#C2D6E6] hover:text-[#EBF4FA] inline-flex items-center gap-1 cursor-pointer"
-            >
-              {copiedKey === "raw-json" ? (
-                <Check size={11} className="text-[#00F59B]" />
-              ) : (
-                <Copy size={11} />
-              )}
-              <span>Copy JSON</span>
-            </button>
+            <CopyButton
+              label="Copy JSON"
+              hint="Copy raw JSON response"
+              copied={copiedKey === "raw-json"}
+              onCopy={() => void copyText("raw-json", JSON.stringify(activeRawEnvelope, null, 2))}
+            />
           )}
         </div>
         {showRawJson && (
@@ -1232,4 +1260,6 @@ export function ApiMcpShowcasePanel({
       </div>
     </div>
   );
+
+  return <TooltipProvider delayDuration={250}>{panel}</TooltipProvider>;
 }

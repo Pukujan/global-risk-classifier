@@ -14,6 +14,53 @@
   --warn: #f59e0b;
   --danger: #f87171;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* shadcn/ui dark aerospace tokens */
+  --background: #04080b;
+  --foreground: #ebf4fa;
+  --card: #081118;
+  --card-foreground: #ebf4fa;
+  --popover: #081118;
+  --popover-foreground: #ebf4fa;
+  --primary: #00f59b;
+  --primary-foreground: #04120c;
+  --secondary: #0d1924;
+  --secondary-foreground: #ebf4fa;
+  --muted: #0d1924;
+  --muted-foreground: #90a8bc;
+  --accent-foreground: #04120c;
+  --destructive: #f87171;
+  --destructive-foreground: #ebf4fa;
+  --border: rgba(148, 197, 232, 0.18);
+  --input: rgba(148, 197, 232, 0.22);
+  --ring: rgba(56, 189, 248, 0.5);
+  --chart-1: #00f59b;
+  --chart-2: #38bdf8;
+  --chart-3: #f59e0b;
+  --chart-4: #60a5fa;
+  --chart-5: #f87171;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--secondary);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 }
 
 @layer base {
