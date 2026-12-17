@@ -573,40 +573,7 @@
   }
 }
 
-/* Shared chrome stays at the same height as the canvas top inset. */
-.workspace-bar {
-  background: linear-gradient(180deg, #122236f5, #091321f5);
-  border: 0;
-  border-bottom: 1px solid #b3dfff24;
-  box-shadow: 0 6px 24px #02081240;
-}
-.workspace-bar > nav {
-  background: #030c18a6;
-  border-color: #bbdfff24;
-  border-radius: 14px;
-  gap: 2px;
-}
-.workspace-bar > nav > button {
-  height: 34px;
-  border-radius: 10px;
-  color: #aec0d4;
-}
-.workspace-bar > nav > button:last-child { color: #93ddff; }
-.workspace-bar > nav > button[aria-pressed="true"] {
-  background: linear-gradient(150deg, #24506b, #15324a);
-  border-color: #98deff52;
-  color: #effaff;
-  box-shadow: inset 0 1px #d5f1ff19, 0 2px 6px #02091780;
-}
-.workspace-bar > div:not(.absolute) > button:not([aria-pressed="true"], [aria-expanded="true"]) {
-  border-color: transparent;
-  background: transparent;
-  color: #bfd1e3;
-}
-.workspace-bar > :is(nav, div:not(.absolute)) > button:enabled:hover {
-  color: white;
-  background-color: #a9d9ff1a;
-}
+/* Legacy .workspace-bar rules removed: WorkspaceShellNav styles Clarity & Telemetry top bars directly. */
 .vr-cockpit-root :is(button, a, select, [tabindex]):focus-visible {
   outline: 2px solid #98ddff;
   outline-offset: 2px;
@@ -639,21 +606,7 @@
 .research-entry button:enabled:hover { background: #b9ffef; }
 .research-entry button:disabled { background: #264158; color: #cbe6f7; opacity: 1; }
 
-@media (width < 960px) {
-  .workspace-bar > nav > button:not(:last-child) span { display: none; }
-}
 @media (width < 640px) {
-  .workspace-bar { padding-inline: 5px; gap: 2px; }
-  .workspace-bar > nav { padding: 2px; gap: 0; }
-  .workspace-bar > nav > span,
-  .workspace-bar .lucide-chevron-down { display: none; }
-  .workspace-bar > div:not(.absolute) { gap: 0; }
-  .workspace-bar > :is(nav, div:not(.absolute)) > button {
-    justify-content: center;
-    width: clamp(32px, 11.5vw, 44px);
-    height: 40px;
-    padding: 0;
-  }
   .research-entry input { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {

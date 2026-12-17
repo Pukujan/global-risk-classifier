@@ -63,7 +63,7 @@ export function BrandWordmark({
       <BrandEmblem size={20} tone={tone} className="shrink-0" />
       {!compact && (
         <span
-          className={`text-[12px] font-semibold tracking-[0.12em] uppercase whitespace-nowrap ${wordmarkColor}`}
+          className={`hidden sm:inline text-[12px] font-semibold tracking-[0.12em] uppercase whitespace-nowrap ${wordmarkColor}`}
         >
           Global Risk Guide
         </span>
