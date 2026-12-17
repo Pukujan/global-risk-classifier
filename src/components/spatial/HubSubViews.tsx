@@ -1,0 +1,974 @@
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
+  Info,
+  Scale,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Ship,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type {
+  ApiEnvelope,
+  CorridorDisruptionForecast,
+  EffectiveLaneTariff,
+  EntityScreeningHit,
+  V1RegulationsSearchResponse,
+} from "../../../server/dataModel.js";
+import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { ProductSpec, RouteStop } from "../../../server/types.js";
+import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
+import { Badge } from "@/components/ui/badge";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart";
+
+const CARD_CLS =
+  "rounded-xl border border-[#DCE3EE] bg-[#FFFFFF] p-4 sm:p-5 text-[#0F172A]";
+
+const SAMPLE_FILES: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  fileName: string;
+  mimeType: string;
+  note: string;
+  content: string;
+}> = [
+  {
+    id: "drone-bom",
+    title: "Agricultural Drone Sprayer BOM",
+    subtitle: "6-part CSV with origins, HS hints & brushless motors",
+    fileName: "agri-drone-sprayer-bom.csv",
+    mimeType: "text/csv",
+    note: "Screen Agricultural Drone Sprayer BOM for India import (CN -> IN)",
+    content: [
+      "part_number,component,hs_code,origin,manufacturer,notes",
+      "FRAME-CF-20L,Carbon X-Frame Airframe,880699,CN,Shenzhen Aeroframe Ltd,Carbon structural chassis",
+      "FC-TW-V4,Flight Controller Board,854231,TW,Formosa Avionics Inc,Navigation MCU + IMU",
+      "MOTOR-BL-6S,Brushless Propulsion Motor,850132,CN,Dongguan Thrust Co,4x outrunner stator motors",
+      "PUMP-BR-12V,Agricultural Spray Tank & Nozzle Boom,842482,CN,Ningbo Fluidics,Brass 4-nozzle pressure boom",
+      "BAT-LI-22AH,Lithium Flight Battery Pack,850760,CN,CellCore Power Systems,22Ah 12S LiPo UN 38.3",
+      "GEN-RADAR-01,Terrain Avoidance Radar Sensor,852610,KR,Seoul Sense Corp,Millimeter-wave module",
+    ].join("\n"),
+  },
+  {
+    id: "valid-cert",
+    title: "Valid UL 2271 Battery Certificate",
+    subtitle: "Exact matching model + accredited lab number",
+    fileName: "UL2271-Cert-BAT-LI-22AH.txt",
+    mimeType: "text/plain",
+    note: "Verify safety certificate against battery model BAT-LI-22AH",
+    content: [
+      "CERTIFICATE OF COMPLIANCE",
+      "Standard: UL 2271 & UN 38.3",
+      "Product: Lithium-Ion Light Electric & UAV Flight Battery Pack",
+      "Model Number: BAT-LI-22AH",
+      "Accredited Lab: Intertek Testing Services (Lab ID ITL-44920)",
+      "Issue Date: 2026-08-14",
+      "Status: PASS — Thermal runaway propagation & crush tests verified.",
+    ].join("\n"),
+  },
+  {
+    id: "wrong-model-cert",
+    title: "Wrong-Model Certificate Mismatch",
+    subtitle: "Tests automatic block when model number mismatches",
+    fileName: "UL2271-WrongModel-X99.txt",
+    mimeType: "text/plain",
+    note: "Verify certificate against active battery model BAT-LI-22AH",
+    content: [
+      "CERTIFICATE OF COMPLIANCE",
+      "Standard: UL 2271",
+      "Model Number: LEGACY-PACK-X99",
+      "Accredited Lab: UL Solutions (File MH-88012)",
+      "Issue Date: 2024-03-11",
+      "Note: Issued for unrelated indoor scooter pack X99.",
+    ].join("\n"),
+  },
+  {
+    id: "robotics-bom",
+    title: "Robotics BOM + Subsidiary Check",
+    subtitle: "Tests multi-part HS lookup + corporate parent screening",
+    fileName: "robotics-actuator-bom.csv",
+    mimeType: "text/csv",
+    note: "Screen 6-axis industrial robot BOM and corporate ownership",
+    content: [
+      "part_number,component,hs_code,origin,manufacturer,notes",
+      "ACT-HARM-80,Harmonic Servo Actuator,850152,JP,Kyoto Motion Drives,Zero-backlash strain wave gear",
+      "CTRL-FPGA-9,Motion Safety PLC Module,853710,DE,Munich Control GmbH,EtherCAT dual-channel",
+      "LIDAR-3D-16,Optical Vision Gimbal,901380,US,Boston Photonics Corp,Time-of-flight head",
+      "CHASSIS-AL,Cast Aluminum Manipulator Base,847990,VN,Haiphong Precision Alloy,Machined housing",
+    ].join("\n"),
+  },
+];
+
+export function ThreeTierTruthRibbon({
+  hasProduct,
+  hasUploadedDocs,
+  onOpenUploads,
+}: {
+  hasProduct: boolean;
+  hasUploadedDocs: boolean;
+  onOpenUploads: () => void;
+}) {
+  return (
+    <div className="rounded-xl border border-[#DCE3EE] bg-[#FFFFFF] p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2.5 py-1 font-medium text-[#0F172A]">
+          <span
+            className={`size-2 rounded-full ${
+              hasUploadedDocs ? "bg-[#15368A]" : "bg-[#94A3B8]"
+            }`}
+          />
+          1. Uploaded Factory Files:{" "}
+          <strong className={hasUploadedDocs ? "text-[#15368A]" : "text-[#5B677A]"}>
+            {hasUploadedDocs ? "Active" : "None attached"}
+          </strong>
+        </span>
+
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2.5 py-1 font-medium text-[#0F172A]">
+          <span
+            className={`size-2 rounded-full ${
+              hasProduct ? "bg-[#7B8FB5]" : "bg-[#94A3B8]"
+            }`}
+          />
+          2. Part Breakdown:{" "}
+          <strong className="text-[#0F172A]">
+            {hasUploadedDocs
+              ? "Factory verified"
+              : hasProduct
+              ? "Estimated starter blueprint"
+              : "Waiting for product"}
+          </strong>
+        </span>
+
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2.5 py-1 font-medium text-[#0F172A]">
+          <span className="size-2 rounded-full bg-[#9CD615]" />
+          3. Official Rules &amp; Lists: <strong className="text-[#15368A]">Verified Feeds</strong>
+        </span>
+      </div>
+
+      {!hasUploadedDocs && (
+        <button
+          type="button"
+          onClick={onOpenUploads}
+          className="px-3 py-1.5 rounded-[7px] bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <FileUp size={13} />
+          <span>Upload BOM / Certs</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function SuppliersView({
+  supplyChain,
+  routeStops,
+  hasUploadedDocs,
+  onOpenUploads,
+  onAskRule,
+}: {
+  supplyChain: SupplyChainAnalysis | null;
+  routeStops: RouteStop[];
+  hasUploadedDocs: boolean;
+  onOpenUploads: () => void;
+  onAskRule: (q: string) => void;
+}) {
+  const [queryName, setQueryName] = useState("Huawei");
+  const [submittedName, setSubmittedName] = useState("Huawei");
+  const [countryFilter, setCountryFilter] = useState("");
+
+  const screenQuery = useQuery<
+    ApiEnvelope<{
+      query: string;
+      coverageStatus: "verified_full" | "unverified_coverage";
+      hits: EntityScreeningHit[];
+    }>
+  >({
+    queryKey: ["v1-entity-screen-hub", submittedName, countryFilter],
+    enabled: Boolean(submittedName.trim()),
+    queryFn: async () => {
+      const sp = new URLSearchParams({ name: submittedName.trim() });
+      if (countryFilter.trim()) sp.set("country", countryFilter.trim().toLowerCase());
+      const res = await fetch(`/v1/entities/screen?${sp.toString()}`);
+      return res.json();
+    },
+  });
+
+  const hits = screenQuery.data?.data?.hits ?? [];
+  const coverage = screenQuery.data?.data?.coverageStatus;
+  const parts = supplyChain?.components ?? [];
+
+  return (
+    <div id="hub-suppliers" className="grid gap-5">
+      <ThreeTierTruthRibbon
+        hasProduct={Boolean(supplyChain)}
+        hasUploadedDocs={hasUploadedDocs}
+        onOpenUploads={onOpenUploads}
+      />
+
+      {/* Interactive Sanctions & GLEIF Ownership Screening */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+            Company, Contractor &amp; Corporate Parent Screening
+          </h2>
+          {coverage && (
+            <Badge
+              className={
+                coverage === "verified_full"
+                  ? "border-[#15368A]/25 bg-[#EEF2F7] text-[#15368A]"
+                  : "border-[#E64528]/35 bg-[#FEF2F2] text-[#E64528]"
+              }
+            >
+              {coverage === "verified_full" ? "All Feeds Verified" : "Partial Coverage"}
+            </Badge>
+          )}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (queryName.trim()) setSubmittedName(queryName.trim());
+          }}
+          className="grid grid-cols-1 sm:grid-cols-[1fr_7rem_auto] items-end gap-2 mb-4"
+        >
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            Supplier or Entity Name
+            <span className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B677A]" />
+              <input
+                value={queryName}
+                onChange={(e) => setQueryName(e.target.value)}
+                aria-label="Supplier or factory name"
+                className="w-full h-10 pl-8 pr-3 rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs text-[#0F172A] outline-none focus:border-[#15368A]"
+              />
+            </span>
+          </label>
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            Country
+            <input
+              value={countryFilter}
+              onChange={(e) => setCountryFilter(e.target.value)}
+              aria-label="Country code filter"
+              className="w-full h-10 px-3 rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+            />
+          </label>
+          <button
+            type="submit"
+            className="h-10 px-4 rounded-[8px] bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold cursor-pointer"
+          >
+            Screen Entity
+          </button>
+        </form>
+
+        {screenQuery.isFetching ? (
+          <div className="text-xs text-[#5B677A] py-4">Checking official sanctions &amp; UFLPA lists…</div>
+        ) : hits.length === 0 ? (
+          <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#475569] flex items-center justify-between gap-2">
+            <span>
+              No exact sanctions hit returned for <strong>{submittedName}</strong>
+              {routeStops.length ? ` along ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : ""}. Always verify private Tier-2 subcontractors via legal name or LEI.
+            </span>
+          </div>
+        ) : (
+          <div className="grid gap-2.5">
+            {hits.slice(0, 8).map((h) => (
+              <div
+                key={h.entityId}
+                className="rounded-[8px] border border-[#E64528]/35 bg-[#FEF2F2]/60 p-3 flex flex-wrap items-start justify-between gap-2"
+              >
+                <div className="grid gap-0.5">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert size={14} className="text-[#E64528] shrink-0" />
+                    <span className="text-xs font-semibold text-[#0F172A]">{h.canonicalName}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#E64528] text-[#FFFFFF] font-mono-code text-[10px] font-bold">
+                      LOCK · {Math.round(h.matchScore * 100)}%
+                    </span>
+                  </div>
+                    <div className="text-[11px] text-[#5B677A]">
+                    Program: <strong>{h.effectiveProgram}</strong> · Effect: {h.effectiveRestriction}
+                    {h.inheritedViaOwnershipContagion && h.parentEntityName
+                      ? ` · Parent: ${h.parentEntityName}`
+                      : ""}
+                    {h.countryCode ? ` · Country: ${h.countryCode.toUpperCase()}` : ""}
+                  </div>
+                </div>
+                {h.sourceUrl && (
+                  <a
+                    href={h.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Official record</span>
+                    <ExternalLinkFallback />
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Active Product Part Suppliers & Private Contractor Gaps */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 className="m-0 text-sm font-semibold text-[#0F172A]">
+              Part-by-Part Vendor &amp; Contractor Readiness
+            </h3>
+            <p className="m-0 mt-0.5 text-xs text-[#5B677A]">
+              {hasUploadedDocs
+                ? "Showing uploaded supplier names screened against public lists."
+                : "No private supplier names uploaded yet — Tier-2 contractors stay honestly flagged unverified until you attach a BOM or vendor table."}
+            </p>
+          </div>
+        </div>
+
+        {parts.length === 0 ? (
+          <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-4 text-xs text-[#5B677A]">
+            Pick a product or upload a Parts List to audit part-level suppliers and corporate parents.
+          </div>
+        ) : (
+          <div className="grid gap-2">
+            {parts.map((comp) => (
+              <div
+                key={comp.id}
+                className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#0F172A]">{comp.component}</div>
+                  <div className="text-[11px] text-[#5B677A]">
+                    Origin: <strong>{comp.primaryOriginName}</strong> · Hub note: {comp.whereToSource}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                      hasUploadedDocs
+                        ? "border border-[#15368A]/25 bg-[#FFFFFF] text-[#15368A]"
+                        : "border border-[#D97706]/35 bg-[#FFFBEB] text-[#B45309]"
+                    }`}
+                  >
+                    {hasUploadedDocs ? "BOM Linked" : "Vendor Unverified"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskRule(
+                        `Screen third-party supplier & GLEIF corporate ownership risks for "${comp.component}" sourced from ${comp.primaryOriginName}.`
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#15368A] cursor-pointer"
+                  >
+                    Check ownership
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ExternalLinkFallback() {
+  return <ArrowUpRight size={12} />;
+}
+
+export function TariffsView({
+  supplyChain,
+  routeStops,
+  onAskRule,
+}: {
+  supplyChain: SupplyChainAnalysis | null;
+  routeStops: RouteStop[];
+  onAskRule: (q: string) => void;
+}) {
+  const defaultOrigin =
+    routeStops.find((s) => s.role === "origin")?.id ??
+    supplyChain?.components?.[0]?.primaryOriginId ??
+    "cn";
+  const defaultDest =
+    routeStops.find((s) => s.role === "sell")?.id ?? "us";
+
+  const [origin, setOrigin] = useState(defaultOrigin);
+  const [destination, setDestination] = useState(defaultDest);
+  const [hsCode, setHsCode] = useState("850760");
+
+  const tariffQuery = useQuery<
+    ApiEnvelope<{ origin: string; destination: string; hsCode: string | null; tariffs: EffectiveLaneTariff[] }>
+  >({
+    queryKey: ["v1-tariff-hub", origin, destination, hsCode],
+    enabled: Boolean(origin && destination),
+    queryFn: async () => {
+      const sp = new URLSearchParams({ origin, destination });
+      if (hsCode.trim()) sp.set("hsCode", hsCode.trim());
+      const res = await fetch(`/v1/tariffs/lookup?${sp.toString()}`);
+      return res.json();
+    },
+  });
+
+  const tariffs = tariffQuery.data?.data?.tariffs ?? [];
+  const gaps = tariffQuery.data?.unknownGaps ?? [];
+  const parts = supplyChain?.components ?? [];
+
+  return (
+    <div id="hub-tariffs" className="grid gap-5">
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+            Stacked Duties &amp; HS Tariff Schedule Lookup
+          </h2>
+          <TrendingUp size={18} className="text-[#15368A]" />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            Origin Country Code
+            <input
+              value={origin}
+              onChange={(e) => setOrigin(e.target.value)}
+              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+            />
+          </label>
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            Destination Market Code
+            <input
+              value={destination}
+              onChange={(e) => setDestination(e.target.value)}
+              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+            />
+          </label>
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            HS6 / HS8 Code
+            <input
+              value={hsCode}
+              onChange={(e) => setHsCode(e.target.value)}
+              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+            />
+          </label>
+        </div>
+
+        {tariffs.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#DCE3EE] text-[11px] text-[#5B677A]">
+                  <th className="py-2 pr-3 font-semibold">HS Code</th>
+                  <th className="py-2 pr-3 font-semibold">Corridor</th>
+                  <th className="py-2 pr-3 font-semibold">Base MFN</th>
+                  <th className="py-2 pr-3 font-semibold">Surcharges</th>
+                  <th className="py-2 pr-3 font-semibold">Stacked Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tariffs.slice(0, 12).map((t) => {
+                  const mfnPct =
+                    t.breakdown.find((b) => b.dutyLayer === "MFN_BASE")?.ratePct ?? 0;
+                  const extraPct = Math.max(0, Math.round((t.stackedNonFtaPct - mfnPct) * 10) / 10);
+                  return (
+                    <tr key={`${t.hs6Code}-${t.originId}-${t.destinationId}`} className="border-b border-[#DCE3EE]/70">
+                      <td className="py-2.5 pr-3 font-mono-code font-semibold text-[#15368A]">{t.hs6Code}</td>
+                      <td className="py-2.5 pr-3 font-mono-code">
+                        {t.originId.toUpperCase()} → {t.destinationId.toUpperCase()}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono-code">{mfnPct}%</td>
+                      <td className="py-2.5 pr-3 font-mono-code">
+                        {extraPct}%{t.ftaProgram && t.bestFtaPct !== null ? ` (${t.ftaProgram} ${t.bestFtaPct}%)` : ""}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono-code font-bold text-[#0F172A]">
+                        {t.stackedNonFtaPct}%
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#5B677A]">
+            {gaps[0] ?? "Enter an origin, destination, and HS code (e.g. 850760, 880699, 850132) to view stacked duty math."}
+          </div>
+        )}
+      </section>
+
+      {parts.length > 0 && (
+        <section className={CARD_CLS}>
+          <h3 className="m-0 mb-3 text-sm font-semibold text-[#0F172A]">
+            Active Product Hub &amp; Tariff Comparison
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#DCE3EE] text-[11px] text-[#5B677A]">
+                  <th className="py-2 pr-3 font-semibold">Part</th>
+                  <th className="py-2 pr-3 font-semibold">Current Origin</th>
+                  <th className="py-2 pr-3 font-semibold">Alternate Hub</th>
+                  <th className="py-2 pr-3 font-semibold">Duty Delta</th>
+                  <th className="py-2 font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {parts.map((p) => (
+                  <tr key={p.id} className="border-b border-[#DCE3EE]/70">
+                    <td className="py-2.5 pr-3 font-medium text-[#0F172A]">{p.component}</td>
+                    <td className="py-2.5 pr-3">
+                      {p.primaryOriginName} <span className="font-mono-code text-[#5B677A]">({p.primaryTariffPct}%)</span>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      {p.alternateOriginName} <span className="font-mono-code text-[#15368A]">({p.alternateTariffPct}%)</span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono-code font-semibold text-[#15368A]">
+                      {p.primaryTariffPct - p.alternateTariffPct > 0
+                        ? `-${p.primaryTariffPct - p.alternateTariffPct}% savings`
+                        : "Neutral"}
+                    </td>
+                    <td className="py-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskRule(
+                            `Compare exact stacked customs duties for "${p.component}" shipping from ${p.primaryOriginName} vs. ${p.alternateOriginName}.`
+                          )
+                        }
+                        className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Explain in Chat</span>
+                        <ArrowUpRight size={12} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function RulingsView({
+  analytics,
+  activeProducts,
+  onAskRule,
+}: {
+  analytics: ComplianceAnalyticsData | null;
+  activeProducts: ProductSpec[];
+  onAskRule: (q: string) => void;
+}) {
+  const defaultQuery = activeProducts[0]?.name || "battery";
+  const [searchQ, setSearchQ] = useState(defaultQuery);
+  const [submittedQ, setSubmittedQ] = useState(defaultQuery);
+
+  const searchQuery = useQuery<ApiEnvelope<V1RegulationsSearchResponse>>({
+    queryKey: ["v1-regs-hub", submittedQ],
+    enabled: Boolean(submittedQ.trim()),
+    queryFn: async () => {
+      const sp = new URLSearchParams({ q: submittedQ.trim(), limit: "12" });
+      const res = await fetch(`/v1/regulations/search?${sp.toString()}`);
+      return res.json();
+    },
+  });
+
+  const docs = searchQuery.data?.data?.activeRules ?? [];
+  const pendingSearch = searchQuery.data?.data?.pendingProposals ?? [];
+  const upcoming = analytics?.futureOutlook ?? [];
+
+  return (
+    <div id="hub-alerts" className="grid gap-5">
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+            Customs Rulings, Official Laws &amp; Structured Legal Search
+          </h2>
+          <Scale size={18} className="text-[#15368A]" />
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (searchQ.trim()) setSubmittedQ(searchQ.trim());
+          }}
+          className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-end gap-2 mb-4"
+        >
+          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+            Rule, Standard, or Customs Keyword
+            <span className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B677A]" />
+              <input
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                aria-label="Search customs rulings and regulations"
+                className="w-full h-10 pl-8 pr-3 rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs text-[#0F172A] outline-none focus:border-[#15368A]"
+              />
+            </span>
+          </label>
+          <button
+            type="submit"
+            className="h-10 px-4 rounded-[8px] bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold cursor-pointer"
+          >
+            Search Rules
+          </button>
+        </form>
+
+        <div className="grid gap-2.5">
+          {docs.length === 0 ? (
+            <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#5B677A]">
+              {searchQuery.isFetching
+                ? "Searching statutory & regulatory corpus…"
+                : `No indexed matches for "${submittedQ}". Try broader product or HS terms.`}
+            </div>
+          ) : (
+            docs.map((doc) => (
+              <div
+                key={doc.docId}
+                className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/65 p-3 flex flex-wrap items-start justify-between gap-2"
+              >
+                <div className="grid gap-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-code text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FFFFFF] border border-[#DCE3EE] text-[#15368A]">
+                      {doc.jurisdictionId.toUpperCase()}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#5B677A]">{doc.scoreDomain}</span>
+                    {doc.effectiveDate && (
+                      <span className="text-[11px] font-mono-code text-[#5B677A]">· {doc.effectiveDate}</span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-[#0F172A]">{doc.title}</div>
+                  <p className="m-0 text-xs text-[#475569] line-clamp-2">{doc.excerpt}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskRule(`Explain how "${doc.title}" (${doc.jurisdictionId.toUpperCase()}) applies to my product.`)
+                  }
+                  className="px-2.5 py-1.5 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#15368A] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <span>Explain</span>
+                  <ArrowUpRight size={12} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+        {pendingSearch.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-[#DCE3EE] grid gap-2">
+            <div className="text-[11px] font-mono-code uppercase tracking-wider text-[#5B677A]">
+              Matching Pending Proposals (Planning Only)
+            </div>
+            {pendingSearch.slice(0, 4).map((p) => (
+              <div key={p.docId} className="rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] px-3 py-2 text-xs text-[#0F172A] flex items-center justify-between gap-2">
+                <span className="truncate">{p.jurisdictionId.toUpperCase()} · {p.title}</span>
+                <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309] shrink-0">Pending</Badge>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {upcoming.length > 0 && (
+        <section className={CARD_CLS}>
+          <h3 className="m-0 mb-3 text-sm font-semibold text-[#0F172A]">
+            Upcoming Proposals &amp; Regulatory Effective Dates
+          </h3>
+          <div className="grid gap-2">
+            {upcoming.slice(0, 8).map((u) => (
+              <div
+                key={`${u.id}-${u.title}`}
+                className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#0F172A]">{u.title}</div>
+                  <div className="text-[11px] text-[#5B677A]">
+                    {u.jurisdictionName} · {u.timeline}
+                  </div>
+                </div>
+                <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309]">
+                  Planning Only
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+const LOGISTICS_CHART_CFG = {
+  probabilityPct: {
+    label: "30-Day Disruption Chance (%)",
+    color: "#15368A",
+  },
+} satisfies ChartConfig;
+
+export function LogisticsView({
+  routeStops,
+  onAskRule,
+}: {
+  routeStops: RouteStop[];
+  onAskRule: (q: string) => void;
+}) {
+  const forecastsQuery = useQuery<ApiEnvelope<{ forecasts: CorridorDisruptionForecast[] }>>({
+    queryKey: ["v1-corridors-forecasts-hub"],
+    queryFn: async () => {
+      const res = await fetch("/v1/corridors/forecasts");
+      return res.json();
+    },
+  });
+
+  const forecasts = forecastsQuery.data?.data?.forecasts ?? [];
+  const chartRows = forecasts.map((f) => ({
+    corridorId: f.corridorId,
+    label: f.corridorId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    probabilityPct: Math.round(f.disruptionProb30d * 100),
+    baseRatePct: Math.round(f.baselineRate30d * 100),
+    isElevated: f.disruptionProb30d >= 0.4,
+  }));
+
+  return (
+    <div id="hub-corridors" className="grid gap-5">
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+            Maritime Chokepoints &amp; 30-Day Disruption Forecasts
+          </h2>
+          <Ship size={18} className="text-[#15368A]" />
+        </div>
+
+        {chartRows.length > 0 && (
+          <div className="mb-5">
+            <ChartContainer config={LOGISTICS_CHART_CFG} className="h-[240px] w-full aspect-auto">
+              <BarChart data={chartRows} layout="vertical" margin={{ top: 6, right: 20, left: 10, bottom: 4 }}>
+                <CartesianGrid stroke="#DCE3EE" horizontal={false} />
+                <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fill: "#5B677A", fontSize: 11 }} />
+                <YAxis type="category" dataKey="label" width={132} tick={{ fill: "#0F172A", fontSize: 11 }} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Bar dataKey="probabilityPct" name="30-Day Disruption Risk %" radius={[0, 5, 5, 0]}>
+                  {chartRows.map((row) => (
+                    <Cell key={row.corridorId} fill={row.isElevated ? "#E64528" : "#15368A"} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ChartContainer>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {forecasts.map((f) => {
+            const pct = Math.round(f.disruptionProb30d * 100);
+            const elevated = pct >= 40;
+            return (
+              <div
+                key={f.corridorId}
+                className={`rounded-xl border p-3.5 grid gap-1.5 ${
+                  elevated ? "border-[#E64528]/40 bg-[#FEF2F2]/40" : "border-[#DCE3EE] bg-[#F5F7FA]/65"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0F172A]">
+                    {f.corridorId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+                  </span>
+                  <span
+                    className={`font-mono-code text-sm font-bold ${
+                      elevated ? "text-[#E64528]" : "text-[#15368A]"
+                    }`}
+                  >
+                    {pct}%
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#5B677A]">
+                  Confidence {Math.round(f.confidenceBand.low * 100)}–{Math.round(f.confidenceBand.high * 100)}% · PortWatch YoY:{" "}
+                  {f.portwatchTransitDeltaPct === null ? "Unavailable" : `${f.portwatchTransitDeltaPct}%`} · GDELT 90d Z:{" "}
+                  {f.gdeltZVol === null ? "Insufficient history" : f.gdeltZVol.toFixed(2)}
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[10px] font-mono-code text-[#5B677A]">
+                    {routeStops.length ? `Active route: ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : "Global maritime corridor"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskRule(
+                        `Analyze shipping delay & insurance exposure on ${f.corridorId.replace(/_/g, " ")} (${pct}% 30-day risk) and propose safer rerouting.`
+                      )
+                    }
+                    className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Reroute options</span>
+                    <ArrowUpRight size={12} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function UploadsView({
+  hasUploadedDocs,
+  uploadingFiles,
+  onUploadFiles,
+  onOpenProjects,
+}: {
+  hasUploadedDocs: boolean;
+  uploadingFiles: boolean;
+  onUploadFiles?: (files: File[], note?: string) => void;
+  onOpenProjects?: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedSlotLabel, setSelectedSlotLabel] = useState("BOM / Spec / Certificate");
+
+  const triggerSlotPicker = (slotLabel: string) => {
+    setSelectedSlotLabel(slotLabel);
+    inputRef.current?.click();
+  };
+
+  const runSamplePack = (sample: (typeof SAMPLE_FILES)[number]) => {
+    if (!onUploadFiles || uploadingFiles) return;
+    const file = new File([sample.content], sample.fileName, { type: sample.mimeType });
+    onUploadFiles([file], sample.note);
+  };
+
+  return (
+    <div id="hub-uploads" className="grid gap-5">
+      <ThreeTierTruthRibbon
+        hasProduct={true}
+        hasUploadedDocs={hasUploadedDocs}
+        onOpenUploads={() => triggerSlotPicker("BOM or Certificate")}
+      />
+
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept=".csv,.tsv,.txt,.md,.json,.pdf,.xlsx,.xls,.zip"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length > 0 && onUploadFiles) {
+            onUploadFiles(files, `Screen uploaded ${selectedSlotLabel}`);
+          }
+          e.target.value = "";
+        }}
+      />
+
+      {/* 4 Clean Guided Upload Slots */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+            Upload Factory Files for Exact Screening
+          </h2>
+          {onOpenProjects && (
+            <button
+              type="button"
+              onClick={onOpenProjects}
+              className="px-3 py-1.5 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-semibold text-[#15368A] cursor-pointer"
+            >
+              Open Saved Projects
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {[
+            { label: "Parts List (BOM CSV / XLSX)", desc: "Exact part numbers, HS codes & origins", icon: FileSpreadsheet },
+            { label: "Product Spec Sheet (PDF)", desc: "Battery Wh, voltage, RF, spray specs", icon: FileText },
+            { label: "Safety Certificate (UL / CE / UN 38.3)", desc: "Validates exact lab ID & model match", icon: ShieldCheck },
+            { label: "Supplier & Factory List", desc: "Screens corporate parents & forced-labor lists", icon: CheckCircle2 },
+          ].map((slot) => {
+            const Icon = slot.icon;
+            return (
+              <button
+                key={slot.label}
+                type="button"
+                disabled={uploadingFiles || !onUploadFiles}
+                onClick={() => triggerSlotPicker(slot.label)}
+                className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA]/80 hover:border-[#15368A] hover:bg-[#FFFFFF] p-4 text-left flex items-start justify-between gap-3 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="h-9 w-9 rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] flex items-center justify-center shrink-0">
+                    <Icon size={17} className="text-[#15368A]" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-[#0F172A]">{slot.label}</div>
+                    <div className="text-[11px] text-[#5B677A] mt-0.5">{slot.desc}</div>
+                  </div>
+                </div>
+                <ArrowUpRight size={15} className="text-[#15368A] shrink-0 mt-0.5" />
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* One-Click Synthetic Sample Packs */}
+      <section className={CARD_CLS}>
+        <div className="flex items-center gap-2 mb-3">
+          <Sparkles size={16} className="text-[#15368A]" />
+          <h3 className="m-0 text-sm font-semibold text-[#0F172A]">
+            One-Click Sample Files to Test Real Ingestion
+          </h3>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {SAMPLE_FILES.map((sample) => (
+            <button
+              key={sample.id}
+              type="button"
+              disabled={uploadingFiles || !onUploadFiles}
+              onClick={() => runSamplePack(sample)}
+              className="rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] hover:bg-[#F5F7FA] px-3.5 py-2.5 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#0F172A] truncate">{sample.title}</div>
+                <div className="text-[11px] text-[#5B677A] truncate">{sample.subtitle}</div>
+              </div>
+              <span className="px-2 py-1 rounded bg-[#15368A] text-[#FFFFFF] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                <span>Test</span>
+                <ArrowUpRight size={11} />
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[#5B677A]">
+          <Info size={13} className="shrink-0" />
+          <span>Running a sample file streams live analysis through your backend ingestion &amp; screening pipeline.</span>
+        </div>
+      </section>
+
+      {hasUploadedDocs && (
+        <div className="rounded-xl border border-[#15368A]/30 bg-[#EEF2F7] px-4 py-3 text-xs text-[#15368A] flex items-center gap-2 font-medium">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span>Uploaded document context is attached to your active research session.</span>
+        </div>
+      )}
+    </div>
+  );
+}

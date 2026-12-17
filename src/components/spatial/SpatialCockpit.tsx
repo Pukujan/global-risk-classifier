@@ -42,6 +42,8 @@ interface SpatialCockpitProps {
   gyroRootRef: React.RefObject<HTMLDivElement>;
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
+  onToggleGyro?: () => void;
+  railWidthPx?: number;
   requestMotion: () => Promise<boolean>;
   gestureCue: string | null;
   stats: CockpitPreviewStats;
@@ -108,6 +110,8 @@ export function SpatialCockpit({
   gyroRootRef,
   gyroRef,
   gyroEnabled,
+  onToggleGyro,
+  railWidthPx = 0,
   requestMotion,
   gestureCue,
   stats,
@@ -367,7 +371,8 @@ export function SpatialCockpit({
   return (
     <div
       ref={gyroRootRef}
-      className="vr-cockpit-root fixed inset-0 overflow-hidden bg-[#04080B] text-[#EBF4FA]"
+      style={{ "--workspace-rail-w": `${railWidthPx}px` } as React.CSSProperties}
+      className="vr-cockpit-root fixed inset-0 overflow-hidden bg-[#070A0E] text-[#F1F5F9]"
     >
       {/* Shared Lightweight Ambient VR Depth Grid (GPU-composited via CSS vars) */}
       <div
@@ -495,6 +500,7 @@ export function SpatialCockpit({
           callbacks={vrCallbacks}
           gyroRef={gyroRef}
           gyroEnabled={gyroEnabled}
+          onToggleGyro={onToggleGyro}
           onExit={() => onSetOverview(false)}
         />
       )}

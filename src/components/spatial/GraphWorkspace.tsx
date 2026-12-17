@@ -856,7 +856,7 @@ export function GraphWorkspace({
   const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
   return (
-    <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
+    <div className="fixed inset-0 bg-[#070A0E] pt-[54px] md:pl-[var(--workspace-rail-w,56px)] overflow-hidden">
       {/* Full-Screen 3D Node Constellation — Supports Multi-Axis Motion & Live Hub Drops */}
       <div
         onDragOver={(e) => {
@@ -1088,7 +1088,7 @@ export function GraphWorkspace({
 
         {/* Hover-First Floating Telemetry Preview (3D Orbit Mode Only) */}
         {graphViewMode === "3d" && hoveredNode && !inspectorOpen && !dropNotice && (
-          <div className="pointer-events-none absolute bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div className="pointer-events-none absolute bottom-[120px] md:bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-20 rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
                 {hoveredNode.label}
@@ -1107,7 +1107,7 @@ export function GraphWorkspace({
 
         {/* Live Drop Confirmation Notice */}
         {dropNotice && (
-          <div className="pointer-events-none absolute bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#00F59B]/55 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-[#00F59B] shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div className="pointer-events-none absolute bottom-[120px] md:bottom-16 max-w-[95%] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#78D5E3]/55 bg-[#090D13]/92 backdrop-blur-md px-3.5 py-1.5 text-xs font-semibold text-[#78D5E3] shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
             {dropNotice}
           </div>
         )}

@@ -24,6 +24,7 @@ import {
   MoreHorizontal,
   Navigation,
   Network,
+  Orbit,
   Pin,
   PinOff,
   RotateCcw,
@@ -850,6 +851,7 @@ function Panorama({
   callbacks,
   gyroRef,
   gyroEnabled,
+  onToggleGyro,
   onExit,
   onLab,
 }: {
@@ -860,6 +862,7 @@ function Panorama({
   callbacks: VRLiveDashboardCallbacks;
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
+  onToggleGyro?: () => void;
   onExit: () => void;
   onLab: () => void;
 }) {
@@ -1096,8 +1099,17 @@ function Panorama({
   return (
     <div
       data-vr-overview="true"
-      className="fixed inset-0 z-30 bg-[#03070B] pt-[54px] overflow-hidden select-none fade-slide-in"
+      className="fixed inset-0 z-30 bg-[#05080D] pt-0 overflow-hidden select-none fade-slide-in"
     >
+      <button
+        type="button"
+        onClick={onExit}
+        aria-label="Exit VR Lab"
+        className="fixed top-3 left-3 z-[76] h-9 px-3.5 rounded-[8px] border border-[#1E2936] bg-[#090D13]/92 backdrop-blur-md text-xs font-semibold text-[#F1F5F9] hover:border-[#78D5E3]/55 inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+      >
+        <ChevronLeft size={15} className="text-[#78D5E3]" />
+        <span>Exit VR Lab</span>
+      </button>
       <div
         className="relative z-0 h-full w-full isolate"
         onPointerDown={(e) => {
@@ -2076,6 +2088,25 @@ function Panorama({
                   <span>Center room</span>
                 </button>
               )}
+              {onToggleGyro && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleGyro();
+                    setToolsMenuOpen(false);
+                  }}
+                  aria-pressed={gyroEnabled}
+                  className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#78D5E3] hover:bg-[#0D1924] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Orbit size={15} />
+                    <span>Motion Sensor</span>
+                  </span>
+                  <span className="font-mono-code text-[10px]">
+                    {gyroEnabled ? "ON" : "OFF"}
+                  </span>
+                </button>
+              )}
               {(expandedStations.size > 0 || focusSheet) && (
                 <button
                   type="button"
@@ -2093,9 +2124,9 @@ function Panorama({
           type="button"
           onClick={onExit}
           aria-label="Exit VR"
-          className="px-2.5 h-10 rounded-xl border border-[#BAE6FD]/30 bg-[#123045]/80 text-[#BAE6FD] hover:border-sky-200 text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
+          className="px-2.5 h-10 rounded-xl border border-[#1E2936] bg-[#0E141C]/90 text-[#F1F5F9] hover:border-[#78D5E3]/55 text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
         >
-          Exit VR
+          Exit VR Lab
         </button>
       </div>
     </div>

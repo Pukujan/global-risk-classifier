@@ -23,6 +23,38 @@ import {
   type PanelPlacement,
 } from "./Instruments.js";
 
+// Both scales share a 560-unit radius and a centerline at y=228.
+const stageScales = (["left", "right"] as const).map((side) => (
+  <svg
+    key={side}
+    aria-hidden="true"
+    focusable="false"
+    viewBox="0 0 96 456"
+    className={`pointer-events-none absolute top-1/2 hidden h-[64%] w-auto max-w-[8%] -translate-y-1/2 opacity-20 lg:block ${
+      side === "left" ? "left-[1%]" : "right-[1%] -scale-x-100"
+    }`}
+    fill="none"
+    stroke="#F1F5F9"
+  >
+    <path d="M66.52 9.19 A560 560 0 0 0 66.52 446.81" />
+    {Array.from({ length: 81 }, (_, index) => {
+      const step = index - 40;
+      const major = step % 10 === 0;
+      return (
+        <line
+          key={step}
+          transform={`rotate(${step * 23 / 40} 582 228)`}
+          x1={step === 0 ? 2 : 30}
+          x2={step === 0 ? 54 : major ? 47 : step % 5 === 0 ? 40 : 35}
+          y1="228"
+          y2="228"
+          stroke={major ? "#F1F5F9" : "#78D5E3"}
+        />
+      );
+    })}
+  </svg>
+));
+
 function TariffBadges({ comp }: { comp: ComponentOriginItem }) {
   if (!comp.hs6Code && !comp.primaryTariffSource) return null;
   return (
@@ -175,7 +207,8 @@ export function BlueprintWorkspace({
     () =>
       components.map((c, idx) => {
         const total = Math.max(1, components.length);
-        const row = preset === "ebike" ? idx : total - 1 - idx;
+        // Procedural parts stack bottom-up. Preset catalogs list the top part first.
+        const row = preset === "procedural" ? total - 1 - idx : idx;
         const y = Math.round(24 + (row / Math.max(1, total - 1)) * 44);
         const override = hubOverrides[c.id];
         const mode = hubModeByPart[c.id] ?? "primary";
@@ -192,6 +225,7 @@ export function BlueprintWorkspace({
           side: idx % 2 === 0 ? ("right" as const) : ("left" as const),
           y: total === 1 ? 48 : y,
           overridden: Boolean(override),
+          highMaterialRisk: c.rawMaterials.some((material) => material.riskLevel === "high"),
         };
       }),
     [components, hubModeByPart, hubOverrides, preset]
@@ -621,7 +655,7 @@ export function BlueprintWorkspace({
   const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
   return (
-    <div className="fixed inset-0 bg-[#04080B] pt-[54px] overflow-hidden">
+    <div className="fixed inset-0 bg-[#070A0E] pt-[54px] md:pl-[var(--workspace-rail-w,56px)] overflow-hidden">
       {/* Full-Screen 3D Blueprint Stage — Smoothly Pushes Aside When Floating Panel Opens */}
       <div
         onDragOver={(e) => {
@@ -650,7 +684,7 @@ export function BlueprintWorkspace({
           setDropTargetPartId(null);
           if (hit) applyDroppedHub(hit, hubId);
         }}
-        style={{ background: "radial-gradient(ellipse at 50% 43%, #12334a 0%, #091d2e 34%, #040b15 78%)" }}
+        style={{ background: "radial-gradient(ellipse at center, #0B1119 0%, #070A0E 100%)" }}
         className={`relative h-full overflow-hidden transition-all duration-300 motion-reduce:transition-none ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
         } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
@@ -658,65 +692,30 @@ export function BlueprintWorkspace({
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
         <div className="relative h-full w-full @container">
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 w-full h-full opacity-25"
-          width="100%"
-          height="100%"
-        >
-          <defs>
-            <pattern
-              id="blueprint-desktop-grid"
-              width="40"
-              height="40"
-              patternUnits="userSpaceOnUse"
-            >
-              <path
-                d="M 40 0 L 0 0 0 40"
-                fill="none"
-                stroke="#38BDF8"
-                strokeOpacity="0.22"
-                strokeWidth="0.75"
-              />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#blueprint-desktop-grid)" />
-        </svg>
-
+        {stageScales}
         <div ref={mountRef} className="relative w-full h-full" />
 
         <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col gap-2">
-          <div className="flex flex-wrap items-start gap-2">
-            {productPicker}
-            {components.length > 0 && (
-              <div role="group" aria-label="Render style" className="pointer-events-auto flex rounded-xl border border-sky-200/20 bg-[#071523] p-1">
-                {finishes.map(mode => (
-                  <button key={mode} type="button" aria-pressed={finish === mode} onClick={() => setFinish(mode)}
-                    className="rounded-lg px-3 py-2 text-xs text-sky-100 hover:bg-sky-300/10 aria-pressed:bg-sky-300/20 aria-pressed:text-white">{mode}</button>
-                ))}
-              </div>
-            )}
-          </div>
-        {/* Hover-First Holographic Micro-Telemetry Card (Instant Glance Without Clicking) */}
+          {productPicker && <div className="flex flex-wrap items-start gap-2">{productPicker}</div>}
         {hoveredComp && !inspectorOpen && !dropTargetPartId && (
-          <div data-blueprint-hover="true" className="pointer-events-none max-w-full self-start rounded-[10px] spatial-glass px-3.5 py-2 flex items-center gap-3 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+          <div data-blueprint-hover="true" className="pointer-events-none max-w-full self-start rounded-md border border-[#1E2936] bg-[#0E141C]/92 px-3.5 py-2 flex items-center gap-3 backdrop-blur-md fade-slide-in">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-[#EBF4FA] truncate max-w-[220px]">
+              <div className="text-xs font-semibold text-[#F1F5F9] truncate max-w-[220px]">
                 {hoveredComp.component}
               </div>
-              <div className="font-mono-code text-[10px] text-[#7DD3FC]">
+              <div className="font-mono-code text-[10px] text-[#78D5E3]">
                 {hoveredOverride
                   ? `${hoveredOverride.hubName} (Live)`
                   : hoveredComp.primaryOriginName}
               </div>
             </div>
-            <div className="h-6 w-px bg-[#94C5E8]/20" />
-            <div className="font-mono-code text-xs font-semibold text-[#00F59B]">
+            <div className="h-6 w-px bg-[#1E2936]" />
+            <div className="font-mono-code text-xs font-semibold text-[#78D5E3]">
               {hoveredOverride
                 ? estimate(hoveredOverride.tariffPct, "%")
                 : tariffLabel(hoveredComp.primaryTariffPct, hoveredComp.primaryTariffSource)}
             </div>
-            <div className="font-mono-code text-[11px] text-[#90A8BC]">
+            <div className="font-mono-code text-[11px] text-[#94A3B8]">
               {estimate(hoveredOverride ? hoveredOverride.transitDays : hoveredComp.primaryTransitDays, "d")}
             </div>
           </div>
@@ -724,21 +723,21 @@ export function BlueprintWorkspace({
 
         </div>
         {loading && (
-          <div className="absolute inset-0 bg-[#04080B]/70 backdrop-blur-sm flex items-center justify-center z-20">
-            <div className="rounded-[10px] spatial-glass px-4 py-3 text-xs font-semibold text-[#00F59B] flex items-center gap-2.5">
-              <span className="h-3.5 w-3.5 rounded-full border-2 border-[#00F59B]/30 border-t-[#00F59B] animate-spin" />
+          <div className="absolute inset-0 bg-[#070A0E]/70 backdrop-blur-sm flex items-center justify-center z-20">
+            <div className="rounded-lg border border-[#1E2936] bg-[#0E141C]/92 px-4 py-3 text-xs font-semibold text-[#78D5E3] flex items-center gap-2.5">
+              <span className="h-3.5 w-3.5 rounded-full border-2 border-[#78D5E3]/30 border-t-[#78D5E3] animate-spin" />
               <span>Generating live blueprint &amp; parts...</span>
             </div>
           </div>
         )}
 
         {!loading && (!supplyChain || supplyChain.components.length === 0) && (
-          <div className="absolute inset-0 bg-[#04080B]/65 backdrop-blur-[2px] flex items-center justify-center z-20 px-4">
-            <div className="max-w-md rounded-3xl spatial-glass border border-sky-200/20 p-8 text-center grid gap-4 justify-items-center">
-              <div className="grid size-14 place-items-center rounded-2xl bg-sky-300/10 border border-sky-200/20 text-sky-200">
+          <div className="absolute inset-0 flex items-center justify-center z-20 px-4">
+            <div className="max-w-md rounded-xl bg-[#0E141C]/92 border border-[#1E2936] p-8 text-center grid gap-4 justify-items-center">
+              <div className="grid size-14 place-items-center rounded-2xl bg-[#78D5E3]/10 border border-[#1E2936] text-[#78D5E3]">
                 <Box size={26} strokeWidth={1.5} />
               </div>
-              <h2 className="text-xl font-semibold tracking-tight text-slate-50">
+              <h2 className="text-xl font-semibold tracking-tight text-[#F1F5F9]">
                 {supplyChain?.unavailable
                   ? `Live blueprint unavailable for ${supplyChain.productCategory}`
                   : "Explore a product in 3D"}
@@ -759,7 +758,7 @@ export function BlueprintWorkspace({
                       onOpenResearch?.();
                     }
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-300 text-slate-950 hover:bg-emerald-200 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                 >
                   <MessageSquare size={15} />
                   {supplyChain?.productCategory ? "Research this product" : "Open Research Chat"}
@@ -778,24 +777,23 @@ export function BlueprintWorkspace({
         >
           {calloutDefs.map((c) => {
             const isSel = (inspectorOpen && activeComp?.id === c.id) || hoveredPartId === c.id || dropTargetPartId === c.id;
-            const stroke = isSel ? "#00F59B" : "#7DD3FC";
             return (
-              <g key={c.id} opacity={isSel ? 0.96 : 0.6}>
+              <g key={c.id} color="#78D5E3" opacity={isSel ? 0.96 : 0.6}>
                 <polyline
                   data-bp-line={c.id}
                   points="50,50 72,24 95,24"
                   fill="none"
-                  stroke={stroke}
+                  stroke="currentColor"
                   vectorEffect="non-scaling-stroke"
-                  strokeWidth={isSel ? 1.8 : 1}
+                  strokeWidth={isSel ? 1.5 : 1}
                   strokeLinejoin="round"
                 />
                 <circle
                   data-bp-dot={c.id}
                   cx="50"
                   cy="50"
-                  r="0.47"
-                  fill={stroke}
+                  r="0.34"
+                  fill="currentColor"
                 />
               </g>
             );
@@ -803,7 +801,7 @@ export function BlueprintWorkspace({
         </svg>
 
         {/* Clickable & Drop-Target Callout Annotations (Hover to Preview Without Clicking) */}
-        {calloutDefs.map((c) => {
+        {calloutDefs.map((c, index) => {
           const isSel = inspectorOpen && activeComp?.id === c.id;
           const isDrop = dropTargetPartId === c.id;
           const isHov = hoveredPartId === c.id;
@@ -838,37 +836,45 @@ export function BlueprintWorkspace({
                 setInspectorTab("parts");
                 setInspectorOpen(true);
               }}
-              title={`${c.label} · ${c.code}`}
+              title={`${c.label} · ${c.code}${c.highMaterialRisk ? " · High-risk material" : ""}`}
               aria-pressed={isSel}
               style={{ top: `${c.y}%` }}
               className={`absolute ${
                 c.side === "right"
                   ? "right-[3%] @3xl:right-[8%]"
                   : "left-[3%] @3xl:left-[8%]"
-              } -translate-y-1/2 max-w-[23%] @lg:max-w-[30%] @3xl:max-w-[23%] flex items-center gap-2 px-2 @lg:px-3 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors backdrop-blur-md focus-visible:outline-2 focus-visible:outline-sky-300 ${
+              } -translate-y-1/2 max-w-[27%] @lg:max-w-[30%] @3xl:max-w-[23%] flex items-center gap-1.5 px-2 py-1.5 rounded-md border bg-[#0E141C]/92 font-mono-code text-[11px] uppercase cursor-pointer transition-colors backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-[#78D5E3] ${
                 isDrop
-                  ? "border-[#00F59B] bg-[#00F59B]/28 text-[#00F59B] scale-105 shadow-[0_0_24px_rgba(0,245,155,0.35)]"
+                  ? "border-[#78D5E3] text-[#78D5E3] ring-2 ring-[#78D5E3]/25"
                   : isSel || isHov
-                  ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
+                  ? "border-[#78D5E3] text-[#78D5E3]"
                   : c.overridden
-                  ? "border-[#F59E0B]/60 bg-[#3B2609]/80 text-[#FDE68A]"
-                  : "border-[#38BDF8]/40 bg-[#081118]/84 text-[#BAE6FD] hover:border-[#00F59B] hover:text-[#EBF4FA]"
+                  ? "border-[#78D5E3]/60 text-[#F1F5F9]"
+                  : "border-[#1E2936] text-[#F1F5F9]"
               }`}
             >
+              <span aria-hidden className="hidden @3xl:inline text-[#78D5E3]">[{String(index + 1).padStart(2, "0")}]</span>
               <span className="truncate">{c.label}</span>
-              <span className="hidden @lg:block font-mono-code text-[11px] opacity-80">{c.code}</span>
+              <span className="hidden @lg:inline shrink-0">· {c.code}</span>
+              {c.highMaterialRisk && (
+                <span className="shrink-0 rounded-sm bg-[#E53935] px-1 text-[10px] font-semibold leading-4 text-[#F1F5F9]">
+                  <span className="sr-only">High material risk</span>
+                  <span className="hidden @3xl:inline" aria-hidden>Risk</span>
+                  <span className="@3xl:hidden" aria-hidden>!</span>
+                </span>
+              )}
             </button>
           );
         })}
 
         {/* Live Drop Confirmation Chip */}
         {dropToast && (
-          <div className="absolute top-[62px] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#00F59B]/55 bg-[#081118]/92 backdrop-blur-md px-3.5 py-2 flex items-center gap-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.7)] fade-slide-in">
-            <span className="text-xs font-semibold text-[#EBF4FA]">
+          <div className="absolute top-[62px] left-1/2 -translate-x-1/2 z-30 rounded-[10px] border border-[#78D5E3]/55 bg-[#0E141C]/92 backdrop-blur-md px-3.5 py-2 flex items-center gap-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.7)] fade-slide-in">
+            <span className="text-xs font-semibold text-[#F1F5F9]">
               {dropToast.partName} →{" "}
-              <span className="text-[#00F59B]">{dropToast.hubName}</span>
+              <span className="text-[#78D5E3]">{dropToast.hubName}</span>
             </span>
-            <span className="font-mono-code text-[11px] text-[#7DD3FC]">
+            <span className="font-mono-code text-[11px] text-[#78D5E3]">
               ~{dropToast.tariffPct}%
             </span>
             {onPreviewAlternateOrigin && (
@@ -878,7 +884,7 @@ export function BlueprintWorkspace({
                   onPreviewAlternateOrigin(dropToast.hubId);
                   setDropToast(null);
                 }}
-                className="px-2 py-0.5 rounded-[6px] border border-[#F59E0B]/55 bg-[#3B2609]/85 text-[#FDE68A] text-[10px] font-semibold cursor-pointer hover:border-[#F59E0B]"
+                className="px-2 py-0.5 rounded-[6px] border border-[#1E2936] bg-[#0E141C] text-[#78D5E3] text-[10px] font-semibold cursor-pointer hover:border-[#78D5E3]"
               >
                 Preview Globe
               </button>
@@ -886,7 +892,7 @@ export function BlueprintWorkspace({
             <button
               type="button"
               onClick={() => setDropToast(null)}
-              className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+              className="text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
             >
               ×
             </button>
@@ -896,81 +902,93 @@ export function BlueprintWorkspace({
         {components.length > 0 && (
           <>
             <div className="pointer-events-none absolute top-16 right-5 hidden @4xl:block">
-              <p className="m-0 text-[10px] uppercase font-mono-code tracking-[.18em] text-sky-300">
+              <p className="m-0 text-[10px] uppercase font-mono-code tracking-[.18em] text-[#78D5E3]">
                 {preset === "procedural" ? "Schematic" : "Blueprint"} · {components.length} {components.length === 1 ? "part" : "parts"}
               </p>
 
             </div>
 
-            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 w-[96%] pointer-events-none">
-              <p className="hidden @2xl:block m-0 text-xs text-sky-100/75">
+            <div className="absolute bottom-[120px] md:bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 w-[96%] pointer-events-none">
+              <p className="hidden @2xl:block m-0 rounded-md bg-[#070A0E]/80 px-2 py-1 text-xs text-[#F1F5F9]/80">
                 Drag to orbit · Shift + drag to pan · Scroll to zoom · Select a part to inspect
               </p>
-              <div role="group" aria-label="Blueprint controls" className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-sky-200/20 bg-[#071523]/90 p-1.5 shadow-xl backdrop-blur-xl">
-                <button
-                  type="button"
-                  aria-label="Exploded view"
-                  aria-pressed={explodeFactor > 0}
-                  onClick={() => setExplodeFactor(v => v > 0 ? 0 : 1)}
-                  className="flex h-10 items-center gap-2 rounded-xl px-2 text-xs font-semibold text-slate-200 aria-pressed:bg-emerald-400/15 aria-pressed:text-emerald-200 hover:bg-sky-300/15"
-                >
-                  <Expand size={15} />
-                  <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
-                </button>
-                <input
-                  aria-label="Part separation"
-                  aria-valuetext={`${Math.round(explodeFactor * 100)}%`}
-                  type="range"
-                  min="0"
-                  max="1.3"
-                  step="0.01"
-                  value={explodeFactor}
-                  onChange={e => setExplodeFactor(e.currentTarget.valueAsNumber)}
-                  className="hidden @lg:block mx-2 w-24 cursor-pointer accent-emerald-300"
-                />
-                <button
-                  type="button"
-                  title={spinning ? "Pause rotation" : "Start rotation"}
-                  aria-label="Auto-rotate"
-                  aria-pressed={spinning}
-                  className="grid size-10 shrink-0 place-items-center rounded-xl text-sky-100 hover:bg-sky-300/15 aria-pressed:text-emerald-200"
-                  onClick={() => setSpinning(v => !v)}
-                >
-                  {spinning ? <Pause size={16} /> : <Play size={16} />}
-                </button>
-                <button
-                  type="button"
-                  title="Reset view"
-                  aria-label="Reset view"
-                  className="grid size-10 shrink-0 place-items-center rounded-xl text-sky-100 hover:bg-sky-300/15"
-                  onClick={() => {
-                    setSpinning(false);
-                    resetView.current?.();
-                  }}
-                >
-                  <RotateCcw size={16} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Assembly (${assemblySteps.length})`}
-                  aria-pressed={inspectorOpen && inspectorTab === "assembly"}
-                  onClick={() => {
-                    if (inspectorOpen && inspectorTab === "assembly") {
-                      setInspectorOpen(false);
-                    } else {
-                      setInspectorTab("assembly");
-                      setInspectorOpen(true);
-                    }
-                  }}
-                  className={`pointer-events-auto h-10 px-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all backdrop-blur-md ${
-                    inspectorOpen && inspectorTab === "assembly"
-                      ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                      : "border-[#94C5E8]/22 bg-[#081118]/85 text-[#EBF4FA] hover:border-[#38BDF8]"
-                  }`}
-                >
-                  <Wrench size={15} className="text-[#00F59B]" />
-                  <span className="hidden @sm:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
-                </button>
+              <div role="group" aria-label="Blueprint controls" className="pointer-events-auto flex max-w-full flex-col @2xl:flex-row @2xl:flex-wrap items-center justify-center gap-1 rounded-xl border border-[#1E2936] bg-[#0E141C]/92 p-1.5 text-[#F1F5F9] shadow-lg backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]">
+                <div role="group" aria-label="Render style" className="flex items-center rounded-lg border border-[#1E2936] bg-[#070A0E]/60 p-0.5">
+                  {finishes.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={finish === mode}
+                      onClick={() => setFinish(mode)}
+                      className="h-8 rounded-md px-2 text-xs text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+                <span aria-hidden className="mx-2 hidden h-5 w-px bg-[#1E2936] @3xl:block" />
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Exploded view"
+                    aria-pressed={explodeFactor > 0}
+                    onClick={() => setExplodeFactor(v => v > 0 ? 0 : 1)}
+                    className="flex h-10 items-center gap-2 rounded-md px-2 text-xs font-medium hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  >
+                    <Expand size={15} />
+                    <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
+                  </button>
+                  <input
+                    aria-label="Part separation"
+                    aria-valuetext={`${Math.round(explodeFactor * 100)}%`}
+                    type="range"
+                    min="0"
+                    max="1.3"
+                    step="0.01"
+                    value={explodeFactor}
+                    onChange={e => setExplodeFactor(e.currentTarget.valueAsNumber)}
+                    className="hidden @lg:block mx-2 h-1 w-20 cursor-pointer accent-[#78D5E3] @3xl:w-24"
+                  />
+                  <button
+                    type="button"
+                    title={spinning ? "Pause rotation" : "Start rotation"}
+                    aria-label="Auto-rotate"
+                    aria-pressed={spinning}
+                    className="grid size-10 shrink-0 place-items-center rounded-md hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                    onClick={() => setSpinning(v => !v)}
+                  >
+                    {spinning ? <Pause size={16} /> : <Play size={16} />}
+                  </button>
+                  <button
+                    type="button"
+                    title="Reset view"
+                    aria-label="Reset view"
+                    className="grid size-10 shrink-0 place-items-center rounded-md hover:bg-[#1E2936]"
+                    onClick={() => {
+                      setSpinning(false);
+                      resetView.current?.();
+                    }}
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Assembly (${assemblySteps.length})`}
+                    aria-pressed={inspectorOpen && inspectorTab === "assembly"}
+                    onClick={() => {
+                      if (inspectorOpen && inspectorTab === "assembly") {
+                        setInspectorOpen(false);
+                      } else {
+                        setInspectorTab("assembly");
+                        setInspectorOpen(true);
+                      }
+                    }}
+                    className="flex h-10 items-center gap-1.5 rounded-md border border-[#1E2936] px-2 text-xs font-medium transition-colors hover:bg-[#1E2936] aria-pressed:border-[#78D5E3]/60 aria-pressed:text-[#78D5E3]"
+                  >
+                    <Wrench size={15} />
+                    <span className="hidden @3xl:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
+                  </button>
+                </div>
               </div>
             </div>
           </>

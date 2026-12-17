@@ -219,10 +219,10 @@ export const Disclosure = memo(function Disclosure({
 });
 
 const PANEL_SHELL: Record<PanelPlacement, string> = {
-  left: "left-3 top-[64px] bottom-3 w-[440px] xl:w-[480px] max-w-[calc(100vw-24px)] slide-in-left",
-  right: "right-3 top-[64px] bottom-3 w-[440px] xl:w-[480px] max-w-[calc(100vw-24px)] slide-in-right",
-  top: "inset-x-3 top-[62px] h-[min(52vh,440px)] slide-in-top",
-  bottom: "inset-x-3 bottom-3 h-[min(52vh,440px)] slide-in-bottom",
+  left: "left-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[64px] bottom-[72px] md:bottom-3 w-[440px] xl:w-[480px] max-w-[calc(100vw-24px)] md:max-w-[calc(100vw-var(--workspace-rail-w,56px)-24px)] slide-in-left",
+  right: "right-3 top-[64px] bottom-[72px] md:bottom-3 w-[440px] xl:w-[480px] max-w-[calc(100vw-24px)] slide-in-right",
+  top: "inset-x-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[62px] h-[min(52vh,440px)] slide-in-top",
+  bottom: "inset-x-3 bottom-[72px] md:bottom-3 h-[min(52vh,440px)] slide-in-bottom",
 };
 
 export const SpatialPanelHost = memo(function SpatialPanelHost({

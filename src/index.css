@@ -2,43 +2,84 @@
 
 :root {
   color-scheme: dark;
-  --bg: #04080b;
-  --surface: #081118;
-  --surface-raised: #0d1924;
-  --ink: #ebf4fa;
-  --ink-2: #90a8bc;
-  --line: rgba(148, 197, 232, 0.16);
-  --line-strong: rgba(56, 189, 248, 0.34);
-  --accent: #00f59b;
-  --accent-cyan: #38bdf8;
+  --bg: #070a0e;
+  --surface: #0e141c;
+  --surface-raised: #141b24;
+  --ink: #f1f5f9;
+  --ink-2: #94a3b8;
+  --line: rgba(120, 213, 227, 0.16);
+  --line-strong: rgba(120, 213, 227, 0.38);
+  --accent: #78d5e3;
+  --accent-cyan: #78d5e3;
   --warn: #f59e0b;
-  --danger: #f87171;
+  --danger: #e53935;
+  --workspace-rail-w: 0px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* shadcn/ui dark aerospace tokens */
-  --background: #04080b;
-  --foreground: #ebf4fa;
-  --card: #081118;
-  --card-foreground: #ebf4fa;
-  --popover: #081118;
-  --popover-foreground: #ebf4fa;
-  --primary: #00f59b;
-  --primary-foreground: #04120c;
-  --secondary: #0d1924;
-  --secondary-foreground: #ebf4fa;
-  --muted: #0d1924;
-  --muted-foreground: #90a8bc;
-  --accent-foreground: #04120c;
-  --destructive: #f87171;
-  --destructive-foreground: #ebf4fa;
-  --border: rgba(148, 197, 232, 0.18);
-  --input: rgba(148, 197, 232, 0.22);
-  --ring: rgba(56, 189, 248, 0.5);
-  --chart-1: #00f59b;
-  --chart-2: #38bdf8;
+  /* shadcn/ui Direction B: Obsidian & Sensor Telemetry tokens */
+  --background: #070a0e;
+  --foreground: #f1f5f9;
+  --card: #0e141c;
+  --card-foreground: #f1f5f9;
+  --popover: #090d13;
+  --popover-foreground: #f1f5f9;
+  --primary: #f1f5f9;
+  --primary-foreground: #070a0e;
+  --secondary: #141b24;
+  --secondary-foreground: #f1f5f9;
+  --muted: #141b24;
+  --muted-foreground: #94a3b8;
+  --accent-foreground: #070a0e;
+  --destructive: #e53935;
+  --destructive-foreground: #f1f5f9;
+  --border: #1e2936;
+  --input: #1e2936;
+  --ring: rgba(120, 213, 227, 0.45);
+  --chart-1: #78d5e3;
+  --chart-2: #e53935;
   --chart-3: #f59e0b;
   --chart-4: #60a5fa;
-  --chart-5: #f87171;
+  --chart-5: #94a3b8;
+}
+
+/* Depth 01 Clarity Surface (RULED Paper & Precision Cobalt for Intelligence Hub & Uploads) */
+.surface-clarity {
+  color-scheme: light;
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-raised: #eef2f7;
+  --ink: #0f172a;
+  --ink-2: #5b677a;
+  --line: #dce3ee;
+  --line-strong: rgba(21, 54, 138, 0.35);
+  --accent: #15368a;
+  --accent-cyan: #7b8fb5;
+  --warn: #d97706;
+  --danger: #e64528;
+
+  --background: #f5f7fa;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #15368a;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f7;
+  --secondary-foreground: #0f172a;
+  --muted: #eef2f7;
+  --muted-foreground: #5b677a;
+  --accent-foreground: #ffffff;
+  --destructive: #e64528;
+  --destructive-foreground: #ffffff;
+  --border: #dce3ee;
+  --input: #dce3ee;
+  --ring: rgba(21, 54, 138, 0.35);
+  --chart-1: #15368a;
+  --chart-2: #e64528;
+  --chart-3: #7b8fb5;
+  --chart-4: #0f766e;
+  --chart-5: #d97706;
 }
 
 @theme inline {
@@ -112,15 +153,15 @@
 }
 
 .spatial-glass {
-  background: rgba(8, 17, 24, 0.88);
-  border: 1px solid rgba(148, 197, 232, 0.18);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: rgba(9, 13, 19, 0.94);
+  border: 1px solid #1e2936;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .spatial-slab {
-  background: rgba(13, 25, 36, 0.78);
-  border: 1px solid rgba(148, 197, 232, 0.15);
+  background: rgba(14, 20, 28, 0.88);
+  border: 1px solid #1e2936;
   border-radius: 10px;
 }
 

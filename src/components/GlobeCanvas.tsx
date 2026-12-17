@@ -1514,7 +1514,7 @@ export function GlobeCanvas({
         data-globe-controls="true"
         role="group"
         aria-label="Map controls"
-        className="fixed right-3 bottom-4 z-30 flex flex-col-reverse gap-1 rounded-2xl border border-sky-200/20 bg-[#081829]/90 p-1 shadow-xl backdrop-blur-xl"
+        className="fixed right-3 bottom-[74px] md:bottom-4 z-30 flex flex-col-reverse gap-1 rounded-2xl border border-[#1E2936] bg-[#090D13]/92 p-1 shadow-xl backdrop-blur-xl"
         onKeyDown={(event) => {
           if (event.key === "Escape" && controlsOpen) {
             event.stopPropagation();
