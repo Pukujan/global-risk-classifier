@@ -1292,6 +1292,11 @@ export default function App() {
             // Keep chat suggestions in the active lab.
           } else if (nextVrRoom === true) {
             void navigate({ to: "/vr", search: (prev) => prev });
+          } else if (nextWorkspace && nextWorkspace !== "analytics") {
+            void navigate({
+              to: spatialViewToPath(nextWorkspace, false),
+              search: (prev) => prev,
+            });
           } else if (nextHubTab) {
             selectHubTab(nextHubTab);
           } else if (nextWorkspace) {
@@ -2544,7 +2549,11 @@ export default function App() {
                                     locationId: st.id,
                                   })
                                 }
-                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer hover:opacity-85 ${ROLE_TAG[st.role].cls}`}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer hover:opacity-85 ${
+                                  drawerTone === "clarity"
+                                    ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#15368A] hover:border-[#15368A]"
+                                    : ROLE_TAG[st.role].cls
+                                }`}
                               >
                                 <MapPin size={11} />
                                 <span>{st.name}</span>
