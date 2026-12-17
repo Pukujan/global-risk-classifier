@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   V1_MCP_TOOL_DEFINITIONS,
   filterByLicensePolicy,
@@ -31,6 +31,7 @@ import {
   queryEffectiveLaneTariffs,
   screenEntitiesLocally,
 } from "../server/prefetchPipeline.js";
+import { storage } from "../server/storage.js";
 import { app } from "../server/index.js";
 import {
   SCORE_DOMAIN_META,
@@ -109,6 +110,7 @@ describe("Milestone 4 — Canonical Data Model, DuckLake DDL, SCORE Portals & /v
     const cleanPanama = queryCorridorPulseRollup({
       target: "panama_canal",
       windowDays: 30,
+      asOfDate: "2026-01-20",
       includeNonCommercial: false,
     });
     expect(cleanPanama.verifiedIncidentsCount).toBe(0);
@@ -117,6 +119,7 @@ describe("Milestone 4 — Canonical Data Model, DuckLake DDL, SCORE Portals & /v
     const rdPanama = queryCorridorPulseRollup({
       target: "panama_canal",
       windowDays: 30,
+      asOfDate: "2026-01-20",
       includeNonCommercial: true,
     });
     expect(rdPanama.verifiedIncidentsCount).toBe(1);
@@ -238,6 +241,10 @@ describe("Milestone 4 — Canonical Data Model, DuckLake DDL, SCORE Portals & /v
     let baseUrl = "";
 
     beforeAll(async () => {
+      // Exercise live HTTP and retrieval without creating orphan runs or review items.
+      vi.spyOn(storage, "saveResearchRun").mockResolvedValue(undefined);
+      vi.spyOn(storage, "recordBiEvent").mockResolvedValue(undefined);
+      vi.spyOn(storage, "saveReviewItem").mockResolvedValue(undefined);
       await new Promise<void>((resolve) => {
         server = app.listen(0, "127.0.0.1", () => {
           const addr = server.address() as AddressInfo;
@@ -248,6 +255,7 @@ describe("Milestone 4 — Canonical Data Model, DuckLake DDL, SCORE Portals & /v
     });
 
     afterAll(async () => {
+      vi.restoreAllMocks();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
@@ -327,7 +335,7 @@ describe("Milestone 4 — Canonical Data Model, DuckLake DDL, SCORE Portals & /v
       expect(screenEnv.data.hits[0]?.inheritedViaOwnershipContagion).toBe(true);
 
       const pulseRes = await fetch(
-        `${baseUrl}/v1/corridors/pulse?target=red_sea_suez&windowDays=30`
+        `${baseUrl}/v1/corridors/pulse?target=red_sea_suez&windowDays=30&asOfDate=2026-01-20`
       );
       expect(pulseRes.status).toBe(200);
       const pulseEnv = (await pulseRes.json()) as {

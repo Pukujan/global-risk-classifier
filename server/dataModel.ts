@@ -104,6 +104,42 @@ export interface SourceProvenance {
   };
 }
 
+export type DatasetCompletenessStatus =
+  | "verified_full"
+  | "partial_sample"
+  | "stale"
+  | "unverified";
+
+export type DatasetSlug =
+  | "grc-regulatory-inventory"
+  | "grc-feed-observations"
+  | "grc-sanctions-csl"
+  | "grc-sanctions-eu-fsf"
+  | "grc-sanctions-uk-fcdo"
+  | "grc-sanctions-dhs-uflpa"
+  | "grc-sanctions-gleif"
+  | "grc-tariffs-usitc"
+  | "grc-tariffs-us-ch99-overlays"
+  | "grc-tariffs-uk-v2"
+  | "grc-corridors-advisories"
+  | "grc-corridors-gdelt-90d"
+  | "grc-corridors-portwatch-nc";
+
+export interface DatasetManifest {
+  dataset: DatasetSlug;
+  versionId: string;
+  snapshotId: string;
+  sha256: string;
+  rowCount: number;
+  minRowCountThreshold: number;
+  syncedAt: string;
+  maxAgeHours: number;
+  sourceUrl: string;
+  licenseTier: LicenseTier;
+  duckdbVerifiedJobId: string;
+  completenessStatus: DatasetCompletenessStatus;
+}
+
 export interface ApiEnvelope<T> {
   schemaVersion: "v1.0.0";
   asOfDate: string; // YYYY-MM-DD bitemporal evaluation anchor
@@ -224,6 +260,7 @@ export interface SilverGeopoliticalEvent {
   licenseTier: LicenseTier;
   attributionText: string;
   sourceUrl: string | null;
+  expiresAt?: string | null;
   ingestedAt: string;
 }
 
@@ -242,6 +279,9 @@ export interface SilverSanctionedEntity {
     | "customs_detention_hold";
   parentEntityId: string | null;
   ownershipStakePct: number | null; // Triggers OFAC/BIS 50% ownership contagion when >= 50.0
+  lei?: string | null;
+  federalRegisterCitation?: string | null;
+  ownershipProvenanceUrl?: string | null;
   sourceUrl: string;
   licenseTier: LicenseTier;
   attributionText: string;
@@ -259,6 +299,11 @@ export interface EffectiveLaneTariff {
   originId: string;
   destinationId: string;
   stackedNonFtaPct: number; // MFN_BASE + SECTION_301 + SECTION_232 + AD_CVD
+  resolutionLevel?: "hs6_range" | "hs10_exact";
+  minStackedRatePct?: number;
+  maxStackedRatePct?: number;
+  childLinesCount?: number;
+  discriminators?: Array<{ hs10Code: string; description: string; ratePct: number }>;
   breakdown: Array<{
     dutyLayer: DutyLayerKind;
     ratePct: number;
@@ -282,6 +327,14 @@ export interface CorridorPulseRollup {
   portwatchTransitDeltaPct: number | null;
   licenseTier: LicenseTier;
   lastEventAt: string | null;
+  provenanceSources?: Array<{
+    eventId: string;
+    title: string;
+    url: string;
+    provider: string;
+    occurredAt: string;
+    licenseTier: LicenseTier;
+  }>;
 }
 
 export interface EntityScreeningHit {
@@ -317,9 +370,11 @@ export interface RiskPillarMeasure {
   label: string;
   status:
     | "verified_clear"
+    | "duty_applicable"
     | "action_required"
     | "advisory_signal"
     | "safety_or_sanction_block"
+    | "unverified_coverage"
     | "unknown";
   numerator: number | null;
   denominator: number | null;
@@ -481,6 +536,19 @@ export interface V1RegulationsSearchResponse {
     date: string | null;
     excerpt: string;
     sourceUrl: string;
+  }>;
+  unverifiedResearchLeads?: Array<{
+    docId: string;
+    title: string;
+    jurisdictionId: string;
+    scoreDomain: ScoreDomain;
+    modality: AssetModality;
+    perspective: PerspectiveAuthority;
+    standards: string[];
+    effectiveDate: string | null;
+    excerpt: string;
+    sourceUrl: string;
+    rerankScore: number | null;
   }>;
 }
 
@@ -700,3 +768,51 @@ export const V1_MCP_TOOL_DEFINITIONS: readonly McpToolSpec[] = [
     },
   },
 ] as const;
+
+// ============================================================================
+// Phase 3: Calibrated GDELT 2.0 + Walk-Forward 30-Day Corridor Forecaster
+// ============================================================================
+
+export interface CorridorDailyObservation {
+  date: string; // YYYY-MM-DD
+  gdeltVolume: number; // GDELT daily volume intensity
+  gdeltTone: number; // GDELT daily tone
+  portwatchTransitDeltaPct: number | null; // Optional NC YoY vessel delta
+  officialAdvisoryActive: boolean;
+  disruptionOccurredNext30d?: boolean; // Ground truth label (never used in forward prediction)
+}
+
+export interface CorridorDisruptionForecast {
+  kind: "statistical_forecast";
+  corridorId: CorridorId | string;
+  asOfDate: string;
+  horizonDays: 30;
+  disruptionProb30d: number;
+  confidenceBand: { low: number; high: number };
+  baselineRate30d: number;
+  gdeltZVol: number | null;
+  gdeltTone7d: number | null;
+  portwatchTransitDeltaPct: number | null;
+  activeOfficialAdvisories: number;
+  drivers: string[];
+  modelVersion: "grc-corridor-forecast-v1";
+  nonCommercialFeaturesUsed: boolean;
+  unknownGaps: string[];
+}
+
+export interface WalkForwardCalibrationBucket {
+  bucketLabel: string;
+  count: number;
+  meanPredictedProb: number;
+  observedDisruptionRate: number;
+}
+
+export interface WalkForwardBacktestReport {
+  corridorId: string;
+  horizonDays: 30;
+  samples: number;
+  brierModel: number;
+  brierBaseline: number;
+  brierSkillScore: number;
+  calibrationBuckets: WalkForwardCalibrationBucket[];
+}

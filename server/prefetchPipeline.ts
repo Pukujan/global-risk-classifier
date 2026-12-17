@@ -1,6 +1,7 @@
 import "dotenv/config";
 import crypto from "node:crypto";
 import { getOctoConfig, octoClient } from "./octoClient.js";
+import { publishObservations, type Observation } from "./riskAnalytics.js";
 import { ingestRegulatoryRecord } from "./seedPipeline.js";
 import { storage } from "./storage.js";
 import { extractMultiDomainMetadata } from "./verifiedPortals.js";
@@ -14,6 +15,8 @@ import {
   normalizeEntityTokens,
   type CorridorId,
   type CorridorPulseRollup,
+  type DatasetManifest,
+  type DatasetSlug,
   type EffectiveLaneTariff,
   type EntityScreeningHit,
   type SilverGeopoliticalEvent,
@@ -21,6 +24,25 @@ import {
   type SilverTariffRate,
 } from "./dataModel.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
+import {
+  computeIdfWeights,
+  screenEntityPool,
+  type EntityMatchVerdict,
+} from "./feeds/entityResolution.js";
+import { syncAllSanctionsFeeds } from "./feeds/sanctionsFeeds.js";
+import {
+  applyChapter99OverlaysToTariffs,
+  buildChapter99OverlayIndex,
+  fetchUkTradeTariffV2,
+  fetchUsitcFullSchedule,
+  hasVerifiedChapter99Overlay,
+  type Chapter99OverlayEntry,
+} from "./feeds/tariffFeeds.js";
+import {
+  fetchImfPortWatchChokepoints,
+  fetchMaradMsciAdvisories,
+  syncStructuredStatutes,
+} from "./feeds/maritimeAndStatutes.js";
 
 export const POLITE_BOT_USER_AGENT =
   "GlobalRiskClassifierBot/1.0 (Compliance Research; +https://github.com/Pukujan/global-risk-classifier)";
@@ -481,7 +503,7 @@ async function saveStoredSourceState(params: {
 
 export async function runPrefetchPipeline(
   jurisdictionFilter?: string[],
-  options: { force?: boolean } = {}
+  options: { force?: boolean; observations?: Observation[] } = {}
 ): Promise<{
   startedAt: string;
   completedAt: string;
@@ -519,6 +541,10 @@ export async function runPrefetchPipeline(
       continue;
     }
 
+    options.observations?.push({
+      record_id: target.id, source_kind: "regulatory", source_url: target.url,
+      jurisdiction: target.jurisdictionId, payload: fetched.text,
+    });
     const contentHash = computeContentHash(fetched.text);
     const priorHash = options.force ? null : await getStoredSourceHash(target.id);
 
@@ -633,6 +659,85 @@ const BASELINE_INGESTED_AT = "2026-01-15T00:00:00.000Z";
 const tariffCache = new Map<string, SilverTariffRate>();
 const entityCache = new Map<string, SilverSanctionedEntity>();
 const eventCache = new Map<string, SilverGeopoliticalEvent>();
+const datasetManifests = new Map<DatasetSlug, DatasetManifest>();
+
+export function setDatasetManifest(manifest: DatasetManifest): void {
+  datasetManifests.set(manifest.dataset, manifest);
+}
+
+export function getDatasetManifest(dataset: DatasetSlug): DatasetManifest | null {
+  return datasetManifests.get(dataset) ?? null;
+}
+
+export function getAllDatasetManifests(): DatasetManifest[] {
+  return Array.from(datasetManifests.values());
+}
+
+export function clearDatasetManifests(): void {
+  datasetManifests.clear();
+}
+
+export function getSanctionsCoverageStatus(): {
+  verifiedFull: boolean;
+  missingDatasets: string[];
+} {
+  const required: DatasetSlug[] = [
+    "grc-sanctions-csl",
+    "grc-sanctions-eu-fsf",
+    "grc-sanctions-uk-fcdo",
+    "grc-sanctions-dhs-uflpa",
+  ];
+  const missingDatasets: string[] = [];
+  for (const slug of required) {
+    const m = datasetManifests.get(slug);
+    if (!m || m.completenessStatus !== "verified_full") {
+      missingDatasets.push(`${slug} (${m?.completenessStatus ?? "unverified"})`);
+    }
+  }
+  return { verifiedFull: missingDatasets.length === 0, missingDatasets };
+}
+
+export function getTariffCoverageStatus(
+  originId: string,
+  destinationId: string
+): { verifiedFull: boolean; missingDatasets: string[] } {
+  const dest = destinationId.trim().toLowerCase();
+  const orig = originId.trim().toLowerCase();
+  const missingDatasets: string[] = [];
+  if (dest === "us") {
+    const usitc = datasetManifests.get("grc-tariffs-usitc");
+    if (!usitc || usitc.completenessStatus !== "verified_full") {
+      missingDatasets.push(`grc-tariffs-usitc (${usitc?.completenessStatus ?? "unverified"})`);
+    }
+    if (orig === "cn") {
+      const ch99 = datasetManifests.get("grc-tariffs-us-ch99-overlays");
+      if (!ch99 || ch99.completenessStatus !== "verified_full") {
+        missingDatasets.push(
+          `grc-tariffs-us-ch99-overlays (${ch99?.completenessStatus ?? "unverified"})`
+        );
+      }
+    }
+  } else if (dest === "uk" || dest === "gb") {
+    const uk = datasetManifests.get("grc-tariffs-uk-v2");
+    if (!uk || uk.completenessStatus !== "verified_full") {
+      missingDatasets.push(`grc-tariffs-uk-v2 (${uk?.completenessStatus ?? "unverified"})`);
+    }
+  } else {
+    missingDatasets.push(`national-tariff-schedule-${dest} (unverified)`);
+  }
+  return { verifiedFull: missingDatasets.length === 0, missingDatasets };
+}
+
+let cachedIdfWeights: Map<string, number> | undefined;
+let cachedCh99Overlays: Chapter99OverlayEntry[] = [];
+
+export function resetEltCaches(): void {
+  tariffCache.clear();
+  entityCache.clear();
+  eventCache.clear();
+  cachedIdfWeights = undefined;
+  cachedCh99Overlays = [];
+}
 
 export function upsertTariffCache(rows: SilverTariffRate[]): void {
   for (const r of rows) tariffCache.set(r.tariffId, r);
@@ -640,10 +745,25 @@ export function upsertTariffCache(rows: SilverTariffRate[]): void {
 
 export function upsertEntityCache(rows: SilverSanctionedEntity[]): void {
   for (const r of rows) entityCache.set(r.entityId, r);
+  cachedIdfWeights = computeIdfWeights(Array.from(entityCache.values()));
 }
 
 export function upsertEventCache(rows: SilverGeopoliticalEvent[]): void {
   for (const r of rows) eventCache.set(r.eventId, r);
+}
+
+export function setChapter99Overlays(overlays: Chapter99OverlayEntry[]): void {
+  cachedCh99Overlays = overlays;
+}
+
+export function hasVerifiedCh99CoverageForLane(
+  hs6Code: string,
+  originId: string
+): boolean {
+  if (cachedCh99Overlays.length === 0) {
+    cachedCh99Overlays = buildChapter99OverlayIndex([]);
+  }
+  return hasVerifiedChapter99Overlay(hs6Code, originId, cachedCh99Overlays);
 }
 
 export function queryEffectiveLaneTariffs(params: {
@@ -656,7 +776,8 @@ export function queryEffectiveLaneTariffs(params: {
   const asOf = params.asOfDate ?? new Date().toISOString().slice(0, 10);
   const origin = params.originId.toLowerCase();
   const dest = params.destinationId.toLowerCase();
-  const hsPrefix = (params.hs6Code ?? "").replace(/\D/g, "").slice(0, 6);
+  const hsDigits = (params.hs6Code ?? "").replace(/\D/g, "");
+  const hsPrefix = hsDigits.slice(0, 6);
 
   const validRows = filterByLicensePolicy(
     Array.from(tariffCache.values()),
@@ -682,15 +803,55 @@ export function queryEffectiveLaneTariffs(params: {
     const nonFta = rows.filter((r) => r.dutyLayer !== "FTA_PREF");
     const fta = rows.filter((r) => r.dutyLayer === "FTA_PREF").sort((a, b) => a.ratePct - b.ratePct);
     const bestFta = fta[0] ?? null;
-    const stackedNonFtaPct = Number(
-      nonFta.reduce((acc, r) => acc + r.ratePct, 0).toFixed(2)
+
+    const distinctHs10 = Array.from(
+      new Set(rows.map((r) => r.hs10Code).filter((c): c is string => Boolean(c)))
     );
+    const byLine = new Map<string, { total: number; rows: SilverTariffRate[] }>();
+    const lineDesc = new Map<string, string>();
+    for (const r of nonFta) {
+      const code = r.hs10Code ?? r.hs6Code;
+      const entry = byLine.get(code) ?? { total: 0, rows: [] };
+      entry.total = Number((entry.total + r.ratePct).toFixed(2));
+      entry.rows.push(r);
+      byLine.set(code, entry);
+      if (!lineDesc.has(code)) lineDesc.set(code, r.legalCitation);
+    }
+
+    const lineEntries = Array.from(byLine.entries());
+    const exactLine =
+      hsDigits.length >= 8
+        ? lineEntries.find(([code]) => code.replace(/\D/g, "").startsWith(hsDigits))
+        : undefined;
+    const lineRates = lineEntries.map(([, v]) => v.total);
+    const minStackedRatePct = lineRates.length > 0 ? Math.min(...lineRates) : 0;
+    const maxStackedRatePct = lineRates.length > 0 ? Math.max(...lineRates) : 0;
+    const stackedNonFtaPct = exactLine ? exactLine[1].total : maxStackedRatePct;
+    const representativeRows =
+      exactLine?.[1].rows ??
+      lineEntries.find(([, v]) => v.total === maxStackedRatePct)?.[1].rows ??
+      nonFta;
+
+    const resolutionLevel: "hs6_range" | "hs10_exact" =
+      hsDigits.length >= 8 || distinctHs10.length <= 1 ? "hs10_exact" : "hs6_range";
+
     out.push({
       hs6Code,
       originId: origin,
       destinationId: dest,
       stackedNonFtaPct,
-      breakdown: nonFta.map((r) => ({
+      resolutionLevel,
+      minStackedRatePct,
+      maxStackedRatePct,
+      childLinesCount: Math.max(1, distinctHs10.length),
+      discriminators: lineEntries
+        .slice(0, 6)
+        .map(([hs10Code, info]) => ({
+          hs10Code,
+          description: lineDesc.get(hs10Code) ?? hs10Code,
+          ratePct: info.total,
+        })),
+      breakdown: representativeRows.map((r) => ({
         dutyLayer: r.dutyLayer,
         ratePct: r.ratePct,
         legalCitation: r.legalCitation,
@@ -706,97 +867,72 @@ export function queryEffectiveLaneTariffs(params: {
   return out;
 }
 
-function tokenSimilarity(queryTokens: string[], candidateTokens: string[]): number {
-  if (queryTokens.length === 0 || candidateTokens.length === 0) return 0;
-  const candSet = new Set(candidateTokens);
-  let matched = 0;
-  for (const t of queryTokens) {
-    if (candSet.has(t) || candidateTokens.some((c) => c.includes(t) || t.includes(c))) {
-      matched += 1;
-    }
-  }
-  return Number((matched / queryTokens.length).toFixed(2));
-}
-
 export function screenEntitiesLocally(params: {
   name: string;
   country?: string;
   entityKind?: SilverSanctionedEntity["entityKind"];
+  lei?: string;
   minScore?: number;
   includeNonCommercial?: boolean;
-}): EntityScreeningHit[] {
-  const qTokens = normalizeEntityTokens(params.name).split(" ").filter(Boolean);
-  if (qTokens.length === 0) return [];
-  const minScore = params.minScore ?? 0.6;
-  const countryFilter = params.country?.trim().toLowerCase();
-
-  const pool = filterByLicensePolicy(
-    Array.from(entityCache.values()),
-    params.includeNonCommercial
-  );
-  const byId = new Map(pool.map((e) => [e.entityId, e]));
-  const hits: EntityScreeningHit[] = [];
-
-  for (const ent of pool) {
-    if (countryFilter && ent.countryCode?.toLowerCase() !== countryFilter) continue;
-    if (params.entityKind && ent.entityKind !== params.entityKind) continue;
-
-    const candidates = [ent.canonicalName, ...ent.aliases];
-    let bestScore = 0;
-    let matchedName = ent.canonicalName;
-    for (const c of candidates) {
-      const cTokens = normalizeEntityTokens(c).split(" ").filter(Boolean);
-      const score = tokenSimilarity(qTokens, cTokens);
-      if (score > bestScore) {
-        bestScore = score;
-        matchedName = c;
-      }
-    }
-    if (bestScore < minScore) continue;
-
-    const parent = ent.parentEntityId ? byId.get(ent.parentEntityId) : undefined;
-    const inherited = Boolean(parent && (ent.ownershipStakePct ?? 0) >= 50);
-    hits.push({
-      entityId: ent.entityId,
-      matchedName,
-      canonicalName: ent.canonicalName,
-      matchScore: bestScore,
-      countryCode: ent.countryCode,
-      entityKind: ent.entityKind,
-      effectiveProgram: inherited && parent ? parent.listProgram : ent.listProgram,
-      effectiveRestriction: inherited && parent ? parent.restrictionEffect : ent.restrictionEffect,
-      inheritedViaOwnershipContagion: inherited,
-      parentEntityName: parent?.canonicalName ?? null,
-      sourceUrl: ent.sourceUrl,
-      licenseTier: ent.licenseTier,
-    });
-  }
-
-  return hits.sort((a, b) => b.matchScore - a.matchScore);
+}): Array<EntityScreeningHit & { verdict: EntityMatchVerdict }> {
+  return screenEntityPool({
+    name: params.name,
+    country: params.country,
+    entityKind: params.entityKind,
+    lei: params.lei,
+    minScore: params.minScore ?? 0.75,
+    includeNonCommercial: params.includeNonCommercial,
+    pool: Array.from(entityCache.values()),
+    idfWeights: cachedIdfWeights,
+  });
 }
 
 export function queryCorridorPulseRollup(params: {
   target: string;
   windowDays?: 7 | 30;
+  asOfDate?: string;
   includeNonCommercial?: boolean;
 }): CorridorPulseRollup {
   const targetId = params.target.trim().toLowerCase();
   const windowDays: 7 | 30 = params.windowDays === 7 ? 7 : 30;
+  const asOfAnchor = (params.asOfDate ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const asOfEndMs = Date.parse(`${asOfAnchor}T23:59:59.999Z`);
+  const asOfStartMs = Date.parse(`${asOfAnchor}T00:00:00.000Z`);
+  const windowStartMs = asOfEndMs - windowDays * 86_400_000;
+
   const pool = filterByLicensePolicy(
     Array.from(eventCache.values()),
     params.includeNonCommercial
   );
 
-  const matching = pool.filter(
-    (ev) =>
+  const matching = pool.filter((ev) => {
+    const matchesTarget =
       ev.corridorId?.toLowerCase() === targetId ||
-      ev.jurisdictionId?.toLowerCase() === targetId
-  );
+      ev.jurisdictionId?.toLowerCase() === targetId;
+    if (!matchesTarget) return false;
+    const occurredMs = Date.parse(ev.occurredAt);
+    if (!Number.isFinite(occurredMs)) return false;
+    const inRollingWindow = occurredMs >= windowStartMs && occurredMs <= asOfEndMs;
+    const expiresMs = ev.expiresAt ? Date.parse(ev.expiresAt) : Number.NaN;
+    const activeAdvisory =
+      Number.isFinite(expiresMs) && occurredMs <= asOfEndMs && expiresMs >= asOfStartMs;
+    return inRollingWindow || activeAdvisory;
+  });
   const verified = matching.filter((ev) => ev.verifiedTier !== "media_signal");
   const media = matching.filter((ev) => ev.verifiedTier === "media_signal");
   const transitDeltas = matching
     .map((ev) => ev.transitDeltaPct)
     .filter((v): v is number => typeof v === "number");
+  const provenanceSources = matching
+    .filter((ev) => Boolean(ev.sourceUrl))
+    .map((ev) => ({
+      eventId: ev.eventId,
+      title: `${ev.actorPrimary ?? ev.provider}: ${ev.eventCategory.replace(/_/g, " ")}`,
+      url: ev.sourceUrl as string,
+      provider: ev.provider,
+      occurredAt: ev.occurredAt,
+      licenseTier: ev.licenseTier,
+    }));
 
   return {
     targetId,
@@ -816,7 +952,23 @@ export function queryCorridorPulseRollup(params: {
       ? "non_commercial"
       : "public_domain",
     lastEventAt: matching.map((e) => e.occurredAt).sort().at(-1) ?? null,
+    provenanceSources,
   };
+}
+
+export function getCorridorEventsForTarget(
+  target: string,
+  includeNonCommercial = process.env.ENABLE_NC_RESEARCH_FEEDS === "true"
+): SilverGeopoliticalEvent[] {
+  const targetId = target.trim().toLowerCase();
+  return filterByLicensePolicy(
+    Array.from(eventCache.values()),
+    includeNonCommercial
+  ).filter(
+    (ev) =>
+      ev.corridorId?.toLowerCase() === targetId ||
+      ev.jurisdictionId?.toLowerCase() === targetId
+  );
 }
 
 function officialUrl(host: string, path: string): string {
@@ -846,171 +998,363 @@ function initBaselineEltCaches(): void {
     { eventId: "imf-portwatch-panama-nc", provider: "imf_portwatch", occurredAt: "2026-01-11T00:00:00.000Z", jurisdictionId: null, corridorId: "panama_canal", actorPrimary: "Panama Canal Authority", actorTarget: "Neopanamax Vessel Transits", eventCategory: "chokepoint_congestion", verifiedTier: "verified_incident", severityScore: 5.5, toneScore: null, transitDeltaPct: -14.2, licenseTier: "non_commercial", attributionText: "IMF PortWatch (Non-Commercial R&D)", sourceUrl: officialUrl("portwatch.imf.org", "/"), ingestedAt: BASELINE_INGESTED_AT },
   ]);
 }
-initBaselineEltCaches();
-
-export async function syncTariffsFromOfficialApis(hs6Codes = ["850760", "847950", "871160"]): Promise<{ synced: number }> {
-  let synced = 0;
-  const nowIso = new Date().toISOString();
-  for (const hs6 of hs6Codes) {
-    try {
-      const url = officialUrl("hts.usitc.gov", `/reststop/search?keyword=${encodeURIComponent(hs6)}`);
-      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
-      if (!res.ok) continue;
-      const rows = (await res.json()) as Array<{ htsno?: string; general?: string; description?: string }>;
-      const hit = rows.find((r) => typeof r.htsno === "string" && r.htsno.replace(/\./g, "").startsWith(hs6));
-      if (!hit?.htsno) continue;
-      const pctMatch = String(hit.general ?? "").match(/(\d+(?:\.\d+)?)\s*%/);
-      const ratePct = /free/i.test(String(hit.general ?? "")) ? 0 : pctMatch ? Number(pctMatch[1]) : null;
-      if (ratePct === null) continue;
-      const row: SilverTariffRate = {
-        tariffId: `usitc-${hs6}-cn-us-mfn`,
-        hs6Code: hs6,
-        hs10Code: hit.htsno,
-        originId: "cn",
-        destinationId: "us",
-        dutyLayer: "MFN_BASE",
-        ratePct,
-        ftaProgram: null,
-        rvcThresholdPct: null,
-        substantialTransformationRequired: false,
-        legalCitation: `USITC HTSUS ${hit.htsno} (${String(hit.description ?? "").slice(0, 80)})`,
-        sourceUrl: officialUrl("hts.usitc.gov", `/?query=${encodeURIComponent(hit.htsno)}`),
-        licenseTier: "public_domain",
-        attributionText: "USITC HTS REST API (Public Domain)",
-        validFrom: nowIso.slice(0, 10),
-        validTo: null,
-        ingestedAt: nowIso,
-      };
-      upsertTariffCache([row]);
-      const batch = projectTariffRuleToGraph(row);
-      if (batch.nodes.length > 0 || batch.edges.length > 0) {
-        await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
-      }
-      synced += 1;
-    } catch {
-      // Non-fatal: baseline cache stays active
-    }
-  }
-  return { synced };
+export function initTestBaselineEltCaches(): void {
+  initBaselineEltCaches();
 }
 
-export async function syncSanctionsFromOfficialLists(queries = ["Huawei", "SMIC", "DJI"]): Promise<{ synced: number }> {
+if (process.env.NODE_ENV === "test") {
+  initBaselineEltCaches();
+}
+
+async function persistGraphBatchesAndApply<T>(
+  items: T[],
+  projectFn: (item: T) => ReturnType<typeof projectTariffRuleToGraph>,
+  onBatchSuccess: (batchItems: T[]) => void,
+  batchSize = 200
+): Promise<number> {
   let synced = 0;
-  const nowIso = new Date().toISOString();
-  for (const q of queries) {
-    try {
-      const url = officialUrl("data.trade.gov", `/consolidated_screening_list/v1/search?q=${encodeURIComponent(q)}&size=10`);
-      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
+  for (let i = 0; i < items.length; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    const nodes: ReturnType<typeof projectTariffRuleToGraph>["nodes"] = [];
+    const edges: ReturnType<typeof projectTariffRuleToGraph>["edges"] = [];
+    const seenNodeKeys = new Set<string>();
+    for (const item of slice) {
+      const projected = projectFn(item);
+      for (const n of projected.nodes) {
+        const k = `${n.type}:${n.key}`;
+        if (!seenNodeKeys.has(k)) {
+          seenNodeKeys.add(k);
+          nodes.push(n);
+        }
+      }
+      edges.push(...projected.edges);
+    }
+    if (nodes.length > 0 || edges.length > 0) {
+      const res = await octoClient.upsertGraph(nodes, edges, "default");
       if (!res.ok) continue;
-      const body = (await res.json()) as { results?: Array<Record<string, unknown>> };
-      for (const item of (body.results ?? []).slice(0, 5)) {
-        const name = String(item.name ?? "").trim();
-        if (!name) continue;
-        const entity: SilverSanctionedEntity = {
-          entityId: `csl-${String(item.id ?? computeContentHash(name).slice(0, 12))}`,
-          canonicalName: name,
-          normalizedTokens: normalizeEntityTokens(name),
-          aliases: Array.isArray(item.alt_names) ? (item.alt_names as string[]).slice(0, 8) : [],
-          entityKind: String(item.type ?? "").toLowerCase().includes("individual") ? "person" : "company",
-          countryCode: Array.isArray(item.addresses) && (item.addresses as Array<{ country?: string }>)[0]?.country
-            ? String((item.addresses as Array<{ country?: string }>)[0].country).toLowerCase()
-            : null,
-          listProgram: String(item.source ?? "").toUpperCase().includes("SDN") ? "OFAC_SDN" : "BIS_ENTITY_LIST",
-          restrictionEffect: "license_presumption_denial",
-          parentEntityId: null,
-          ownershipStakePct: null,
-          sourceUrl: String(item.source_information_url ?? officialUrl("www.trade.gov", "/consolidated-screening-list")),
+    }
+    onBatchSuccess(slice);
+    synced += slice.length;
+  }
+  return synced;
+}
+
+export async function syncTariffsFromOfficialApis(
+  hs6Codes?: string[],
+  observations?: Observation[]
+): Promise<{ synced: number }> {
+  // Explicit targeted query path (preserves deterministic per-HS6 behavior and tests)
+  if (Array.isArray(hs6Codes)) {
+    let synced = 0;
+    const nowIso = new Date().toISOString();
+    const overlays = buildChapter99OverlayIndex([], [], nowIso);
+    for (const hs6 of hs6Codes) {
+      try {
+        const url = officialUrl("hts.usitc.gov", `/reststop/search?keyword=${encodeURIComponent(hs6)}`);
+        const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
+        if (!res.ok) continue;
+        const rows = (await res.json()) as Array<{ htsno?: string; general?: string; description?: string }>;
+        if (!Array.isArray(rows)) continue;
+        observations?.push({ record_id: `usitc-${hs6}`, source_kind: "tariff", source_url: url, jurisdiction: "us", payload: JSON.stringify(rows) });
+        const hit = rows.find((r) => typeof r.htsno === "string" && r.htsno.replace(/\./g, "").startsWith(hs6));
+        if (!hit?.htsno) continue;
+        const pctMatch = String(hit.general ?? "").match(/(\d+(?:\.\d+)?)\s*%/);
+        const ratePct = /free/i.test(String(hit.general ?? "")) ? 0 : pctMatch ? Number(pctMatch[1]) : null;
+        if (ratePct === null) continue;
+        const baseRow: SilverTariffRate = {
+          tariffId: `usitc-${hs6}-cn-us-mfn`,
+          hs6Code: hs6,
+          hs10Code: hit.htsno,
+          originId: "cn",
+          destinationId: "us",
+          dutyLayer: "MFN_BASE",
+          ratePct,
+          ftaProgram: null,
+          rvcThresholdPct: null,
+          substantialTransformationRequired: false,
+          legalCitation: `USITC HTSUS ${hit.htsno} (${String(hit.description ?? "").slice(0, 80)})`,
+          sourceUrl: officialUrl("hts.usitc.gov", `/?query=${encodeURIComponent(hit.htsno)}`),
           licenseTier: "public_domain",
-          attributionText: "Trade.gov Consolidated Screening List (Public Domain)",
+          attributionText: "USITC HTS REST API (Public Domain)",
           validFrom: nowIso.slice(0, 10),
           validTo: null,
           ingestedAt: nowIso,
         };
-        upsertEntityCache([entity]);
-        const batch = projectSanctionedEntityToGraph(entity);
+        const withOverlays = applyChapter99OverlaysToTariffs([baseRow], overlays, nowIso);
+        const batch = projectTariffRuleToGraph(baseRow);
         if (batch.nodes.length > 0 || batch.edges.length > 0) {
-          await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
+          if (!(await octoClient.upsertGraph(batch.nodes, batch.edges, "default")).ok) continue;
         }
+        upsertTariffCache(withOverlays);
         synced += 1;
+      } catch {
+        // Non-fatal: baseline cache stays active
       }
-    } catch {
-      // Non-fatal
     }
+    return { synced };
   }
-  return { synced };
+
+  // Bulk Bronze -> Silver -> Gold USITC + Chapter 99 + UK Trade Tariff v2 ingestion
+  const [usitcRes, ukRes] = await Promise.all([
+    fetchUsitcFullSchedule(),
+    fetchUkTradeTariffV2(),
+  ]);
+
+  if (usitcRes.usitcManifest) setDatasetManifest(usitcRes.usitcManifest);
+  if (usitcRes.ch99Manifest) setDatasetManifest(usitcRes.ch99Manifest);
+  if (usitcRes.ch99Overlays.length > 0) setChapter99Overlays(usitcRes.ch99Overlays);
+  if (ukRes.manifest) setDatasetManifest(ukRes.manifest);
+
+  const allTariffs = [...usitcRes.tariffRows, ...ukRes.tariffRows];
+  if (observations && allTariffs.length > 0) {
+    observations.push({
+      record_id: `tariffs-bulk-summary-${Date.now()}`,
+      source_kind: "tariff",
+      source_url: officialUrl("hts.usitc.gov", "/reststop/exportList?format=JSON&from=0101&to=9999&styles=false"),
+      jurisdiction: "us,uk",
+      payload: JSON.stringify({
+        usitcRows: usitcRes.tariffRows.length,
+        ch99Overlays: usitcRes.ch99Overlays.length,
+        ukV2Rows: ukRes.tariffRows.length,
+      }),
+    });
+  }
+
+  if (allTariffs.length > 0) {
+    upsertTariffCache(allTariffs);
+  }
+  const causalSubset = allTariffs
+    .filter((r) => r.dutyLayer !== "MFN_BASE" || r.destinationId === "uk")
+    .slice(0, 120);
+  await persistGraphBatchesAndApply(
+    causalSubset,
+    projectTariffRuleToGraph,
+    () => {},
+    60
+  );
+  return { synced: allTariffs.length };
 }
 
-export async function syncCorridorPulse(): Promise<{ synced: number }> {
-  let synced = 0;
+export async function syncSanctionsFromOfficialLists(
+  queries?: string[],
+  observations?: Observation[]
+): Promise<{ synced: number }> {
+  if (Array.isArray(queries)) {
+    let synced = 0;
+    const nowIso = new Date().toISOString();
+    for (const q of queries) {
+      try {
+        const url = officialUrl("data.trade.gov", `/consolidated_screening_list/v1/search?q=${encodeURIComponent(q)}&size=10`);
+        const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT, Accept: "application/json" } });
+        if (!res.ok) continue;
+        const body = (await res.json()) as { results?: Array<Record<string, unknown>> };
+        if (!Array.isArray(body.results)) continue;
+        observations?.push({ record_id: `csl-${q}`, source_kind: "sanctions", source_url: url, jurisdiction: "us", payload: JSON.stringify(body) });
+        for (const item of body.results.slice(0, 5)) {
+          const name = String(item.name ?? "").trim();
+          if (!name) continue;
+          const entity: SilverSanctionedEntity = {
+            entityId: `csl-${String(item.id ?? computeContentHash(name).slice(0, 12))}`,
+            canonicalName: name,
+            normalizedTokens: normalizeEntityTokens(name),
+            aliases: Array.isArray(item.alt_names) ? (item.alt_names as string[]).slice(0, 8) : [],
+            entityKind: String(item.type ?? "").toLowerCase().includes("individual") ? "person" : "company",
+            countryCode: Array.isArray(item.addresses) && (item.addresses as Array<{ country?: string }>)[0]?.country
+              ? String((item.addresses as Array<{ country?: string }>)[0].country).toLowerCase()
+              : null,
+            listProgram: String(item.source ?? "").toUpperCase().includes("SDN") ? "OFAC_SDN" : "BIS_ENTITY_LIST",
+            restrictionEffect: "license_presumption_denial",
+            parentEntityId: null,
+            ownershipStakePct: null,
+            sourceUrl: String(item.source_information_url ?? officialUrl("www.trade.gov", "/consolidated-screening-list")),
+            licenseTier: "public_domain",
+            attributionText: "Trade.gov Consolidated Screening List (Public Domain)",
+            validFrom: nowIso.slice(0, 10),
+            validTo: null,
+            ingestedAt: nowIso,
+          };
+          const batch = projectSanctionedEntityToGraph(entity);
+          if (batch.nodes.length > 0 || batch.edges.length > 0) {
+            if (!(await octoClient.upsertGraph(batch.nodes, batch.edges, "default")).ok) continue;
+          }
+          upsertEntityCache([entity]);
+          synced += 1;
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+    return { synced };
+  }
+
+  const bulk = await syncAllSanctionsFeeds();
+  for (const manifest of bulk.manifests) {
+    setDatasetManifest(manifest);
+  }
+  if (observations && bulk.entities.length > 0) {
+    observations.push({
+      record_id: `sanctions-bulk-summary-${Date.now()}`,
+      source_kind: "sanctions",
+      source_url: officialUrl("www.trade.gov", "/consolidated-screening-list"),
+      jurisdiction: "us,eu,uk",
+      payload: JSON.stringify(
+        bulk.results.map((r) => ({
+          dataset: r.dataset,
+          count: r.entities.length,
+          skippedUnchanged: r.skippedUnchanged,
+          error: r.error ?? null,
+        }))
+      ),
+    });
+  }
+
+  if (bulk.entities.length > 0) {
+    upsertEntityCache(bulk.entities);
+  }
+  const causalAnchors = bulk.entities
+    .filter((e) => Boolean(e.parentEntityId || e.lei || e.listProgram === "DHS_UFLPA"))
+    .slice(0, 100);
+  await persistGraphBatchesAndApply(
+    causalAnchors,
+    projectSanctionedEntityToGraph,
+    () => {},
+    50
+  );
+  return { synced: bulk.entities.length };
+}
+
+export async function syncCorridorPulse(observations?: Observation[]): Promise<{ synced: number }> {
+  const [maradRes, portWatchRes] = await Promise.all([
+    fetchMaradMsciAdvisories(),
+    fetchImfPortWatchChokepoints(),
+  ]);
+
+  if (maradRes.manifest) setDatasetManifest(maradRes.manifest);
+  if (portWatchRes.manifest) setDatasetManifest(portWatchRes.manifest);
+
+  const collectedEvents: SilverGeopoliticalEvent[] = [
+    ...maradRes.events,
+    ...portWatchRes.events,
+  ];
+
+  // Secondary media signal via GDELT 2.0 90-day timelinevol with circuit-breaker
   const nowIso = new Date().toISOString();
   const lanes: Array<{ corridorId: CorridorId; query: string }> = [
-    { corridorId: "red_sea_suez", query: "Red Sea shipping OR Suez Canal disruption" },
-    { corridorId: "taiwan_strait", query: "Taiwan Strait shipping maritime" },
-    { corridorId: "panama_canal", query: "Panama Canal transit restrictions" },
+    { corridorId: "red_sea_suez", query: "Red Sea shipping" },
+    { corridorId: "taiwan_strait", query: "Taiwan Strait shipping" },
+    { corridorId: "panama_canal", query: "Panama Canal shipping" },
   ];
   for (const lane of lanes) {
     try {
-      const url = officialUrl("api.gdeltproject.org", `/api/v2/doc/doc?query=${encodeURIComponent(lane.query)}&mode=ArtList&maxrecords=3&format=json`);
-      const res = await fetch(url, { headers: { "User-Agent": POLITE_BOT_USER_AGENT } });
+      const url = officialUrl(
+        "api.gdeltproject.org",
+        `/api/v2/doc/doc?query=${encodeURIComponent(lane.query)}&mode=timelinevol&timespan=90d&format=json`
+      );
+      const res = await fetch(url, { headers: { "User-Agent": POLITE_UA_FALLBACK } });
       if (!res.ok) continue;
-      const body = (await res.json()) as { articles?: Array<{ url?: string; title?: string; seendate?: string }> };
-      const count = body.articles?.length ?? 0;
-      if (count === 0) continue;
-      const ev: SilverGeopoliticalEvent = {
-        eventId: `gdelt-${lane.corridorId}-${nowIso.slice(0, 10)}`,
+      const body = (await res.json()) as {
+        timeline?: Array<{ data?: Array<{ date?: string; value?: number }> }>;
+      };
+      const series = body.timeline?.[0]?.data ?? [];
+      if (series.length < 14) continue;
+      const baseline = series.slice(0, -7).map((p) => Number(p.value ?? 0));
+      const recent = series.slice(-7).map((p) => Number(p.value ?? 0));
+      const muBase = baseline.reduce((a, b) => a + b, 0) / baseline.length;
+      const variance =
+        baseline.reduce((a, v) => a + (v - muBase) ** 2, 0) / Math.max(1, baseline.length - 1);
+      const sigma = Math.sqrt(variance);
+      const muRecent = recent.reduce((a, b) => a + b, 0) / recent.length;
+      const zVol = (muRecent - muBase) / Math.max(sigma, 0.05);
+      const severityScore = Number(Math.max(1.0, Math.min(9.0, 4.0 + zVol * 1.25)).toFixed(2));
+
+      collectedEvents.push({
+        eventId: `gdelt-zscore-${lane.corridorId}-${nowIso.slice(0, 10)}`,
         provider: "gdelt_v2",
         occurredAt: nowIso,
         jurisdictionId: lane.corridorId === "taiwan_strait" ? "tw" : null,
         corridorId: lane.corridorId,
-        actorPrimary: "GDELT 2.0 Global Media Signal",
+        actorPrimary: "GDELT 2.0 90d Baseline Z-Score",
         actorTarget: lane.corridorId,
         eventCategory: "chokepoint_congestion",
         verifiedTier: "media_signal",
-        severityScore: Math.min(7.5, 4.0 + count),
-        toneScore: -3.0,
+        severityScore,
+        toneScore: null,
         transitDeltaPct: null,
         licenseTier: "open_attribution",
         attributionText: "GDELT Project 2.0 (Open Attribution)",
-        sourceUrl: body.articles?.[0]?.url ?? null,
+        sourceUrl: url,
         ingestedAt: nowIso,
-      };
-      upsertEventCache([ev]);
-      const batch = projectCorridorEventToGraph(ev);
-      if (batch.nodes.length > 0 || batch.edges.length > 0) {
-        await octoClient.upsertGraph(batch.nodes, batch.edges, "default").catch(() => {});
-      }
-      synced += 1;
+      });
     } catch {
-      // Non-fatal
+      // Circuit breaker: preserve official advisories + PortWatch without fabricating scores
     }
   }
+
+  if (observations && collectedEvents.length > 0) {
+    observations.push({
+      record_id: `corridors-summary-${Date.now()}`,
+      source_kind: "corridor",
+      source_url: officialUrl("www.maritime.dot.gov", "/msci-advisories"),
+      jurisdiction: "global",
+      payload: JSON.stringify({
+        maradCount: maradRes.events.length,
+        portwatchCount: portWatchRes.events.length,
+        portwatchDisabledByLicense: portWatchRes.disabledByLicensePolicy,
+        totalEvents: collectedEvents.length,
+      }),
+    });
+  }
+
+  const synced = await persistGraphBatchesAndApply(
+    collectedEvents,
+    projectCorridorEventToGraph,
+    (batch) => upsertEventCache(batch),
+    100
+  );
   return { synced };
 }
+
+const POLITE_UA_FALLBACK = POLITE_BOT_USER_AGENT;
 
 export async function runFullEltCycle(): Promise<{
   startedAt: string;
   completedAt: string;
   duckLakeInitialized: boolean;
+  duckLakeSnapshot: Awaited<ReturnType<typeof publishObservations>> | null;
+  duckLakeError: string | null;
   tariffsSynced: number;
   sanctionsSynced: number;
   corridorsSynced: number;
+  statutesSynced: number;
   prefetchIngested: number;
 }> {
   const startedAt = new Date().toISOString();
-  const dlInit = await octoClient.initDuckLakeSchemas().catch(() => ({ ok: false }));
-  const [tariffs, sanctions, corridors, prefetch] = await Promise.all([
-    syncTariffsFromOfficialApis(),
-    syncSanctionsFromOfficialLists(),
-    syncCorridorPulse(),
-    runPrefetchPipeline().catch(() => ({ results: [] as PrefetchItemResult[] })),
+  // Only archive what was actually fetched this cycle. Never export the in-memory baseline.
+  const observations: Observation[] = [];
+  const [tariffs, sanctions, corridors, statutes, prefetch] = await Promise.all([
+    syncTariffsFromOfficialApis(undefined, observations),
+    syncSanctionsFromOfficialLists(undefined, observations),
+    syncCorridorPulse(observations),
+    syncStructuredStatutes().catch(() => ({ quorumIngested: 0 })),
+    runPrefetchPipeline(undefined, { observations }).catch(() => ({ results: [] as PrefetchItemResult[] })),
   ]);
+  let duckLakeSnapshot = null;
+  let duckLakeError = null;
+  try {
+    duckLakeSnapshot = await publishObservations(octoClient, "grc-feed-observations", observations);
+  } catch (error) {
+    duckLakeError = error instanceof Error ? error.message : "Snapshot verification failed";
+  }
   return {
     startedAt,
     completedAt: new Date().toISOString(),
-    duckLakeInitialized: dlInit.ok,
+    duckLakeInitialized: duckLakeSnapshot !== null,
+    duckLakeSnapshot,
+    duckLakeError,
     tariffsSynced: tariffs.synced,
     sanctionsSynced: sanctions.synced,
     corridorsSynced: corridors.synced,
+    statutesSynced: statutes.quorumIngested,
     prefetchIngested: prefetch.results.filter((r) => r.status === "ingested").length,
   };
 }

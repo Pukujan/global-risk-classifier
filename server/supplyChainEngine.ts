@@ -1,4 +1,6 @@
 import type { ProductSpec, RouteStop } from "./types.js";
+import { queryEffectiveLaneTariffs } from "./prefetchPipeline.js";
+import type { EffectiveLaneTariff } from "./dataModel.js";
 
 export type HoloPartShape = "plate" | "box" | "cylinder" | "ring" | "core" | "frame";
 
@@ -30,11 +32,14 @@ export function parseSolids(input: unknown): PartSolid[] {
   });
 }
 
+export type TariffSourceTag = "verified_official" | "inferred_estimate";
+
 export interface ComponentOriginItem {
   family?: PartFamily;
   solids?: PartSolid[];
   id: string;
   component: string;
+  hs6Code?: string;
   shape: HoloPartShape;
   shareNote: string;
   whereToSource: string;
@@ -44,6 +49,9 @@ export interface ComponentOriginItem {
   alternateOriginName: string;
   primaryTariffPct: number;
   alternateTariffPct: number;
+  primaryTariffSource?: TariffSourceTag;
+  alternateTariffSource?: TariffSourceTag;
+  tariffCitation?: string;
   primaryTransitDays: number;
   alternateTransitDays: number;
   primaryCostTier: string;
@@ -52,6 +60,71 @@ export interface ComponentOriginItem {
   tariffNote: string;
   logisticsNote: string;
   rawMaterials: RawMaterialItem[];
+}
+
+export function resolveComponentTariffWithOfficialCrossCheck(params: {
+  hs6Code?: string;
+  originId: string;
+  destinationId: string;
+  estimatedPct: number;
+  queryTariffsFn?: typeof queryEffectiveLaneTariffs;
+}): { ratePct: number; source: TariffSourceTag; citation?: string } {
+  const hsDigits = (params.hs6Code ?? "").replace(/\D/g, "").slice(0, 6);
+  const queryFn = params.queryTariffsFn ?? queryEffectiveLaneTariffs;
+  if (hsDigits.length === 6) {
+    const lanes: EffectiveLaneTariff[] = queryFn({
+      hs6Code: hsDigits,
+      originId: params.originId,
+      destinationId: params.destinationId,
+    });
+    const lane = lanes[0];
+    if (lane) {
+      const ratePct =
+        lane.bestFtaPct !== null && lane.bestFtaPct < lane.stackedNonFtaPct
+          ? lane.bestFtaPct
+          : lane.stackedNonFtaPct;
+      const citation =
+        lane.bestFtaPct !== null && lane.bestFtaPct < lane.stackedNonFtaPct
+          ? `${lane.ftaProgram ?? "FTA"} (${ratePct}%)`
+          : lane.breakdown.map((b) => b.legalCitation).join(" + ") || undefined;
+      return { ratePct: Math.round(ratePct * 10) / 10, source: "verified_official", citation };
+    }
+  }
+  return { ratePct: params.estimatedPct, source: "inferred_estimate" };
+}
+
+export function enrichComponentsWithOfficialTariffs(
+  components: ComponentOriginItem[],
+  destinationId: string,
+  queryTariffsFn?: typeof queryEffectiveLaneTariffs
+): ComponentOriginItem[] {
+  return components.map((comp) => {
+    const primaryResolved = resolveComponentTariffWithOfficialCrossCheck({
+      hs6Code: comp.hs6Code,
+      originId: comp.primaryOriginId,
+      destinationId,
+      estimatedPct: comp.primaryTariffPct,
+      queryTariffsFn,
+    });
+    const alternateResolved = resolveComponentTariffWithOfficialCrossCheck({
+      hs6Code: comp.hs6Code,
+      originId: comp.alternateOriginId,
+      destinationId,
+      estimatedPct: comp.alternateTariffPct,
+      queryTariffsFn,
+    });
+    const citations = [primaryResolved.citation, alternateResolved.citation]
+      .filter((c): c is string => Boolean(c))
+      .join(" | ");
+    return {
+      ...comp,
+      primaryTariffPct: primaryResolved.ratePct,
+      alternateTariffPct: alternateResolved.ratePct,
+      primaryTariffSource: primaryResolved.source,
+      alternateTariffSource: alternateResolved.source,
+      tariffCitation: citations || comp.tariffCitation,
+    };
+  });
 }
 
 export interface AssemblyStepItem {
@@ -605,6 +678,7 @@ export async function analyzeSupplyChainDynamic(params: {
           solids: [{form:"box",size:[1,.2,.7],center:[0,0,0],finish:"steel"}],
           id: "part-1",
           component: "Part Name",
+          hs6Code: "850760",
           shape: "plate",
           shareNote: "Short role note",
           whereToSource: "City / Cluster (Country), Alternate City (Country)",
@@ -724,9 +798,32 @@ export async function analyzeSupplyChainDynamic(params: {
             : alternateOriginId === "mx"
             ? 6
             : 18;
+        const destinationId =
+          params.stops.find((s) => s.role === "sell")?.id ?? "us";
+        const hs6Digits =
+          typeof c.hs6Code === "string"
+            ? c.hs6Code.replace(/\D/g, "").slice(0, 6)
+            : "";
+        const hs6Code = hs6Digits.length === 6 ? hs6Digits : undefined;
+        const primaryCross = resolveComponentTariffWithOfficialCrossCheck({
+          hs6Code,
+          originId: primaryOriginId,
+          destinationId,
+          estimatedPct: primaryTariffPct,
+        });
+        const altCross = resolveComponentTariffWithOfficialCrossCheck({
+          hs6Code,
+          originId: alternateOriginId,
+          destinationId,
+          estimatedPct: alternateTariffPct,
+        });
+        const tariffCitation = [primaryCross.citation, altCross.citation]
+          .filter((x): x is string => Boolean(x))
+          .join(" | ") || undefined;
         return {
           id: String(c.id ?? `part-${idx + 1}`),
           component: typeof c.component === "string" ? c.component.trim() : "",
+          hs6Code,
           family: partFamilies.find(f => f === c.family),
           solids: parseSolids(c.solids),
           shape: shapes.has(shapeRaw) ? shapeRaw : "plate",
@@ -736,8 +833,11 @@ export async function analyzeSupplyChainDynamic(params: {
           primaryOriginName,
           alternateOriginId,
           alternateOriginName,
-          primaryTariffPct,
-          alternateTariffPct,
+          primaryTariffPct: primaryCross.ratePct,
+          alternateTariffPct: altCross.ratePct,
+          primaryTariffSource: primaryCross.source,
+          alternateTariffSource: altCross.source,
+          tariffCitation,
           primaryTransitDays,
           alternateTransitDays,
           primaryCostTier: String(c.primaryCostTier ?? "Primary hub pricing"),

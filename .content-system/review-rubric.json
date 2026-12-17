@@ -1,0 +1,12 @@
+{
+  "schema_version": "content-generation.review-rubric.v1",
+  "dimensions": [
+    {"id": "human_comprehension", "question": "Can a buyer or compliance reader immediately tell what blocks a product versus what is only pending or unverified?", "weight": 2},
+    {"id": "specificity", "question": "Does every claim cite concrete jurisdictions, effective dates, tariff layers, or official sources?", "weight": 2},
+    {"id": "claim_safety", "question": "Are missing datasets, unreviewed leads, and statistical forecasts clearly separated from verified compliance facts?", "weight": 3},
+    {"id": "skimmability", "question": "Can a reader scan readiness, gaps, and next steps quickly?", "weight": 1},
+    {"id": "visual_clarity", "question": "Do 3D blueprints, maps, and lab panels keep the active product and route legible?", "weight": 2},
+    {"id": "responsive_fit", "question": "Does the workspace stay usable on both desktop and compact mobile screens?", "weight": 1}
+  ],
+  "decision_rule": "Accept only when claim_safety passes and no weighted dimension is below 3/5; human review can override model scores with a recorded reason."
+}

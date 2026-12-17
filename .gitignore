@@ -27,3 +27,4 @@ rust-backend/target/
 # Local demo video & visual-check captures
 demo/*.mp4
 docs/visual-checks/
+docs/visual-checks/octodb-backup-*

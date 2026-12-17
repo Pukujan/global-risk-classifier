@@ -8,6 +8,7 @@
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc --noEmit && vite build",
     "check:guards": "node --import tsx scripts/check-state-guards.ts",
+    "check:data": "tsx scripts/check-data-integrity.ts",
     "start": "NODE_ENV=production tsx server/index.ts",
     "seed": "tsx server/seedPipeline.ts",
     "prefetch": "tsx server/prefetchPipeline.ts",
@@ -16,7 +17,9 @@
     "test:ci": "vitest run --exclude tests/live-integration.test.ts",
     "test:metamorphic": "vitest run tests/metamorphic.test.ts",
     "test:holdout": "vitest run tests/holdout/holdout.test.ts",
-    "test:blueprints": "tsx scripts/blind-blueprints.ts"
+    "test:blueprints": "tsx scripts/blind-blueprints.ts",
+    "test:mutation": "tsx scripts/run-mutation-check.ts",
+    "benchmark": "tsx scripts/benchmark-pipeline.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.17",
@@ -42,6 +45,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "globe.gl": "^2.46.2",
+    "hyparquet-writer": "^0.18.9",
     "js-yaml": "^4.1.0",
     "lucide-react": "^0.469.0",
     "multer": "^2.5.0",

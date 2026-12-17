@@ -1,0 +1,52 @@
+{
+  "schema_version": "content-generation.project-brief.v2",
+  "project": "Global Risk Guide",
+  "audience": [
+    "hardware founders, importers, and e-commerce sellers checking whether a product and its parts can be sourced, shipped, and sold in target jurisdictions",
+    "compliance and sourcing teams tracking stacked tariffs, restricted-party ownership contagion, recalls, and corridor disruptions",
+    "engineers and AI agents consuming primary-source-cited regulatory and trade-lane data"
+  ],
+  "problem": "Hardware and cross-border product teams face fragmented tariffs, municipal and national safety laws, sanctions ownership rules, and shipping corridor disruptions. Naive AI tools confuse pending bills with active law, hide missing evidence behind false clearances, or fabricate generic parts when a product has not been cataloged.",
+  "solution": "Global Risk Guide pairs an interactive 3D globe, blueprint, supply-network, and spatial lab UI with a single OctoDB backbone (DuckLake Medallion Parquet tables, ArcadeDB causal graph, Qdrant structured RAG, and bitemporal epistemic ledger) and formally verified policy invariants.",
+  "mechanism": [
+    "strict three-tier frontend state ownership across TanStack Router, TanStack Query, and root XState v5 with zero fake starter or fallback data",
+    "hybrid ETL/ELT medallion pipeline storing raw official snapshots in Bronze, normalized tariffs/sanctions/GLEIF ownership/dated events/legal sections in Silver, and fast serving views in Gold",
+    "write-audit-publish quality gates and Quint state-machine invariants isolating unreviewed AI leads and pending bills from approved active rules",
+    "live verified-portal and TinyFish research fallback that streams bounded previews immediately while writing clean passages back asynchronously"
+  ],
+  "evidence": [
+    {
+      "claim": "Frontend state ownership and zero-fake-starter invariants are enforced by AST guardrails, Vitest state-graph tests, and Quint formal checks.",
+      "source": "scripts/check-state-guards.ts and formal/policy_lifecycle.qnt",
+      "status": "shipped",
+      "supports": "Running npm run check:guards and npm run test:ci verified all 93 source files pass the 5 existing AST rules and 19 test files (101 tests) pass.",
+      "limits": "Live OctoDB RAG reranking (L4) and full multi-country bulk feed ingestion are not yet completed and remain tracked in the phased build plan.",
+      "recorded_at": "2026-12-16T21:53:23Z",
+      "source_revision": {
+        "kind": "repository_artifact",
+        "reference": "AGENTS.md and scripts/check-state-guards.ts on main",
+        "repository": "Pukujan/global-risk-classifier",
+        "commit": "9768c7386b77462db769582538cd2d32e086b645",
+        "path": "scripts/check-state-guards.ts",
+        "locator": "Rules 1-5",
+        "uri": "https://github.com/Pukujan/global-risk-classifier/blob/9768c7386b77462db769582538cd2d32e086b645/scripts/check-state-guards.ts"
+      },
+      "cite_in_readme": false
+    }
+  ],
+  "boundaries": [
+    "Testing preview outputs require official source and reviewer verification before commercial reliance.",
+    "Non-commercial research feeds such as IMF PortWatch remain isolated behind ENABLE_NC_RESEARCH_FEEDS=true so default public mode stays commercial-clean.",
+    "No raw secrets or private workspace credentials belong in the repository or issue log."
+  ],
+  "terminology": {
+    "preferred": {
+      "Medallion": "Bronze raw snapshots, Silver normalized truth, Gold serving views",
+      "Research preview": "Sourced findings for an unreviewed market with null readiness score"
+    },
+    "avoid": [
+      "verified clear without full dataset manifest verification",
+      "silent fallback to e-bike or battery rules"
+    ]
+  }
+}

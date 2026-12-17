@@ -1,0 +1,14 @@
+{
+  "schema_version": "content-generation.asset-manifest.v1",
+  "system_version": "0.5.13",
+  "assets": [
+    {
+      "id": "research-lab-baseline-capture",
+      "path": "docs/visual-checks/Research-lab.png",
+      "role": "documentation",
+      "orientation": "wide",
+      "hash": "2e684964bd873a8eeca2eb41445a7c9642be6f22389dd96f77a9d3b980ef8710",
+      "status_note": "Existing local spatial research lab visual check screenshot"
+    }
+  ]
+}

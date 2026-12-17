@@ -85,7 +85,7 @@ All REST endpoints (`server/dataModel.ts`) return `ApiEnvelope<T>` with `apiVers
 
 ## 5. Complete Quantitative Measurement, Storage, Memory, R2 Operations & Latency Estimates
 
-All sizing estimates below are anchored to verified upstream dataset cardinalities, our live OctoDB baseline (`137,055` Qdrant chunks, `690` ArcadeDB vertices, `71` epistemic claims, `6` R2 objects), and Cloudflare R2's permanent Standard storage free tier (`10 GB-month` = `10,240 MB`, `1,000,000` Class A writes/mo, `10,000,000` Class B reads/mo, `\$0` egress).
+All sizing estimates below are anchored to verified upstream dataset cardinalities, our shared OctoDB instance baseline (`137,055` points across the shared multi-tenant `octo_chunks_v1` collection; `47` documents / `97` indexed chunks isolated to this `geopolicy-checker` workspace, `41` `LegalInstrument` + `22` `Jurisdiction` + `21` `CertificationStandard` ArcadeDB vertices, `73` epistemic claims, `6` R2 objects), and Cloudflare R2's permanent Standard storage free tier (`10 GB-month` = `10,240 MB`, `1,000,000` Class A writes/mo, `10,000,000` Class B reads/mo, `\$0` egress).
 
 ### 5.1 DuckLake Dataset Cardinality & ZSTD Parquet Storage Budget (Cloudflare R2)
 
@@ -128,7 +128,7 @@ A common failure mode with naive streaming into object storage is writing one ti
 Because DuckLake stores analytical Parquet tables on R2 while PostgreSQL, Qdrant, DuckDB, and ArcadeDB run inside the self-hosted OctoDB stack (`octodb.design-bakery.com`), VPS RAM and local NVMe SSD must be budgeted across all four engines:
 
 - **Qdrant Vector Index (`octo_chunks_v1`, `qwen3-embedding:0.6b` @ `1,024` dims):**
-  - *Existing workspace baseline:* `137,055` points.
+  - *Shared instance / workspace baseline:* `137,055` points across the shared multi-tenant `octo_chunks_v1` collection (`47` documents / `97` indexed chunks in this workspace).
   - *Added Year-1 corpus:* `25,000` full-text regulatory/enforcement documents (`<= 10,000` chars each) chunked via `paragraph-aware-v2` (`~4.0` chunks/doc) = `~100,000` new vector points -> **`~237,055` total points**.
   - *Raw Float32 vector math:* `237,055 × 1,024 dims × 4 bytes = 971.0 MB` raw vectors (`~1.32 GB` RAM with HNSW graph links `m=16` + payload indexes).
   - *With Qdrant `int8` Scalar Quantization (`always_ram: true`, originals `on_disk: true`):* Vector RAM drops `4x` to **`~385 MB` RAM** + **`1.65 GB` local SSD** with `< 0.5%` recall loss (especially because OctoDB runs cross-encoder reranking on the top candidates!).

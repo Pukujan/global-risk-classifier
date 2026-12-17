@@ -1,16 +1,8 @@
 /**
- * OctoDB DuckLake Medallion Schema (Bronze -> Silver -> Gold), ZSTD Parquet Compaction
- * & Bitemporal Query Templates
- *
- * Designed for OctoDB's built-in DuckDB v1.5.6 + PostgreSQL 16 catalog + Cloudflare R2 ("octo")
- * lakehouse. Enforces:
- *   1. `parquet_compression = 'zstd'` (~3.5x-8x compression; ~182 MB active Silver footprint).
- *   2. Bulk micro-batch inserts (never row-by-row R2 small-file bloat).
- *   3. Bitemporal `as_of_date` point-in-time accuracy (`valid_from`, `valid_to`, `ingested_at`).
- *   4. Strict authority isolation (`policy_owner` vs `ai_research`, `pending_bill` vs `active_law`).
- *   5. License-tier filtering (`ENABLE_NC_RESEARCH_FEEDS=true` vs commercial-clean public API).
+ * Reference SQL for a stand-alone DuckDB catalog. Do not execute these templates
+ * through Octo's workspace PostgreSQL endpoint. Production dataset registration
+ * and named DuckDB queries use the native API in riskAnalytics.ts.
  */
-
 export const DUCKLAKE_SCHEMA_VERSION = "2026.12.12-v1";
 
 export const DUCKLAKE_SCHEMA_DDL: readonly string[] = [

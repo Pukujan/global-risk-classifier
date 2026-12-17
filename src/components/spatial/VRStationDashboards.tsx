@@ -107,6 +107,11 @@ export interface VRLiveDashboardCallbacks {
   onFocusStation: (stationId: "globe" | "blueprint" | "multichain" | "graph" | "analytics" | "chat" | "projects") => void;
 }
 
+const STATION_FRAME =
+  "@container flex min-h-0 min-w-0 max-w-full flex-col overflow-y-auto rounded-xl border border-[#94C5E8]/15 bg-[#081522]/65 p-2 text-left text-[#EBF4FA] tabular-nums shadow-[inset_0_1px_0_#38BDF814,0_4px_14px_#0002] [overflow-wrap:anywhere] [&>div]:min-w-0";
+const STATION_BODY =
+  "grid min-h-24 min-w-0 flex-1 grid-cols-1 content-start overflow-y-auto pr-1 [scrollbar-width:thin] [&>*]:min-w-0";
+
 const ROLE_PILL: Record<RouteStopRole, { label: string; cls: string }> = {
   origin: {
     label: "Made",
@@ -236,23 +241,23 @@ export function DashboardHeader({
       onPointerCancel={() => {
         dragRef.current = null;
       }}
-      className={`flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#94C5E8]/16 shrink-0 select-none ${
+      className={`relative mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-2 select-none after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-linear-to-r after:from-[#38BDF8]/55 after:via-[#00F59B]/30 after:to-transparent ${
         onDragMove ? "touch-none cursor-grab active:cursor-grabbing" : ""
       }`}
     >
-      <div className={`inline-flex items-center gap-1.5 text-xs font-semibold min-w-0 ${accentCls}`}>
+      <div className={`inline-flex min-w-0 flex-1 items-center gap-1.5 text-[clamp(12px,3.6cqw,15px)] font-semibold leading-snug tabular-nums [&>svg]:shrink-0 ${accentCls}`}>
         {onDragMove && (
           <GripHorizontal size={12} className="text-[#7C8E9E] shrink-0 opacity-75" />
         )}
         {icon}
-        <span className="truncate">{title}</span>
+        <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={title}>{title}</span>
       </div>
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 rounded-full border border-[#94C5E8]/15 bg-[#0D1924]/85">
         {onFullScreen && <button type="button" aria-label={`Resize ${title}`} title="Expand or restore in lab" className="lab-resize p-2 rounded-full hover:bg-white/10" onClick={onFullScreen}><Maximize2 size={15}/></button>}
         {(headerExtra || onToggleAutoScroll) &&
         <details className="panel-actions relative" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}>
           <summary className="cursor-pointer list-none p-2 rounded-full hover:bg-white/10" aria-label="View actions"><MoreHorizontal size={17}/></summary>
-          <div className="absolute z-50 top-full right-0 grid gap-1 p-1.5 rounded-xl min-w-44 bg-[#101e2b] border border-white/10 shadow-2xl"
+          <div className="absolute z-50 top-full right-0 grid w-[min(12rem,75cqw)] grid-cols-1 gap-1 p-1.5 rounded-xl bg-[#0D1924] border border-[#38BDF8]/25 shadow-2xl [&_button]:min-w-0 [&_button]:!h-auto [&_button]:min-h-9"
             onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}>
             {headerExtra}
             {onToggleAutoScroll && <button type="button" aria-pressed={autoScroll} onClick={onToggleAutoScroll}>
@@ -330,7 +335,7 @@ export function VRGlobeDashboard({
           setSelectedStopId(hubId);
         }
       }}
-      className={`flex flex-col h-[460px] text-left rounded-[10px] transition-shadow ${
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[460px]"} transition-shadow ${
         dropActive ? "ring-2 ring-[#00F59B]" : ""
       }`}
     >
@@ -358,7 +363,7 @@ export function VRGlobeDashboard({
       <div
         ref={scrollRef}
         {...autoBind}
-        className="flex-1 overflow-y-auto pr-1 grid gap-2.5 content-start"
+        className={`${STATION_BODY} gap-2.5`}
       >
         <div className="grid gap-1.5">
           {data.routeStops.map((stop, idx) => {
@@ -369,10 +374,10 @@ export function VRGlobeDashboard({
             return (
               <div
                 key={`${stop.id}-${idx}`}
-                className={`rounded-[8px] border px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+                className={`rounded-[10px] border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
                   selected
                     ? "border-[#00F59B]/55 bg-[#00F59B]/10"
-                    : "border-[#94C5E8]/18 bg-[#04080B]/70 hover:border-[#38BDF8]/45"
+                    : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/45"
                 }`}
               >
                 <button
@@ -380,10 +385,10 @@ export function VRGlobeDashboard({
                   onClick={() => setSelectedStopId(stop.id)}
                   className="min-w-0 text-left flex-1 cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                  <div className="line-clamp-2 text-[clamp(12px,3.5cqw,14px)] font-semibold leading-snug text-[#EBF4FA]">
                     {shortName}
                   </div>
-                  <div className="font-mono-code text-[10px] text-[#90A8BC]">
+                  <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#90A8BC]">
                     {metrics?.totalRules ?? 0} rules · {metrics?.incidentsCount ?? 0} alerts
                   </div>
                 </button>
@@ -413,7 +418,7 @@ export function VRGlobeDashboard({
 
         {activeMetrics && (
           <div className="rounded-[9px] border border-[#38BDF8]/28 bg-[#081522]/85 p-2.5 grid gap-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#EBF4FA]">
                 {activeMetrics.name.split(",")[0]} rules
               </span>
@@ -440,7 +445,7 @@ export function VRGlobeDashboard({
               (activeMetrics.rules ?? []).slice(0, 4).map((r) => (
                 <div
                   key={r.id}
-                  className="rounded-[7px] border border-[#94C5E8]/14 bg-[#04080B]/70 px-2.5 py-1.5 grid gap-0.5"
+                  className="rounded-[7px] border border-[#94C5E8]/14 bg-[#0D1924]/75 px-2.5 py-1.5 grid gap-0.5"
                 >
                   <div className="text-[11px] font-semibold text-[#EBF4FA] leading-snug">
                     {r.title}
@@ -464,7 +469,7 @@ export function VRGlobeDashboard({
                 key={hub.id}
                 type="button"
                 onClick={() => callbacks.onAddHubWithRole(hub.id, "sell")}
-                className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/20 bg-[#04080B]/75 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer"
+                className="px-2 py-1 rounded-[6px] border border-[#94C5E8]/20 bg-[#0D1924]/85 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer"
               >
                 + {hub.name}
               </button>
@@ -534,7 +539,7 @@ export function VRBlueprintDashboard({
           setExpandedPart(targetPart);
         }
       }}
-      className={`flex flex-col ${fillHeight ? "h-full" : "h-[465px]"} text-left`}
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[465px]"}`}
     >
       <DashboardHeader
         icon={<Box size={14} />}
@@ -562,14 +567,14 @@ export function VRBlueprintDashboard({
         />
       </div>
 
-      <div className="flex items-center gap-1.5 pb-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-1.5 pb-2 shrink-0">
         <button
           type="button"
           onClick={() => setTab("parts")}
           className={`flex-1 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer ${
             tab === "parts"
               ? "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B]"
-              : "border-[#94C5E8]/18 bg-[#04080B]/70 text-[#90A8BC]"
+              : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#90A8BC]"
           }`}
         >
           Parts ({components.length})
@@ -580,7 +585,7 @@ export function VRBlueprintDashboard({
           className={`flex-1 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer ${
             tab === "assembly"
               ? "border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B]"
-              : "border-[#94C5E8]/18 bg-[#04080B]/70 text-[#90A8BC]"
+              : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#90A8BC]"
           }`}
         >
           Assembly ({steps.length})
@@ -590,10 +595,10 @@ export function VRBlueprintDashboard({
       <div
         ref={scrollRef}
         {...autoBind}
-        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+        className={`${STATION_BODY} gap-2`}
       >
         {!data.hasProduct ? (
-          <div className="rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B]/75 px-3 py-5 text-center grid gap-2 justify-items-center">
+          <div className="rounded-[9px] border border-[#94C5E8]/22 bg-[#0D1924]/85 px-3 py-5 text-center grid gap-2 justify-items-center">
             <span className="text-xs text-[#90A8BC]">
               Ask Research Chat about any product to populate live parts and assembly steps.
             </span>
@@ -606,7 +611,7 @@ export function VRBlueprintDashboard({
             </button>
           </div>
         ) : data.supplyChainLoading && components.length === 0 ? (
-          <div className="rounded-[9px] border border-[#38BDF8]/24 bg-[#04080B]/75 p-3 grid gap-2">
+          <div className="rounded-[9px] border border-[#38BDF8]/24 bg-[#0D1924]/85 p-3 grid gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-[#7DD3FC]">
               <span className="h-2 w-2 rounded-full bg-[#00F59B] animate-ping" />
               <span>
@@ -623,7 +628,7 @@ export function VRBlueprintDashboard({
               const isOpen = expandedPart === comp.id;
               const tariff = ov ? ov.tariffPct : comp.primaryTariffPct;
               const originLabel = ov ? ov.hubName : comp.primaryOriginName;
-              const transit = ov ? ov.transitDays : comp.primaryTransitDays ?? 22;
+              const transit = ov ? ov.transitDays : comp.primaryTransitDays;
 
               return (
                 <div
@@ -653,8 +658,8 @@ export function VRBlueprintDashboard({
                     dropPartId === comp.id
                       ? "border-[#00F59B] bg-[#00F59B]/16 ring-1 ring-[#00F59B]"
                       : isOpen
-                      ? "border-[#00F59B]/55 bg-[#081A24]"
-                      : "border-[#94C5E8]/18 bg-[#04080B]/75"
+                      ? "border-[#00F59B]/55 bg-[#081522]"
+                      : "border-[#94C5E8]/18 bg-[#0D1924]/85"
                   }`}
                 >
                   <button
@@ -666,13 +671,13 @@ export function VRBlueprintDashboard({
                     className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                      <div className="line-clamp-2 text-[clamp(12px,3.5cqw,14px)] font-semibold leading-snug text-[#EBF4FA]">
                         {comp.component}
                       </div>
-                      <div className="font-mono-code text-[10px] text-[#7DD3FC] flex items-center gap-2">
+                      <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[#7DD3FC]">
                         <span>{originLabel}</span>
-                        <span>{tariff == null ? "N/A" : `~${tariff}%`}</span>
-                        <span>~{transit}d</span>
+                        <span className="whitespace-nowrap text-[#EBF4FA]">{tariff == null ? "N/A" : `~${tariff}%`}</span>
+                        <span className="whitespace-nowrap">{transit == null ? "Days unavailable" : `~${transit}d`}</span>
                       </div>
                     </div>
                     {isOpen ? (
@@ -696,7 +701,7 @@ export function VRBlueprintDashboard({
                             className={`px-2 py-0.5 rounded-[5px] border text-[10px] font-semibold cursor-pointer ${
                               ov?.hubId === h.id
                                 ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
-                                : "border-[#94C5E8]/20 bg-[#04080B]/80 text-[#C2D6E6] hover:border-[#38BDF8]"
+                                : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]"
                             }`}
                           >
                             {h.name} ~{h.tariffPct}%
@@ -725,13 +730,13 @@ export function VRBlueprintDashboard({
           : steps.map((st) => (
               <div
                 key={st.step}
-                className="rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-2.5 grid gap-1"
+                className="rounded-[9px] border border-[#94C5E8]/18 bg-[#0D1924]/85 p-2.5 grid gap-1"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-code text-[10px] font-semibold text-[#00F59B]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] font-semibold text-[#00F59B]">
                     Step {st.step}
                   </span>
-                  <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+                  <span className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#7DD3FC]">
                     {st.locationName}
                   </span>
                 </div>
@@ -791,7 +796,7 @@ export function VRGraphDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className={`flex flex-col ${fillHeight ? "h-full" : "h-[460px]"} text-left`}
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[460px]"}`}
     >
       <DashboardHeader
         icon={<Network size={14} />}
@@ -830,14 +835,14 @@ export function VRGraphDashboard({
             <span className="text-xs font-semibold text-[#EBF4FA]">
               Building supply network for {data.productName}...
             </span>
-            <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+            <span className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#7DD3FC]">
               Mapping parts, raw materials &amp; global hubs
             </span>
           </div>
         </div>
       ) : (
         <>
-          <div className="pb-2 shrink-0 grid gap-1.5">
+          <div className="pb-2 shrink-0 grid grid-cols-1 gap-1.5">
             <VROrbitalGraphVisual
               productName={data.productName}
               supplyChain={data.supplyChain}
@@ -847,12 +852,12 @@ export function VRGraphDashboard({
               onSelectNode={setSelectedGraphNode}
             />
         {selectedGraphNode && (
-          <div className="rounded-[7px] border border-[#00F59B]/40 bg-[#081A24] px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div className="rounded-[7px] border border-[#00F59B]/40 bg-[#081522] px-2.5 py-1.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[11px] font-semibold text-[#EBF4FA] truncate">
                 {selectedGraphNode.label}
               </div>
-              <div className="font-mono-code text-[10px] text-[#7DD3FC] truncate">
+              <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#7DD3FC] truncate">
                 {selectedGraphNode.detail}
               </div>
             </div>
@@ -874,7 +879,7 @@ export function VRGraphDashboard({
         )}
       </div>
 
-      <div className="flex items-center gap-1 pb-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-1 pb-2 shrink-0">
         {(["all", "parts", "materials", "hubs"] as const).map((k) => (
           <button
             key={k}
@@ -894,7 +899,7 @@ export function VRGraphDashboard({
       <div
         ref={scrollRef}
         {...autoBind}
-        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+        className={`${STATION_BODY} gap-2 [&_.items-baseline]:flex-wrap [&_.font-mono-code]:max-w-full`}
       >
         {(layer === "all" || layer === "hubs") &&
           hubs.slice(0, 5).map((h) => (
@@ -1025,7 +1030,7 @@ export function VRAnalyticsDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className={`flex flex-col ${fillHeight ? "h-full" : "h-[475px]"} text-left`}
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[475px]"}`}
     >
       <DashboardHeader
         icon={<Activity size={14} />}
@@ -1061,14 +1066,14 @@ export function VRAnalyticsDashboard({
         onDragMove={onDragMove}
       />
 
-      <div className="grid grid-cols-3 gap-1.5 pb-2 shrink-0">
+      <div className="grid grid-cols-3 gap-1.5 pb-2 shrink-0 tabular-nums [&>button]:min-w-0 [&>button>div]:max-w-full">
         <button
           type="button"
           onClick={() => setTab("rules")}
-          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[10px] border py-1.5 flex flex-col items-center cursor-pointer transition-colors hover:border-[#38BDF8]/50 ${
             tab === "rules"
               ? "border-[#00F59B]/60 bg-[#00F59B]/12"
-              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+              : "border-[#94C5E8]/18 bg-[#0D1924]/75"
           }`}
         >
           <MetricGauge
@@ -1083,10 +1088,10 @@ export function VRAnalyticsDashboard({
         <button
           type="button"
           onClick={() => setTab("incidents")}
-          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[10px] border py-1.5 flex flex-col items-center cursor-pointer transition-colors hover:border-[#38BDF8]/50 ${
             tab === "incidents"
               ? "border-[#F87171]/60 bg-[#3F1215]/45"
-              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+              : "border-[#94C5E8]/18 bg-[#0D1924]/75"
           }`}
         >
           <MetricGauge
@@ -1101,10 +1106,10 @@ export function VRAnalyticsDashboard({
         <button
           type="button"
           onClick={() => setTab("upcoming")}
-          className={`rounded-[8px] border py-1 flex flex-col items-center cursor-pointer ${
+          className={`rounded-[10px] border py-1.5 flex flex-col items-center cursor-pointer transition-colors hover:border-[#38BDF8]/50 ${
             tab === "upcoming"
               ? "border-[#F59E0B]/60 bg-[#3B2609]/45"
-              : "border-[#94C5E8]/18 bg-[#04080B]/70"
+              : "border-[#94C5E8]/18 bg-[#0D1924]/75"
           }`}
         >
           <MetricGauge
@@ -1125,14 +1130,14 @@ export function VRAnalyticsDashboard({
       <div
         ref={scrollRef}
         {...autoBind}
-        className="flex-1 overflow-y-auto pr-1 grid gap-2 content-start"
+        className={`${STATION_BODY} gap-2`}
       >
         {tab === "rules" && activeRules.length === 0 && (
-          <div className="rounded-[8px] border border-[#38BDF8]/25 bg-[#04080B]/80 p-3 grid gap-2 text-center justify-items-center">
+          <div className="rounded-[8px] border border-[#38BDF8]/25 bg-[#0D1924]/80 p-3 grid gap-2 text-center justify-items-center">
             <span className="text-[11px] text-[#90A8BC]">
               No cached {data.hasProduct ? `${data.productName} ` : ""}rules for {data.routeLabel} yet.
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -1161,21 +1166,21 @@ export function VRAnalyticsDashboard({
           activeRules.slice(0, 14).map((r) => (
             <div
               key={r.id}
-              className="rounded-[8px] border border-[#94C5E8]/16 bg-[#04080B]/75 p-2.5 grid gap-1"
+              className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/85 p-2.5 grid gap-1"
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                 <span className="text-[11px] font-semibold text-[#EBF4FA] leading-snug">
                   {r.title}
                 </span>
-                <span className="font-mono-code text-[10px] text-[#00F59B] shrink-0">
+                <span className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#00F59B] shrink-0">
                   {r.code}
                 </span>
               </div>
-              <div className="font-mono-code text-[10px] text-[#90A8BC]">
+              <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#90A8BC]">
                 {r.jurisdictionName}
                 {r.effectiveDate ? ` · ${r.effectiveDate}` : ""}
               </div>
-              <div className="flex items-center gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1210,7 +1215,7 @@ export function VRAnalyticsDashboard({
               <div className="text-[11px] font-semibold text-[#FECACA] leading-snug">
                 {inc.title}
               </div>
-              <div className="font-mono-code text-[10px] text-[#FCA5A5]/80">
+              <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#FCA5A5]/80">
                 {inc.jurisdictionName} · {inc.date}
               </div>
               <div className="text-[10px] text-[#FEE2E2]/85 line-clamp-2">
@@ -1228,7 +1233,7 @@ export function VRAnalyticsDashboard({
               <div className="text-[11px] font-semibold text-[#FDE68A] leading-snug">
                 {u.title}
               </div>
-              <div className="font-mono-code text-[10px] text-[#FCD34D]/80">
+              <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#FCD34D]/80">
                 {u.jurisdictionName} · {u.timeline}
               </div>
               <div className="text-[10px] text-[#FEF3C7]/85 line-clamp-2">
@@ -1315,7 +1320,7 @@ export function VRChatDashboard({
           callbacks.onUploadFiles?.(files, note || undefined);
         }
       }}
-      className={`relative flex flex-col ${fillHeight ? "h-full" : "h-[420px]"} text-left`}
+      className={`relative ${STATION_FRAME} ${fillHeight ? "h-full" : "h-[420px]"}`}
     >
       {dragOver && (
         <div className="absolute inset-0 z-30 rounded-[10px] border-2 border-dashed border-[#00F59B] bg-[#04141E]/92 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-center p-4 pointer-events-none">
@@ -1399,10 +1404,10 @@ export function VRChatDashboard({
             setAutoFollow(false);
           }
         }}
-        className="flex-1 overflow-y-auto pr-1 grid gap-3 content-start"
+        className={`${STATION_BODY} gap-3`}
       >
         {data.followUps.length === 0 ? (
-          <div className="rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/70 p-3 grid gap-2">
+          <div className="rounded-[9px] border border-[#94C5E8]/18 bg-[#0D1924]/75 p-3 grid gap-2">
             <span className="text-xs font-semibold text-[#EBF4FA]">
               Start researching any product or market
             </span>
@@ -1436,7 +1441,7 @@ export function VRChatDashboard({
                   {turn.uploadedFiles.slice(0, 6).map((f, fIdx) => (
                     <span
                       key={`${f.name}-${fIdx}`}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[10px] text-[#BAE6FD]"
+                      className="inline-flex min-w-0 max-w-full items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/70 text-[10px] text-[#BAE6FD]"
                     >
                       <FileText size={10} className="text-[#00F59B]" />
                       <span className="truncate max-w-[140px]">{f.name}</span>
@@ -1542,7 +1547,7 @@ export function VRChatDashboard({
           />
           <label
             htmlFor="vr-chat-expanded-input"
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
+            className="pointer-events-none absolute inset-x-2.5 truncate top-1/2 -translate-y-1/2 text-xs text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0"
           >
             Ask or drop PDF / ZIP
           </label>
@@ -1585,7 +1590,7 @@ export function VRProjectsDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className={`flex flex-col ${fillHeight ? "h-full" : "h-[400px]"} text-left`}
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[400px]"}`}
     >
       <DashboardHeader
         icon={<FolderOpen size={14} />}
@@ -1598,7 +1603,7 @@ export function VRProjectsDashboard({
         onDragMove={onDragMove}
       />
 
-      <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 shrink-0">
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1616,13 +1621,13 @@ export function VRProjectsDashboard({
           <Plus size={12} />
           <span>New guide</span>
         </button>
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {DRAGGABLE_HUBS.slice(0, 4).map((hub) => (
             <button
               key={hub.id}
               type="button"
               onClick={() => callbacks.onAddHubWithRole(hub.id, "origin")}
-              className="px-2 py-0.5 rounded-[5px] border border-[#94C5E8]/22 bg-[#04080B]/80 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] whitespace-nowrap cursor-pointer"
+              className="px-2 py-0.5 rounded-[5px] border border-[#94C5E8]/22 bg-[#0D1924]/80 hover:border-[#00F59B]/55 text-[10px] font-semibold text-[#EBF4FA] whitespace-nowrap cursor-pointer"
             >
               + {hub.code}
             </button>
@@ -1633,17 +1638,17 @@ export function VRProjectsDashboard({
       <div
         ref={scrollRef}
         {...autoBind}
-        className="flex-1 overflow-y-auto pr-1 grid gap-1.5 content-start"
+        className={`${STATION_BODY} gap-1.5`}
       >
         {data.sessions.map((sess) => {
           const active = sess.id === data.activeSessionId;
           return (
             <div
               key={sess.id}
-              className={`rounded-[8px] border px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+              className={`rounded-[10px] border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
                 active
                   ? "border-[#00F59B]/55 bg-[#00F59B]/12"
-                  : "border-[#94C5E8]/16 bg-[#04080B]/75 hover:border-[#38BDF8]/45"
+                  : "border-[#94C5E8]/16 bg-[#0D1924]/85 hover:border-[#38BDF8]/45"
               }`}
             >
               <button
@@ -1654,10 +1659,10 @@ export function VRProjectsDashboard({
                 }}
                 className="min-w-0 flex-1 text-left cursor-pointer"
               >
-                <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                <div className="line-clamp-2 text-[clamp(12px,3.5cqw,14px)] font-semibold leading-snug text-[#EBF4FA]">
                   {sess.title}
                 </div>
-                <div className="font-mono-code text-[10px] text-[#90A8BC]">
+                <div className="font-mono-code tabular-nums text-[clamp(10px,3cqw,12px)] text-[#90A8BC]">
                   {sess.selectedLocations.join(" → ").toUpperCase() || "Saved guide"}
                 </div>
               </button>
@@ -1698,7 +1703,7 @@ export function VRMultiChainDashboard({
       onWheel={(e) => {
         if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
       }}
-      className={`flex flex-col ${fillHeight ? "h-full" : "h-[440px]"} text-left`}
+      className={`${STATION_FRAME} ${fillHeight ? "h-full" : "h-[440px]"}`}
     >
       <DashboardHeader
         icon={<GitBranch size={14} />}
@@ -1708,9 +1713,9 @@ export function VRMultiChainDashboard({
         onCollapse={onCollapse}
         onDragMove={onDragMove}
       />
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 min-w-0">
         {!data.hasProduct ? (
-          <div className="h-full flex flex-col items-center justify-center gap-2.5 px-4 text-center rounded-[9px] border border-[#94C5E8]/20 bg-[#04080B]/75">
+          <div className="h-full flex flex-col items-center justify-center gap-2.5 px-4 text-center rounded-[9px] border border-[#94C5E8]/20 bg-[#0D1924]/85">
             <span className="text-xs font-semibold text-[#EBF4FA]">
               No active supply chain yet
             </span>

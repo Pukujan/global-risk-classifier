@@ -37,12 +37,15 @@ CREATE TABLE IF NOT EXISTS research_runs (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
   product_json JSONB NOT NULL,
+  facts_json JSONB,
   locations_json JSONB NOT NULL,
   as_of_date TEXT NOT NULL,
   status TEXT NOT NULL,
   results_json JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE research_runs ADD COLUMN IF NOT EXISTS facts_json JSONB;
 
 CREATE TABLE IF NOT EXISTS review_queue (
   id TEXT PRIMARY KEY,

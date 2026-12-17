@@ -3,9 +3,12 @@ import crypto from "node:crypto";
 import { octoClient } from "./octoClient.js";
 import { storage } from "./storage.js";
 import {
+  chunkLegalDocumentForRag,
+  evaluateWapGate,
   extractMultiDomainMetadata,
   getVerifiedPortalForJurisdiction,
   matchVerifiedOfficialUrl,
+  type WapQuarantineReason,
 } from "./verifiedPortals.js";
 import { projectRegulatoryDocToGraph } from "./graphProjectors.js";
 import type { SilverRegulatoryDocument } from "./dataModel.js";
@@ -1373,11 +1376,15 @@ async function ensurePerspectiveId(name: string): Promise<string | null> {
 export interface IngestResult {
   recordId: string;
   valid: boolean;
+  ingested?: boolean;
+  quarantineReason?: WapQuarantineReason | null;
   errors: string[];
   candidatesCreated: CandidateConceptProposal[];
   ragSynced: boolean;
   epistemicSynced: boolean;
   graphSynced: boolean;
+  quorumMet?: boolean;
+  failedStores?: Array<"graph" | "epistemic" | "rag">;
   contentHash?: string;
 }
 
@@ -1392,15 +1399,38 @@ export async function ingestRegulatoryRecord(
     return {
       recordId: record.id,
       valid: false,
+      ingested: false,
+      quarantineReason: null,
       errors: validation.errors,
       candidatesCreated: [],
       ragSynced: false,
       epistemicSynced: false,
       graphSynced: false,
+      quorumMet: false,
+      failedStores: [],
     };
   }
 
   const rawBody = (options?.fullText?.trim() || `${record.summary}\n${record.quote}`).trim();
+  if (record.perspective !== "policy_owner" && record.perspective !== "legal_counsel") {
+    const gate = evaluateWapGate(rawBody, record.title);
+    if (!gate.accepted) {
+      return {
+        recordId: record.id,
+        valid: false,
+        ingested: false,
+        quarantineReason: gate.quarantineReason,
+        errors: [gate.quarantineReason ?? "quarantined"],
+        candidatesCreated: [],
+        ragSynced: false,
+        epistemicSynced: false,
+        graphSynced: false,
+        quorumMet: false,
+        failedStores: [],
+      };
+    }
+  }
+
   const extracted = extractMultiDomainMetadata(rawBody, record.title);
   const fullPassage = extracted.cleanPassage;
   const contentHash = crypto
@@ -1501,10 +1531,12 @@ export async function ingestRegulatoryRecord(
       graphSyncedAt: new Date().toISOString(),
     };
     const v2Batch = projectRegulatoryDocToGraph(silverDoc);
+    let v2Ok = true;
     if (v2Batch.nodes.length > 0 || v2Batch.edges.length > 0) {
-      await octoClient.upsertGraph(v2Batch.nodes, v2Batch.edges, "default");
+      const v2Res = await octoClient.upsertGraph(v2Batch.nodes, v2Batch.edges, "default");
+      v2Ok = Boolean(v2Res?.ok);
     }
-    graphSynced = true;
+    graphSynced = v2Ok;
   } catch {
     graphSynced = false;
   }
@@ -1561,22 +1593,27 @@ export async function ingestRegulatoryRecord(
     epistemicSynced = false;
   }
 
-  // 3. Full-text Hybrid RAG ingest (up to 10,000 normalized chars for OctoDB paragraph-aware-v2 chunking)
+  // 3. Full-text Hybrid RAG ingest (section-chunked up to 10,000 normalized chars)
   let ragSynced = false;
   try {
+    const structuredChunks = chunkLegalDocumentForRag({
+      title: record.title,
+      text: fullPassage,
+      jurisdictionName: record.jurisdictionName,
+      scoreDomain: extracted.scoreDomain,
+      modality: extracted.modality,
+      kind: extracted.inferredKind,
+      effectiveDate: record.effectiveDate ?? null,
+      sourceUrl: record.sourceUrl,
+    });
     const ragText = [
-      record.title,
-      `Jurisdiction: ${record.jurisdictionName}`,
-      `Kind: ${record.kind}`,
-      `Domain: ${extracted.scoreDomain} | Modality: ${extracted.modality}`,
-      `Effective: ${record.effectiveDate ?? "pending"}`,
+      ...structuredChunks,
       `Standards: ${extracted.standards.join(", ") || record.requiredStandardCode || "general"}`,
-      fullPassage,
       `Source: ${record.sourceUrl}`,
       `Attribution: ${attributionText}`,
     ]
       .filter(Boolean)
-      .join("\n")
+      .join("\n\n")
       .slice(0, 10_000);
 
     const ragRes = await octoClient.ingestRagDocument({
@@ -1585,10 +1622,11 @@ export async function ingestRegulatoryRecord(
       text: ragText,
       metadata: {
         jurisdictionId: record.jurisdictionId,
-        kind: record.kind,
+        kind: extracted.inferredKind,
         perspective: record.perspective,
         scoreDomain: extracted.scoreDomain,
         modality: extracted.modality,
+        effectiveDate: record.effectiveDate ?? null,
         standards: extracted.standards,
         hsChapters: extracted.hsChapters,
         licenseTier,
@@ -1602,22 +1640,31 @@ export async function ingestRegulatoryRecord(
     ragSynced = false;
   }
 
+  const failedStores: Array<"graph" | "epistemic" | "rag"> = [];
+  if (!graphSynced) failedStores.push("graph");
+  if (!epistemicSynced) failedStores.push("epistemic");
+  if (!ragSynced) failedStores.push("rag");
+  const quorumMet = failedStores.length === 0;
+
   return {
     recordId: record.id,
     valid: true,
+    ingested: quorumMet,
+    quarantineReason: null,
     errors: [],
     candidatesCreated: validation.candidateConcepts,
     ragSynced,
     epistemicSynced,
     graphSynced,
+    quorumMet,
+    failedStores,
     contentHash,
   };
 }
 
 /**
  * Non-blocking post-response write-back helper for Speed-2 live verified portal discoveries.
- * Deduplicates by SHA-256 content hash and writes full cleaned passages (up to 10,000 chars)
- * into OctoDB Qdrant RAG + ArcadeDB Graph + Epistemic Ledger (`ai_research` perspective).
+ * Enforces WAP quality gate before writing to Graph + RAG + Epistemic Ledger (`ai_research` only).
  */
 export async function ingestLiveDiscoveryAsync(params: {
   title: string;
@@ -1630,6 +1677,23 @@ export async function ingestLiveDiscoveryAsync(params: {
 }): Promise<IngestResult | null> {
   const urlCheck = matchVerifiedOfficialUrl(params.url);
   if (!urlCheck.verified) return null;
+
+  const gate = evaluateWapGate(params.fullText, params.title);
+  if (!gate.accepted) {
+    return {
+      recordId: "",
+      valid: false,
+      ingested: false,
+      quarantineReason: gate.quarantineReason,
+      errors: [gate.quarantineReason ?? "quarantined"],
+      candidatesCreated: [],
+      ragSynced: false,
+      epistemicSynced: false,
+      graphSynced: false,
+      quorumMet: false,
+      failedStores: [],
+    };
+  }
 
   const extracted = extractMultiDomainMetadata(params.fullText, params.title);
   const hashPrefix = crypto

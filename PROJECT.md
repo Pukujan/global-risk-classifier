@@ -2,11 +2,15 @@
 
 [AI research lab plan](docs/AI_RESEARCH_LAB.md) covers the local prototype, voice integration, spatial controls, validation and future hosting. Start with its “Resume here” section before continuing lab work.
 
+[Master Build & Verification Plan](docs/MASTER_PLAN_AND_VERIFICATION.md) is the durable plan of record covering our Deep Wedge + Broad Backbone scope, Bronze/Silver/Gold DuckLake + GLEIF + structured RAG + GDELT 2.0 forecasting architecture, 10-layer verification stack, synthetic PDF tests, and phased OIO GitHub issue roadmap.
+
 **Mission:** Build a fast, auditable, formally verified **Product Compliance & Market Access** desk—combining an interactive Chat-and-Map interface, a Living Ontology, a single **OctoDB** data & trace backbone, and a **Rust + Quint Verified Core**—while serving as a hands-on engineering craft project for learning **Rust (Axum)**, **TanStack Query**, and **formal verification**.
 
 ---
 
 ## 1. Strategic Focus & Competitive Reality
+
+**Long-term research goal.** Build an AI-powered pipeline for live global research and forecasting across **40 million+ documents**. Start with product compliance and market access, then use changes in regulations, trade and shipping conditions to investigate emerging supply chain risks. The [engineering roadmap](docs/ARCHITECTURE_DECISIONS_AND_ROADMAP.md#4-live-global-research-and-forecasting) describes how hybrid ETL/ELT, machine learning and context engineering fit together. The document count is a design target.
 
 - **Target Problem:** Answering *"Can we store, ship, or sell **this exact product and model number** in **this exact jurisdiction** on **this date**, what proof is missing, what proposals are pending, and are there active safety alerts?"*
 - **Incumbent Landscape:** Enterprise platforms already exist across pieces of this space—**Assent / Sphera** (BOM & EU Battery Passports), **Enhesa / C2P / SCOREalytics** (macro & regulatory intelligence), **Descartes / SAP GTS / Thomson Reuters** (export controls), and **Zonos / Avalara** (cross-border duties).

@@ -1,0 +1,56 @@
+{
+  "schema": "acs.hotload.lock.v1",
+  "installed_at": "2026-12-17T03:05:46+00:00",
+  "state": "READY",
+  "stack": {
+    "repository": "Pukujan/agent-stack-train",
+    "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2"
+  },
+  "acs": {
+    "module_id": "multi-agent-hotload",
+    "module_version": "0.1.0",
+    "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2"
+  },
+  "pins": {
+    "cgm": {
+      "module_count": 7,
+      "module_count_word": "seven",
+      "modules": [
+        "brand-foundation",
+        "content-context",
+        "writing-direction",
+        "human-sounding-writing",
+        "human-output-naming",
+        "visual-direction",
+        "image-generation"
+      ],
+      "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2",
+      "version": "0.5.13"
+    },
+    "acs_hotload_module": {
+      "id": "multi-agent-hotload",
+      "version": "0.1.0"
+    },
+    "pcm": {
+      "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2",
+      "cli_version": "0.7.0"
+    }
+  },
+  "stack_manifest": "stack-manifest.json",
+  "checkouts": {
+    "pcm": {
+      "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2",
+      "verified": true
+    },
+    "cgm": {
+      "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2",
+      "verified": true
+    },
+    "oio": {
+      "commit": "6e20263d73e9aea076a438c0872b1ef7e1f3fff2",
+      "verified": true
+    }
+  },
+  "oio_install": "OK",
+  "hotload_check": "OK"
+}

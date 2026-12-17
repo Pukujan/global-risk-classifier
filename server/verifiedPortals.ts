@@ -667,6 +667,154 @@ export function buildVerifiedLiveSearchQuery(params: {
   };
 }
 
+const BOT_WALL_SIGNATURES = [
+  /verify\s+that\s+you(?:'|’|&#39;)?re\s+not\s+a\s+robot/i,
+  /javascript\s+is\s+disabled/i,
+  /enable\s+javascript\s+and\s+cookies/i,
+  /checking\s+your\s+browser\s+before\s+accessing/i,
+  /cloudflare\s+ray\s+id/i,
+  /access\s+denied\s*-\s*sucuri/i,
+  /please\s+wait\s+while\s+we\s+verify/i,
+  /\bcaptcha\b/i,
+];
+
+const DOMAIN_ANCHOR_RULES: Array<{ domain: ScoreDomain; pattern: RegExp }> = [
+  {
+    domain: "corporate_governance_pe_vc",
+    pattern: /\b(?:cfius|oisp|31\s*cfr\s*(?:part\s*)?850|coins\s+act|outbound\s+investment|beneficial\s+ownership|foreign\s+direct\s+investment)\b/i,
+  },
+  {
+    domain: "cybersecurity_ai_privacy",
+    pattern: /\b(?:eu\s+ai\s+act|2024\/1689|gdpr|cyber\s+resilience\s+act|\bcra\b|nist\s+ai\s+rmf|nis2|general-purpose\s+ai|gpai|model\s+weights|5d002|deemed\s+export)\b/i,
+  },
+  {
+    domain: "export_controls",
+    pattern: /\b(?:bis\b|bureau\s+of\s+industry\s+and\s+security|\bear\b|export\s+administration\s+regulations|15\s*cfr\s*(?:part\s*)?7[3-7]\d|eccn\s*[0-9][a-e][0-9]{3}|3a090|itar|ddtc|entity\s+list|ofac|sanctions|dual-use|fefta|shtc)\b/i,
+  },
+  {
+    domain: "customs_tariffs",
+    pattern: /\b(?:htsus|hs\s*code|usitc|ustr|section\s+301|section\s+232|19\s*cfr|\bcbp\b|usmca|cusma|rules\s+of\s+origin|anti-dumping|countervailing|customs\s+duty|tariff)\b/i,
+  },
+  {
+    domain: "labor_human_rights",
+    pattern: /\b(?:uflpa|uyghur|forced\s+labor|modern\s+slavery|fletf|19\s*usc\s*1307)\b/i,
+  },
+  {
+    domain: "sustainability_energy_epr",
+    pattern: /\b(?:cbam|carbon\s+border|extended\s+producer\s+responsibility|\bepr\b|weee|eudr|csddd|battery\s+passport|agec|triman|recyclability)\b/i,
+  },
+  {
+    domain: "product_safety",
+    pattern: /\b(?:cpsc|ul\s*(?:standard\s*)?\d{3,5}|un\s*38\.3|iec\s*\d{4,5}|iso\s*\d{4,5}|ce\s+marking|low\s+voltage\s+directive|2023\/1542|rohs|reach|fda\s+medical|circular\s+pse|kc\s*62133|mandatory\s+ccc|powered\s+mobility|lithium-?ion\s+(?:battery|cell)|e-?bike|safety\s+recall)\b/i,
+  },
+];
+
+export type WapQuarantineReason = "bot_wall_or_thin_content" | "quarantined_irrelevant";
+
+export function evaluateWapGate(
+  text: string,
+  title = ""
+): {
+  accepted: boolean;
+  quarantineReason: WapQuarantineReason | null;
+  scoreDomain: ScoreDomain | null;
+  modality: AssetModality | null;
+  cleanPassage: string;
+} {
+  const cleanPassage = text.replace(/\s+/g, " ").trim().slice(0, 10_000);
+  const combined = `${title}\n${cleanPassage}`;
+
+  if (
+    cleanPassage.length < 400 ||
+    BOT_WALL_SIGNATURES.some((re) => re.test(combined))
+  ) {
+    return {
+      accepted: false,
+      quarantineReason: "bot_wall_or_thin_content",
+      scoreDomain: null,
+      modality: null,
+      cleanPassage,
+    };
+  }
+
+  const matched = DOMAIN_ANCHOR_RULES.find((rule) => rule.pattern.test(combined));
+  if (!matched) {
+    return {
+      accepted: false,
+      quarantineReason: "quarantined_irrelevant",
+      scoreDomain: null,
+      modality: null,
+      cleanPassage,
+    };
+  }
+
+  let modality: AssetModality = "hardware";
+  if (matched.domain === "corporate_governance_pe_vc") {
+    modality = "venture_capital";
+  } else if (/\b(?:eu\s+ai\s+act|gpai|frontier\s+model|model\s+weights|super\s+intelligence)\b/i.test(combined)) {
+    modality = /\b(?:robot|machinery|medical\s+device|annex\s+i)\b/i.test(combined) ? "multi" : "ai_model";
+  } else if (/\b(?:5d002|source\s+code|object\s+code|saas|encryption\s+software)\b/i.test(combined)) {
+    modality = "software";
+  }
+
+  return {
+    accepted: true,
+    quarantineReason: null,
+    scoreDomain: matched.domain,
+    modality,
+    cleanPassage,
+  };
+}
+
+/**
+ * Splits clean legal prose along natural structural boundaries (Articles, Sections,
+ * CFR parts, paragraphs) and prepends a structured metadata header to every chunk.
+ */
+export function chunkLegalDocumentForRag(params: {
+  title: string;
+  text: string;
+  jurisdictionName: string;
+  scoreDomain: ScoreDomain;
+  modality: AssetModality;
+  kind: RegulatoryInstrumentKind;
+  effectiveDate: string | null;
+  sourceUrl: string;
+  maxChunkChars?: number;
+}): string[] {
+  const maxChars = Math.max(400, params.maxChunkChars ?? 1500);
+  const header = `[${params.title} | Jurisdiction: ${params.jurisdictionName} | Domain: ${params.scoreDomain} | Modality: ${params.modality} | Kind: ${params.kind} | Effective: ${params.effectiveDate ?? "pending"}]`;
+
+  const rawUnits = params.text
+    .split(/(?=\b(?:Article|Section|Part|Chapter|§+|Subpart)\s+[0-9A-Z])|\n{2,}/g)
+    .map((u) => u.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+  const units = rawUnits.length > 0 ? rawUnits : [params.text.replace(/\s+/g, " ").trim()];
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const unit of units) {
+    if (unit.length > maxChars) {
+      if (current) {
+        chunks.push(`${header}\n${current}`);
+        current = "";
+      }
+      for (let i = 0; i < unit.length; i += maxChars - 120) {
+        chunks.push(`${header}\n${unit.slice(i, i + maxChars)}`);
+      }
+      continue;
+    }
+    if ((current + " " + unit).trim().length > maxChars) {
+      if (current) chunks.push(`${header}\n${current}`);
+      current = unit;
+    } else {
+      current = current ? `${current}\n${unit}` : unit;
+    }
+  }
+  if (current) chunks.push(`${header}\n${current}`);
+  return chunks.length > 0 ? chunks : [`${header}\n${params.text.slice(0, maxChars)}`];
+}
+
 /**
  * Multi-domain regulatory, tariff, enforcement, AI, and VC extractor covering
  * all 7 SCOREalytics + Supply-Chain domains and 5 asset modalities.
@@ -682,8 +830,11 @@ export function extractMultiDomainMetadata(
   modality: AssetModality;
   inferredKind: RegulatoryInstrumentKind;
   cleanPassage: string;
+  matchedAnchor: boolean;
+  quarantineReason: WapQuarantineReason | null;
 } {
   const combined = `${title}\n${text}`;
+  const gate = evaluateWapGate(text, title);
 
   const standardsSet = new Set<string>();
   const stdPatterns: Array<[RegExp, string]> = [
@@ -804,5 +955,7 @@ export function extractMultiDomainMetadata(
     modality,
     inferredKind,
     cleanPassage,
+    matchedAnchor: gate.accepted,
+    quarantineReason: gate.quarantineReason,
   };
 }

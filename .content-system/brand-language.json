@@ -1,0 +1,29 @@
+{
+  "schema_version": "content-generation.brand-language.v1",
+  "name": "Global Risk Guide",
+  "personality": [
+    "plain-spoken",
+    "evidence-backed",
+    "transparent about gaps",
+    "precise on jurisdictions and dates"
+  ],
+  "audience_feeling": "I know what rules, duties, and supplier risks apply to my product and route today, and I can see exactly what is verified versus unknown.",
+  "promise": "Give hardware founders, importers, and compliance teams fast, evidence-backed product readiness, tariff, sanctions, and route intelligence with zero fabricated clearances.",
+  "preferred_terms": {
+    "research_preview": "unreviewed market preview with sourced findings and no invented score",
+    "unverified_coverage": "missing or stale data coverage that prevents claiming an all-clear",
+    "pending_proposal": "proposed bill or rule that informs planning without failing today's sale"
+  },
+  "avoid": [
+    "fabricating a readiness score or all-clear when datasets are incomplete",
+    "mixing unreviewed AI discoveries into active policy rules",
+    "falling back to generic battery or e-bike parts for unrelated products",
+    "exposing server jargon or raw database internals in user-facing summaries"
+  ],
+  "good_examples": [
+    "Your supplier screening ran against verified sanctions feeds, and ownership records were not available for one private vendor, so that link stays marked unverified."
+  ],
+  "bad_examples": [
+    "All suppliers are 100% cleared (when only 4 sample companies were checked)."
+  ]
+}
