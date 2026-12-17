@@ -155,6 +155,10 @@ export interface ApiEnvelope<T> {
  * are enabled. Keeping this gate at the data-model boundary ensures flipping a single env flag
  * makes every `/v1/*` response 100% commercial-redistribution clean.
  */
+export function isNonCommercialFeedsEnabled(): boolean {
+  return process.env.ENABLE_NC_RESEARCH_FEEDS === "true";
+}
+
 export function isCommercialCleanTier(tier: LicenseTier): boolean {
   return tier === "public_domain" || tier === "open_attribution";
 }

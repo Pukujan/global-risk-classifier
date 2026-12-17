@@ -43,6 +43,7 @@ import {
   fetchMaradMsciAdvisories,
   syncStructuredStatutes,
 } from "./feeds/maritimeAndStatutes.js";
+import { fetchGdeltCorridorTimeline } from "./feeds/corridorForecaster.js";
 
 export const POLITE_BOT_USER_AGENT =
   "GlobalRiskClassifierBot/1.0 (Compliance Research; +https://github.com/Pukujan/global-risk-classifier)";
@@ -956,19 +957,45 @@ export function queryCorridorPulseRollup(params: {
   };
 }
 
+export const CORE_CHOKEPOINT_IDS: CorridorId[] = [
+  "red_sea_suez",
+  "taiwan_strait",
+  "panama_canal",
+  "strait_of_hormuz",
+  "bab_el_mandeb",
+  "strait_of_malacca",
+];
+
+function normalizeCorridorLookupId(raw: string): string {
+  const s = raw.trim().toLowerCase().replace(/[\s/-]+/g, "_");
+  if (s.includes("bab") || s.includes("mandeb")) return "bab_el_mandeb";
+  if (s.includes("hormuz")) return "strait_of_hormuz";
+  if (s.includes("malacca")) return "strait_of_malacca";
+  if (s.includes("taiwan")) return "taiwan_strait";
+  if (s.includes("panama")) return "panama_canal";
+  if (s.includes("red_sea") || s.includes("suez")) return "red_sea_suez";
+  return raw.trim().toLowerCase();
+}
+
 export function getCorridorEventsForTarget(
   target: string,
   includeNonCommercial = process.env.ENABLE_NC_RESEARCH_FEEDS === "true"
 ): SilverGeopoliticalEvent[] {
   const targetId = target.trim().toLowerCase();
+  const normalizedTarget = normalizeCorridorLookupId(target);
   return filterByLicensePolicy(
     Array.from(eventCache.values()),
     includeNonCommercial
-  ).filter(
-    (ev) =>
-      ev.corridorId?.toLowerCase() === targetId ||
-      ev.jurisdictionId?.toLowerCase() === targetId
-  );
+  ).filter((ev) => {
+    const cId = ev.corridorId?.toLowerCase() ?? "";
+    const jId = ev.jurisdictionId?.toLowerCase() ?? "";
+    return (
+      cId === targetId ||
+      cId === normalizedTarget ||
+      jId === targetId ||
+      jId === normalizedTarget
+    );
+  });
 }
 
 function officialUrl(host: string, path: string): string {
@@ -1242,52 +1269,80 @@ export async function syncCorridorPulse(observations?: Observation[]): Promise<{
   const lanes: Array<{ corridorId: CorridorId; query: string }> = [
     { corridorId: "red_sea_suez", query: "Red Sea shipping" },
     { corridorId: "taiwan_strait", query: "Taiwan Strait shipping" },
-    { corridorId: "panama_canal", query: "Panama Canal shipping" },
+    { corridorId: "red_sea_suez" as CorridorId, query: "Red Sea Suez shipping" },
+    { corridorId: "taiwan_strait" as CorridorId, query: "Taiwan Strait shipping" },
+    { corridorId: "panama_canal" as CorridorId, query: "Panama Canal shipping" },
+    { corridorId: "strait_of_hormuz" as CorridorId, query: "Strait of Hormuz shipping" },
+    { corridorId: "bab_el_mandeb" as CorridorId, query: "Bab el-Mandeb Red Sea shipping" },
+    { corridorId: "strait_of_malacca" as CorridorId, query: "Strait of Malacca shipping" },
   ];
+  const dailyGdeltBatch: SilverGeopoliticalEvent[] = [];
   for (const lane of lanes) {
     try {
-      const url = officialUrl(
-        "api.gdeltproject.org",
-        `/api/v2/doc/doc?query=${encodeURIComponent(lane.query)}&mode=timelinevol&timespan=90d&format=json`
-      );
-      const res = await fetch(url, { headers: { "User-Agent": POLITE_UA_FALLBACK } });
-      if (!res.ok) continue;
-      const body = (await res.json()) as {
-        timeline?: Array<{ data?: Array<{ date?: string; value?: number }> }>;
-      };
-      const series = body.timeline?.[0]?.data ?? [];
-      if (series.length < 14) continue;
-      const baseline = series.slice(0, -7).map((p) => Number(p.value ?? 0));
-      const recent = series.slice(-7).map((p) => Number(p.value ?? 0));
-      const muBase = baseline.reduce((a, b) => a + b, 0) / baseline.length;
-      const variance =
-        baseline.reduce((a, v) => a + (v - muBase) ** 2, 0) / Math.max(1, baseline.length - 1);
-      const sigma = Math.sqrt(variance);
-      const muRecent = recent.reduce((a, b) => a + b, 0) / recent.length;
-      const zVol = (muRecent - muBase) / Math.max(sigma, 0.05);
-      const severityScore = Number(Math.max(1.0, Math.min(9.0, 4.0 + zVol * 1.25)).toFixed(2));
+      const gdeltRes = await fetchGdeltCorridorTimeline(lane.corridorId, lane.query);
+      if (!gdeltRes.ok || gdeltRes.timelineVol.length === 0) continue;
 
-      collectedEvents.push({
-        eventId: `gdelt-zscore-${lane.corridorId}-${nowIso.slice(0, 10)}`,
-        provider: "gdelt_v2",
-        occurredAt: nowIso,
-        jurisdictionId: lane.corridorId === "taiwan_strait" ? "tw" : null,
-        corridorId: lane.corridorId,
-        actorPrimary: "GDELT 2.0 90d Baseline Z-Score",
-        actorTarget: lane.corridorId,
-        eventCategory: "chokepoint_congestion",
-        verifiedTier: "media_signal",
-        severityScore,
-        toneScore: null,
-        transitDeltaPct: null,
-        licenseTier: "open_attribution",
-        attributionText: "GDELT Project 2.0 (Open Attribution)",
-        sourceUrl: url,
-        ingestedAt: nowIso,
-      });
+      const toneByDay = new Map<string, number>();
+      for (const tp of gdeltRes.timelineTone) {
+        const d8 = tp.date.slice(0, 8);
+        if (/^\d{8}$/.test(d8)) {
+          toneByDay.set(d8, tp.value);
+        }
+      }
+      for (const vp of gdeltRes.timelineVol.slice(-90)) {
+        const d8 = vp.date.slice(0, 8);
+        if (!/^\d{8}$/.test(d8)) continue;
+        const isoDay = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
+        const toneVal = toneByDay.get(d8) ?? gdeltRes.anomaly?.meanTone7d ?? null;
+        dailyGdeltBatch.push({
+          eventId: `gdelt-daily-${lane.corridorId}-${isoDay}`,
+          provider: "gdelt_v2",
+          occurredAt: `${isoDay}T00:00:00.000Z`,
+          jurisdictionId: lane.corridorId === "taiwan_strait" ? "tw" : null,
+          corridorId: lane.corridorId,
+          actorPrimary: "GDELT 2.0 Daily Corridor Signal",
+          actorTarget: lane.corridorId,
+          eventCategory: "chokepoint_congestion",
+          verifiedTier: "media_signal",
+          severityScore: Number(vp.value) || 0,
+          toneScore: toneVal,
+          transitDeltaPct: null,
+          licenseTier: "open_attribution",
+          attributionText: "GDELT Project 2.0 (Open Attribution)",
+          sourceUrl: gdeltRes.sourceUrl,
+          ingestedAt: nowIso,
+        });
+      }
+
+      if (gdeltRes.anomaly) {
+        const severityScore = Number(
+          Math.max(1.0, Math.min(9.0, 4.0 + gdeltRes.anomaly.zVol * 1.25)).toFixed(2)
+        );
+        collectedEvents.push({
+          eventId: `gdelt-zscore-${lane.corridorId}-${nowIso.slice(0, 10)}`,
+          provider: "gdelt_v2",
+          occurredAt: nowIso,
+          jurisdictionId: lane.corridorId === "taiwan_strait" ? "tw" : null,
+          corridorId: lane.corridorId,
+          actorPrimary: "GDELT 2.0 90d Baseline Z-Score",
+          actorTarget: lane.corridorId,
+          eventCategory: "chokepoint_congestion",
+          verifiedTier: "media_signal",
+          severityScore,
+          toneScore: gdeltRes.anomaly.meanTone7d,
+          transitDeltaPct: null,
+          licenseTier: "open_attribution",
+          attributionText: "GDELT Project 2.0 (Open Attribution)",
+          sourceUrl: gdeltRes.sourceUrl,
+          ingestedAt: nowIso,
+        });
+      }
     } catch {
       // Circuit breaker: preserve official advisories + PortWatch without fabricating scores
     }
+  }
+  if (dailyGdeltBatch.length > 0) {
+    upsertEventCache(dailyGdeltBatch);
   }
 
   if (observations && collectedEvents.length > 0) {

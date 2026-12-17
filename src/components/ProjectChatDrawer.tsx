@@ -37,18 +37,22 @@ export function ProjectChatDrawer({
   sessions,
   activeSessionId,
   shareCopied,
+  examples = [],
   onStartNew,
   onOpenSession,
   onDeleteSession,
+  onRunExample,
   onCopyShareBrief,
   onOpenOntology,
 }: {
   sessions: ChatSession[];
   activeSessionId: string | null;
   shareCopied: boolean;
+  examples?: Array<{ id: string; label: string; prompt: string }>;
   onStartNew: () => void;
   onOpenSession: (session: ChatSession) => void;
   onDeleteSession: (sessionId: string) => void;
+  onRunExample?: (prompt: string) => void;
   onCopyShareBrief: () => void;
   onOpenOntology: () => void;
 }) {
@@ -155,6 +159,25 @@ export function ProjectChatDrawer({
       </div>
 
       <div className="pt-3 border-t border-[#94C5E8]/15 grid gap-1.5 shrink-0">
+        {examples.length > 0 && onRunExample && (
+          <details className="rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/55 px-2.5 py-1.5">
+            <summary className="cursor-pointer text-xs font-semibold text-[#C2D6E6] hover:text-[#00F59B] py-1">
+              Starter example guides ({examples.length})
+            </summary>
+            <div className="mt-1.5 grid gap-1 pb-1">
+              {examples.map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => onRunExample(ex.prompt)}
+                  className="w-full text-left px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/14 bg-[#081118]/80 text-[11px] font-medium text-[#C2D6E6] hover:border-[#00F59B]/50 hover:text-[#00F59B] cursor-pointer transition-colors"
+                >
+                  {ex.label}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
         <button
           type="button"
           onClick={onOpenOntology}

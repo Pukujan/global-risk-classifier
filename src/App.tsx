@@ -710,7 +710,7 @@ export default function App() {
     const onDocMouseDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (
-        (overlay === "examples" || overlay === "route") &&
+        overlay === "route" &&
         topBarRef.current &&
         !topBarRef.current.contains(target)
       ) {
@@ -2013,6 +2013,9 @@ export default function App() {
               analytics={complianceAnalyticsQuery.data ?? null}
               supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
               locations={locationMetrics}
+              activeProducts={effectiveProducts}
+              routeStops={routeStops}
+              activeTopicLabel={cockpitStats.productName}
               selectedDomain={urlScoreDomain}
               onSelectDomain={setUrlScoreDomain}
               onOpenApiPanel={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
@@ -2056,17 +2059,19 @@ export default function App() {
       }
     >
 
-      <HandDesk
-        data={vrLiveData}
-        page={overviewOpen ? "vr" : workspace}
-        open={(target) => {
-          if (target === "vr") setVrOverview(true);
-          else if (overviewOpen) requestVrStation(target);
-          else if (target === "chat") send({ type: "OPEN_CHAT" });
-          else goToWorkspace(target);
-        }}
-        ask={(question) => void handleAsk("llm", question)}
-      />
+      {overviewOpen && (
+        <HandDesk
+          data={vrLiveData}
+          page="vr"
+          open={(target) => {
+            if (target === "vr") setVrOverview(true);
+            else if (overviewOpen) requestVrStation(target);
+            else if (target === "chat") send({ type: "OPEN_CHAT" });
+            else goToWorkspace(target);
+          }}
+          ask={(question) => void handleAsk("llm", question)}
+        />
+      )}
       {/* =====================================================================
           UNIFIED DARK SPATIAL TOP COMMAND BAR + VIRTUAL DESKTOP SWITCHER
          ===================================================================== */}
@@ -2075,11 +2080,11 @@ export default function App() {
           ref={topBarRef}
           className="workspace-bar fixed top-0 inset-x-0 h-[54px] z-[75] spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
         >
-          {/* Left: Projects + Examples + Active Route */}
+          {/* Left: Projects + Active Research Context Pill & Route */}
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              aria-label="Projects" title="Projects"
+              aria-label="Projects" title="Projects & Examples"
               aria-pressed={!overviewOpen && activePanel === "projects"}
               onClick={() => {
                 if (overviewOpen) {
@@ -2089,7 +2094,7 @@ export default function App() {
                   send({ type: "TOGGLE_PANEL", panel: "projects" });
                 }
               }}
-              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+              className={`h-9 px-2 sm:px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
                 activePanel === "projects"
                   ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
                   : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
@@ -2099,40 +2104,55 @@ export default function App() {
               <span className="hidden xl:inline">Projects</span>
             </button>
 
-            <button
-              type="button"
-              aria-label="Examples" title="Examples"
-              aria-expanded={overlay === "examples"}
-              onClick={() =>
-                send({ type: "TOGGLE_OVERLAY", overlay: "examples" })
-              }
-              className={`h-9 px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
-                overlay === "examples"
-                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
-              }`}
-            >
-              <Sparkles size={14} className="text-[#00F59B]" />
-              <span className="hidden lg:inline">Examples</span>
-              <ChevronDown size={13} />
-            </button>
-
-            <button
-              type="button"
-              aria-label={`Edit route · ${routeTriggerLabel}`} title="Edit route"
-              aria-expanded={overlay === "route"}
-              onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-              className={`h-9 px-2 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1 cursor-pointer transition-colors min-w-0 max-w-[96px] md:max-w-[125px] lg:max-w-[180px] overflow-hidden ${
-                overlay === "route"
-                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
-              }`}
-            >
-              <span className="truncate font-mono-code text-[11px] min-w-0">
-                {routeStops.length ? routeTriggerLabel : "Add route"}
-              </span>
-              <ChevronDown size={13} className="shrink-0" />
-            </button>
+            {(hasProduct || routeStops.length > 0) ? (
+              <div className="hidden sm:flex items-center h-9 rounded-[8px] border border-[#00F59B]/35 bg-[#071822]/90 overflow-hidden min-w-0 max-w-[180px] md:max-w-[260px] lg:max-w-[330px]">
+                {hasProduct && (
+                  <button
+                    type="button"
+                    title={`Active research: ${cockpitStats.productName}`}
+                    onClick={() => send({ type: "OPEN_CHAT" })}
+                    className="h-full px-2.5 text-xs font-semibold text-[#00F59B] hover:bg-[#00F59B]/10 truncate cursor-pointer min-w-0 max-w-[120px] md:max-w-[175px]"
+                  >
+                    {cockpitStats.productName}
+                  </button>
+                )}
+                {hasProduct && routeStops.length > 0 && (
+                  <span className="h-4 w-px bg-[#94C5E8]/20 shrink-0" />
+                )}
+                <button
+                  type="button"
+                  aria-label={`Edit route · ${routeTriggerLabel}`}
+                  title="Edit active route"
+                  aria-expanded={overlay === "route"}
+                  onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
+                  className={`h-full px-2 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors min-w-0 shrink-0 ${
+                    overlay === "route"
+                      ? "bg-[#00F59B]/15 text-[#00F59B]"
+                      : "text-[#BAE6FD] hover:text-[#EBF4FA]"
+                  }`}
+                >
+                  <span className="truncate font-mono-code text-[11px]">
+                    {routeStops.length ? routeTriggerLabel : "Add route"}
+                  </span>
+                  <ChevronDown size={12} className="shrink-0" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                aria-label="Edit route · No route" title="Add route"
+                aria-expanded={overlay === "route"}
+                onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
+                className={`h-9 px-2 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1 cursor-pointer transition-colors min-w-0 max-w-[125px] ${
+                  overlay === "route"
+                    ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
+                    : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
+                }`}
+              >
+                <span className="truncate font-mono-code text-[11px]">Add route</span>
+                <ChevronDown size={13} className="shrink-0" />
+              </button>
+            )}
           </div>
 
           {/* Center: Spatial VR Room Switcher + Overview Toggle */}
@@ -2265,25 +2285,6 @@ export default function App() {
               )}
             </button>
           </div>
-
-          {/* Examples Popover */}
-          {overlay === "examples" && (
-            <div className="absolute left-3 top-[58px] w-[390px] max-w-[calc(100vw-24px)] rounded-[10px] spatial-glass p-2 grid gap-1.5 shadow-2xl fade-slide-in">
-              {EXAMPLE_PROMPTS.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => {
-                    send({ type: "CLOSE_OVERLAY" });
-                    handleAsk("llm", ex.prompt);
-                  }}
-                  className="w-full px-3 py-2.5 rounded-[8px] border border-[#94C5E8]/15 bg-[#0D1924]/80 hover:border-[#00F59B]/50 hover:text-[#00F59B] text-left text-xs font-medium text-[#EBF4FA] cursor-pointer transition-colors"
-                >
-                  {ex.label}
-                </button>
-              ))}
-            </div>
-          )}
 
           {/* Route Popover */}
           {overlay === "route" && (
@@ -3493,9 +3494,14 @@ export default function App() {
               sessions={sessions}
               activeSessionId={activeSessionId}
               shareCopied={shareCopied}
+              examples={EXAMPLE_PROMPTS}
               onStartNew={handleStartNewGuide}
               onOpenSession={handleOpenSavedSession}
               onDeleteSession={handleDeleteSession}
+              onRunExample={(prompt) => {
+                send({ type: "CLOSE_PANEL" });
+                void handleAsk("llm", prompt);
+              }}
               onCopyShareBrief={handleCopyShareBrief}
               onOpenOntology={() => {
                 setSourcesTab("sources");
@@ -3523,6 +3529,10 @@ export default function App() {
             asOfDate={facts.asOfDate}
             selectedDomain={urlScoreDomain}
             onSelectDomain={setUrlScoreDomain}
+            onOpenAnalytics={() => {
+              send({ type: "CLOSE_PANEL" });
+              goToWorkspace("analytics");
+            }}
             onApplyPresetToWorkspace={({ productName, stops }) => {
               send({
                 type: "SET_PRODUCTS",

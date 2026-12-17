@@ -28,6 +28,7 @@ import {
 import {
   V1_MCP_TOOL_DEFINITIONS,
   filterByLicensePolicy,
+  isNonCommercialFeedsEnabled,
   normalizeEntityTokens,
   type ApiEnvelope,
   type AssetModality,
@@ -68,6 +69,7 @@ import {
   type A2UIChoiceCard,
 } from "./tanstackAiStream.js";
 import {
+  CORE_CHOKEPOINT_IDS,
   fetchFormattedOpenFeed,
   getAllDatasetManifests,
   getCorridorEventsForTarget,
@@ -159,11 +161,18 @@ app.get("/healthz", (_req, res) => {
 app.get("/api/health", async (_req, res) => {
   const mode = await storage.getMode();
   const octoHealth = await octoClient.health();
+  const cfg = getOctoConfig();
   res.json({
     status: "ok",
     storageBackend: mode,
     octoConfigured: octoClient.hasApiKey,
     vaultConfigured: octoClient.hasVaultGrant,
+    tinyfishConfigured: Boolean(
+      cfg.vaultItemTinyFish && (cfg.vaultGrant || cfg.leaseTinyFish)
+    ),
+    nonCommercialFeedsEnabled: isNonCommercialFeedsEnabled(),
+    chatModel: chatRoute,
+    blueprintModel: blueprintRoute,
     octoUpstream: octoHealth.ok ? "connected" : "unreachable",
     workspaceId: octoClient.workspaceId,
   });
@@ -581,6 +590,9 @@ async function loadComplianceCatalogWithLive(): Promise<{
           sourceTitle: String(row.sourceTitle ?? title).trim(),
           sourceUrl: String(row.sourceUrl ?? "").trim(),
         });
+        const cleanedTitleKey = cleaned.title.trim().toLowerCase();
+        if (seenTitles.has(cleanedTitleKey)) continue;
+        seenTitles.add(cleanedTitleKey);
 
         records.push({
           id,
@@ -611,11 +623,23 @@ async function loadComplianceCatalogWithLive(): Promise<{
 app.get("/api/analytics/compliance", async (_req, res) => {
   const { records, liveSynced, liveCount } = await loadComplianceCatalogWithLive();
 
-  const activeRecords = records.filter(
-    (r) => r.kind === "active_law" || r.kind === "regulation"
+  const dedupeRecords = (items: AnalyticsRecordItem[]): AnalyticsRecordItem[] => {
+    const seen = new Set<string>();
+    const out: AnalyticsRecordItem[] = [];
+    for (const item of items) {
+      const k = `${item.jurisdictionId}::${item.title.trim().toLowerCase()}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+    return out;
+  };
+
+  const activeRecords = dedupeRecords(
+    records.filter((r) => r.kind === "active_law" || r.kind === "regulation")
   );
-  const pendingRecords = records.filter((r) => r.kind === "pending_bill");
-  const incidentRecords = records.filter((r) => r.kind === "safety_alert");
+  const pendingRecords = dedupeRecords(records.filter((r) => r.kind === "pending_bill"));
+  const incidentRecords = dedupeRecords(records.filter((r) => r.kind === "safety_alert"));
 
   const regionOf = (jId: string): "Americas" | "Europe" | "Middle East" | "Asia" => {
     const loc = JURISDICTION_ATLAS.find((j) => j.id === jId);
@@ -1663,11 +1687,13 @@ app.post("/api/chat/ask", async (req, res) => {
       (c) =>
         `- ${c.component}: primarily from ${c.primaryOriginName} (alt: ${c.alternateOriginName}). ${c.tariffNote}. ${c.logisticsNote}.`
     ),
-    "Assembly hub comparison (overall score, estimated U.S. tariff %, transit days):",
-    ...supplyChain.hubComparisons.map(
-      (h) =>
-        `- ${h.name}: score ${h.overallScore}/100, ~${h.estimatedTariffPct}% tariff, ~${h.transitDaysToUs} days transit. ${h.tradeoff}`
-    ),
+    "Assembly hub comparison (overall score, estimated tariff %, transit days to destination, 5-pillar trade/legal/ESG/geopolitical tradeoffs):",
+    ...supplyChain.hubComparisons.map((h) => {
+      const days = h.transitDaysToDestination ?? h.transitDaysToUs;
+      const destLabel = h.destinationName ?? "destination";
+      const extras = [h.legalNotes, h.esgNotes, h.geopoliticalNotes].filter(Boolean).join(" | ");
+      return `- ${h.name}: score ${h.overallScore}/100, ~${h.estimatedTariffPct}% tariff, ~${days} days transit to ${destLabel}. ${h.tradeoff}${extras ? ` [5-Pillar: ${extras}]` : ""}`;
+    }),
   ].join("\n");
 
   const ragContextBlock = formatRagContextBlock(ragChunks);
@@ -3468,15 +3494,7 @@ app.get("/v1/corridors/pulse", (req, res) => {
   res.json(wrapV1Envelope(pulse, provenance, gaps, asOfDate));
 });
 
-app.get("/v1/corridors/forecast", (req, res) => {
-  const target = String(req.query.target ?? "").trim();
-  if (!target) {
-    res.status(400).json({ error: "Query parameter 'target' is required" });
-    return;
-  }
-  const asOfDate = req.query.asOfDate
-    ? String(req.query.asOfDate).slice(0, 10)
-    : new Date().toISOString().slice(0, 10);
+function computeCorridorForecastBundle(target: string, asOfDate: string) {
   const events = getCorridorEventsForTarget(target);
   const dailyByDate = new Map<string, CorridorDailyObservation>();
 
@@ -3536,6 +3554,32 @@ app.get("/v1/corridors/forecast", (req, res) => {
       retrievedAt: ev.occurredAt,
     }));
 
+  return { forecast, provenance };
+}
+
+app.get("/v1/corridors/forecasts", (req, res) => {
+  const asOfDate = req.query.asOfDate
+    ? String(req.query.asOfDate).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const bundles = CORE_CHOKEPOINT_IDS.map((cid) =>
+    computeCorridorForecastBundle(cid, asOfDate)
+  );
+  const forecasts = bundles.map((b) => b.forecast);
+  const provenance = bundles.flatMap((b) => b.provenance).slice(0, 36);
+  const gaps = Array.from(new Set(forecasts.flatMap((f) => f.unknownGaps)));
+  res.json(wrapV1Envelope({ forecasts }, provenance, gaps, asOfDate));
+});
+
+app.get("/v1/corridors/forecast", (req, res) => {
+  const target = String(req.query.target ?? "").trim();
+  if (!target) {
+    res.status(400).json({ error: "Query parameter 'target' is required" });
+    return;
+  }
+  const asOfDate = req.query.asOfDate
+    ? String(req.query.asOfDate).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const { forecast, provenance } = computeCorridorForecastBundle(target, asOfDate);
   res.json(wrapV1Envelope(forecast, provenance, forecast.unknownGaps, asOfDate));
 });
 

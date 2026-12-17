@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -11,6 +11,11 @@ import {
   Legend,
   Line,
   LineChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -22,6 +27,7 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  Compass,
   ExternalLink,
   FileText,
   Globe,
@@ -36,12 +42,19 @@ import {
 import { SCORE_DOMAIN_META } from "../../routeUtils.js";
 import type {
   ApiEnvelope,
+  CorridorDisruptionForecast,
   ScoreDomain,
   V1RegulationsSearchResponse,
 } from "../../../server/dataModel.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { ProductSpec, RouteStop } from "../../../server/types.js";
+import {
+  buildFivePillarScorecard,
+  filterAnalyticsForResearch,
+  type AnalyticsScope,
+} from "../../lib/analyticsPivot.js";
 import {
   MeterBar,
   ORBIT_ACCENT,
@@ -182,9 +195,12 @@ function ExpandableNoticeCard({
 }
 
 export function AnalyticsWorkspace({
-  analytics,
+  analytics: rawAnalytics,
   supplyChain,
   locations,
+  activeProducts = [],
+  routeStops = [],
+  activeTopicLabel,
   selectedDomain,
   onSelectDomain,
   onOpenApiPanel,
@@ -194,12 +210,70 @@ export function AnalyticsWorkspace({
   analytics: ComplianceAnalyticsData | null;
   supplyChain: SupplyChainAnalysis | null;
   locations: LocationAnalyticsItem[];
+  activeProducts?: ProductSpec[];
+  routeStops?: RouteStop[];
+  activeTopicLabel?: string;
   selectedDomain?: ScoreDomain;
   onSelectDomain?: (domain?: ScoreDomain) => void;
   onOpenApiPanel?: () => void;
   onLocateOrigin: (jurisdictionId: string) => void;
   onAskRule: (question: string) => void;
 }) {
+  const hasActiveResearch = activeProducts.length > 0 || routeStops.length > 0;
+  const [scopeOverride, setScopeOverride] = useState<AnalyticsScope | null>(null);
+  const scope: AnalyticsScope = hasActiveResearch
+    ? scopeOverride ?? "active"
+    : "global";
+  const analytics = useMemo(
+    () =>
+      filterAnalyticsForResearch(rawAnalytics, {
+        products: activeProducts,
+        routeStops,
+        scope,
+      }),
+    [rawAnalytics, activeProducts, routeStops, scope]
+  );
+
+  const corridorForecastsQuery = useQuery<ApiEnvelope<{ forecasts: CorridorDisruptionForecast[] }>>({
+    queryKey: ["v1-corridors-forecasts"],
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/v1/corridors/forecasts", { signal });
+      if (!res.ok) throw new Error("Corridor forecasts unavailable");
+      return res.json();
+    },
+    staleTime: 120_000,
+  });
+  const corridorForecasts = corridorForecastsQuery.data?.data?.forecasts ?? [];
+
+  const scorecard = useMemo(
+    () =>
+      buildFivePillarScorecard({
+        supplyChain,
+        filteredAnalytics: analytics,
+        corridorForecasts,
+        routeStops,
+      }),
+    [supplyChain, analytics, corridorForecasts, routeStops]
+  );
+
+  const corridorChartData = useMemo(
+    () =>
+      corridorForecasts.map((c) => ({
+        name: c.corridorId
+          .replace("red_sea_suez", "Red Sea")
+          .replace("taiwan_strait", "Taiwan St.")
+          .replace("panama_canal", "Panama")
+          .replace("strait_of_hormuz", "Hormuz")
+          .replace("bab_el_mandeb", "Bab el-Mandeb")
+          .replace("strait_of_malacca", "Malacca"),
+        disruptionPct: Math.round(c.disruptionProb30d * 1000) / 10,
+        baselinePct: Math.round(c.baselineRate30d * 1000) / 10,
+        portwatchDelta: c.portwatchTransitDeltaPct,
+        gdeltZ: c.gdeltZVol,
+      })),
+    [corridorForecasts]
+  );
+
   const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
   const [historyMode, setHistoryMode] = useState<HistoryMode>("cumulative");
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
@@ -275,11 +349,15 @@ export function AnalyticsWorkspace({
       .replace(/^United Kingdom\b/i, "UK")
       .replace(/^United States\b/i, "USA")
       .split(" (")[0]
-      .slice(0, 10),
+      .slice(0, 12),
     jurisdictionId: h.jurisdictionId,
     score: h.overallScore,
+    legal: h.regulatoryEase,
+    esg: h.esgRiskScore ?? 72,
+    geo: h.geopoliticalRiskScore ?? 75,
     tariff: h.estimatedTariffPct,
-    days: h.transitDaysToUs,
+    days: h.transitDaysToDestination ?? h.transitDaysToUs,
+    destinationName: h.destinationName ?? "market",
   }));
 
   const regionChart = analytics?.byRegion ?? [];
@@ -344,167 +422,182 @@ export function AnalyticsWorkspace({
     <div className="fixed inset-0 bg-[#050C16] bg-[radial-gradient(ellipse_at_24%_0%,#112C42,transparent_58%)] pt-[78px] pb-24 px-3 sm:px-6 overflow-y-auto overscroll-contain [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-sky-300">
       <div className="max-w-6xl mx-auto grid grid-cols-1 gap-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="grid gap-0.5">
+          <div className="grid gap-1">
             <h1 className="m-0 text-2xl sm:text-3xl font-semibold tracking-tight text-[#F2F9FF]">
               Risk &amp; compliance
             </h1>
             <p className="m-0 text-sm text-[#ACC5D9]">
-              {totals ? "Select a metric or 7-domain slice for details." : "No compliance data to display."}
+              {hasActiveResearch && scope === "active"
+                ? `Focused on ${activeTopicLabel || activeProducts[0]?.name || "current research"}${
+                    routeStops.length > 0
+                      ? ` · ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}`
+                      : ""
+                  }`
+                : totals
+                ? "Full global regulatory benchmark catalog across reviewed markets."
+                : "No compliance data to display."}
             </p>
           </div>
-          {onOpenApiPanel && (
-            <button
-              type="button"
-              onClick={onOpenApiPanel}
-              className="px-3 py-2 rounded-[9px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Terminal size={14} />
-              <span>Inspect /v1 API &amp; MCP</span>
-            </button>
-          )}
-        </header>
-
-        {onSelectDomain && (
-          <section
-            aria-label="7-Domain regulatory filter"
-            className="rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-3.5 sm:p-4 grid gap-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#90A8BC]">
-                7-Domain Risk Benchmark Filter (URL-Synced · /v1/regulations/search)
-              </span>
-              {selectedDomain && (
+          <div className="flex flex-wrap items-center gap-2">
+            {hasActiveResearch && (
+              <div
+                role="group"
+                aria-label="Analytics scope"
+                className="flex items-center rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B]/80 p-0.5 text-xs font-semibold"
+              >
                 <button
                   type="button"
-                  onClick={() => onSelectDomain(undefined)}
-                  className="text-xs font-medium text-[#38BDF8] hover:underline cursor-pointer"
+                  aria-pressed={scope === "active"}
+                  onClick={() => setScopeOverride("active")}
+                  className={`px-3 py-1.5 rounded-[7px] cursor-pointer transition-colors ${
+                    scope === "active"
+                      ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/45"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  }`}
                 >
-                  Clear domain filter
+                  Active Research
                 </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={scope === "global"}
+                  onClick={() => setScopeOverride("global")}
+                  className={`px-3 py-1.5 rounded-[7px] cursor-pointer transition-colors ${
+                    scope === "global"
+                      ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/45"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  }`}
+                >
+                  Global Catalog
+                </button>
+              </div>
+            )}
+            {onSelectDomain && (
+              <label className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#94C5E8]/22 bg-[#0D1924]/90 px-2.5 py-1.5 text-xs text-[#C2D6E6]">
+                <span className="text-[#90A8BC] font-medium">Topic:</span>
+                <select
+                  aria-label="Filter regulations by domain"
+                  value={selectedDomain ?? ""}
+                  onChange={(e) =>
+                    onSelectDomain(
+                      (e.target.value || undefined) as ScoreDomain | undefined
+                    )
+                  }
+                  className="bg-transparent text-[#EBF4FA] font-semibold focus:outline-none cursor-pointer"
+                >
+                  <option value="" className="bg-[#091625]">
+                    All 7 Domains
+                  </option>
+                  {SCORE_DOMAIN_META.map((dom) => (
+                    <option key={dom.id} value={dom.id} className="bg-[#091625]">
+                      {dom.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {onOpenApiPanel && (
               <button
                 type="button"
-                aria-pressed={!selectedDomain}
-                onClick={() => onSelectDomain(undefined)}
-                className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-semibold cursor-pointer transition-colors ${
-                  !selectedDomain
-                    ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                    : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
-                }`}
+                onClick={onOpenApiPanel}
+                className="px-3 py-2 rounded-[9px] border border-[#00F59B]/50 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                All 7 Domains
+                <Terminal size={14} />
+                <span>/v1 API</span>
               </button>
-              {SCORE_DOMAIN_META.map((dom) => {
-                const active = selectedDomain === dom.id;
-                return (
-                  <button
-                    key={dom.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectDomain(active ? undefined : dom.id)}
-                    className={`px-2.5 py-1.5 rounded-[7px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                      active
-                        ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                        : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
-                    }`}
-                  >
-                    <span>{dom.shortLabel}</span>
-                    {dom.wedgeBadge && (
-                      <span className="font-mono-code text-[10px] px-1.5 py-0.2 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/45 text-[#FDE68A]">
-                        {dom.wedgeBadge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            )}
+          </div>
+        </header>
 
-            {selectedDomain && activeDomainMeta && (
-              <div className="rounded-[10px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2.5 fade-slide-in">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#EBF4FA]">
-                    {activeDomainMeta.fullLabel}
-                  </span>
-                  <span className="font-mono-code text-[11px] text-[#7DD3FC]">
-                    Active: {domainFeed.data?.data.activeRules.length ?? 0} · Isolated Bills: {domainFeed.data?.data.pendingProposals.length ?? 0}
-                  </span>
-                </div>
-                {domainFeed.isPending ? (
-                  <div className="text-xs text-[#90A8BC]">Loading /v1 domain statutes...</div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {(domainFeed.data?.data.activeRules ?? []).slice(0, 6).map((rule) => (
-                      <div
-                        key={rule.docId}
-                        className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/85 p-2.5 grid gap-1"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
-                            {rule.title}
-                          </span>
-                          <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
-                            {rule.jurisdictionId.toUpperCase()}
-                          </span>
-                        </div>
-                        <p className="m-0 text-[11px] text-[#C2D6E6] line-clamp-2">
-                          {rule.excerpt}
-                        </p>
-                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                          <span className="font-mono-code text-[#90A8BC]">
-                            {rule.modality} · {rule.perspective}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onAskRule(
-                                  `Explain ${rule.title} in ${rule.jurisdictionId.toUpperCase()} under ${activeDomainMeta.shortLabel}`
-                                )
-                              }
-                              className="text-[#00F59B] hover:underline font-medium cursor-pointer"
-                            >
-                              Explain
-                            </button>
-                            {rule.sourceUrl && (
-                              <a
-                                href={rule.sourceUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[#38BDF8] hover:underline inline-flex items-center gap-0.5"
-                              >
-                                <span>Source</span>
-                                <ExternalLink size={10} />
-                              </a>
-                            )}
-                          </div>
-                        </div>
+        {/* Active Domain Benchmark Expandable Card (only when a specific domain is chosen) */}
+        {onSelectDomain && selectedDomain && activeDomainMeta && (
+          <section
+            aria-label="Selected regulatory domain details"
+            className="rounded-2xl border border-[#38BDF8]/30 bg-[#0A1726]/95 p-3.5 sm:p-4 grid gap-3 fade-slide-in"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-[#EBF4FA]">
+                  {activeDomainMeta.fullLabel}
+                </span>
+                <span className="font-mono-code text-[11px] text-[#7DD3FC]">
+                  Active: {domainFeed.data?.data.activeRules.length ?? 0} · Pending: {domainFeed.data?.data.pendingProposals.length ?? 0}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectDomain(undefined)}
+                className="text-xs font-medium text-[#38BDF8] hover:underline cursor-pointer"
+              >
+                Clear topic filter
+              </button>
+            </div>
+            {domainFeed.isPending ? (
+              <div className="text-xs text-[#90A8BC]">Loading domain statutes...</div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {(domainFeed.data?.data.activeRules ?? []).slice(0, 6).map((rule) => (
+                  <div
+                    key={rule.docId}
+                    className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/85 p-2.5 grid gap-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                        {rule.title}
+                      </span>
+                      <span className="font-mono-code text-[10px] px-1.5 py-0.5 rounded border border-[#00F59B]/35 bg-[#00F59B]/10 text-[#00F59B] shrink-0">
+                        {rule.jurisdictionId.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="m-0 text-[11px] text-[#C2D6E6] line-clamp-2">
+                      {rule.excerpt}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                      <span className="font-mono-code text-[#90A8BC]">
+                        {rule.modality} · {rule.perspective}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskRule(
+                              `Explain ${rule.title} in ${rule.jurisdictionId.toUpperCase()} under ${activeDomainMeta.shortLabel}`
+                            )
+                          }
+                          className="text-[#00F59B] hover:underline font-medium cursor-pointer"
+                        >
+                          Explain
+                        </button>
+                        {rule.sourceUrl && (
+                          <a
+                            href={rule.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[#38BDF8] hover:underline inline-flex items-center gap-0.5"
+                          >
+                            <span>Source</span>
+                            <ExternalLink size={10} />
+                          </a>
+                        )}
                       </div>
-                    ))}
-                    {(domainFeed.data?.data.pendingProposals ?? []).slice(0, 2).map((bill) => (
-                      <div
-                        key={bill.docId}
-                        className="rounded-[8px] border border-[#F59E0B]/35 bg-[#3B2609]/45 p-2.5 grid gap-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#FDE68A]">
-                            {bill.title}
-                          </span>
-                          <span className="font-mono-code text-[10px] text-[#FCD34D] shrink-0">
-                            PENDING BILL
-                          </span>
-                        </div>
-                        <p className="m-0 text-[11px] text-[#FEF3C7]/90 line-clamp-2">
-                          {bill.excerpt}
-                        </p>
-                      </div>
-                    ))}
+                    </div>
                   </div>
-                )}
-                {(domainFeed.data?.unknownGaps ?? []).map((gap, idx) => (
-                  <div key={idx} className="text-xs text-[#90A8BC]">
-                    {gap}
+                ))}
+                {(domainFeed.data?.data.pendingProposals ?? []).slice(0, 2).map((bill) => (
+                  <div
+                    key={bill.docId}
+                    className="rounded-[8px] border border-[#F59E0B]/35 bg-[#3B2609]/45 p-2.5 grid gap-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#FDE68A]">
+                        {bill.title}
+                      </span>
+                      <span className="font-mono-code text-[10px] text-[#FCD34D] shrink-0">
+                        PENDING BILL
+                      </span>
+                    </div>
+                    <p className="m-0 text-[11px] text-[#FEF3C7]/90 line-clamp-2">
+                      {bill.excerpt}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -716,6 +809,140 @@ export function AnalyticsWorkspace({
             )}
           </section>
         )}
+
+        {/* 5-Pillar Risk Scorecard Radar + 30-Day Maritime Corridor Forecasts */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+            <div className="flex items-center justify-between gap-2">
+              <div className="grid gap-0.5">
+                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
+                  5-Pillar Risk Scorecard
+                </h2>
+                <span className="text-xs text-[#90A8BC]">
+                  Higher score = stronger readiness &amp; lower exposure
+                </span>
+              </div>
+              <span className="font-mono-code text-xs px-2 py-0.5 rounded bg-[#00F59B]/12 border border-[#00F59B]/35 text-[#00F59B]">
+                Avg {Math.round(scorecard.reduce((a, s) => a + s.score, 0) / scorecard.length)}/100
+              </span>
+            </div>
+
+            <div className="h-56 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={scorecard}>
+                  <PolarGrid stroke="#94C5E8" strokeOpacity={0.22} />
+                  <PolarAngleAxis
+                    dataKey="shortLabel"
+                    tick={{ fill: "#C2D6E6", fontSize: 11 }}
+                  />
+                  <PolarRadiusAxis
+                    angle={90}
+                    domain={[0, 100]}
+                    tick={{ fill: "#90A8BC", fontSize: 10 }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#081118",
+                      border: "1px solid rgba(56,189,248,0.35)",
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                      color: "#EBF4FA",
+                    }}
+                  />
+                  <Radar
+                    name="Readiness Score"
+                    dataKey="score"
+                    stroke={ORBIT_ACCENT}
+                    fill={ORBIT_ACCENT}
+                    fillOpacity={0.26}
+                  />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="grid gap-1.5">
+              {scorecard.map((pillar) => (
+                <MeterBar
+                  key={pillar.key}
+                  label={`${pillar.label} (${pillar.riskLevel})`}
+                  value={pillar.score}
+                  detail={`${pillar.score}/100 · ${pillar.headline}`}
+                  tone={
+                    pillar.score >= 76
+                      ? "accent"
+                      : pillar.score >= 56
+                      ? "cyan"
+                      : "warn"
+                  }
+                />
+              ))}
+            </div>
+          </section>
+
+          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+            <div className="flex items-center justify-between gap-2">
+              <div className="grid gap-0.5">
+                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
+                  <Compass size={15} className="text-[#38BDF8]" />
+                  <span>30-Day Maritime Chokepoint Forecast</span>
+                </h2>
+                <span className="text-xs text-[#90A8BC]">
+                  Disruption probability vs historical baseline (IMF PortWatch + GDELT)
+                </span>
+              </div>
+              <span className="font-mono-code text-[11px] text-[#7DD3FC]">
+                6 corridors
+              </span>
+            </div>
+
+            {corridorChartData.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-sky-200/20 bg-sky-200/[0.025] px-5 py-9 text-center text-sm text-[#C2D6E6]">
+                Loading corridor disruption forecasts...
+              </div>
+            ) : (
+              <>
+                <div className="h-56 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={corridorChartData}
+                      margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                    >
+                      <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+                      <CartesianGrid stroke="#94C5E8" strokeOpacity={0.12} vertical={false} />
+                      <XAxis dataKey="name" tick={{ fill: "#90A8BC", fontSize: 10 }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fill: "#9CB4C9", fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#081118",
+                          border: "1px solid rgba(56,189,248,0.35)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                          color: "#EBF4FA",
+                        }}
+                      />
+                      <Bar dataKey="disruptionPct" name="30d Disruption %" fill={ORBIT_CYAN} radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="baselinePct" name="Base Rate %" fill={ORBIT_WARN} radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {corridorChartData.map((c) => (
+                    <div
+                      key={c.name}
+                      className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/75 px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-semibold text-[#EBF4FA] truncate">{c.name}</span>
+                      <span className="font-mono-code text-[11px] text-[#7DD3FC] shrink-0">
+                        {c.disruptionPct}%{c.portwatchDelta != null ? ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ships` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
 
         {/* Regulatory history and outlook */}
         {historyTimeline.length > 0 && (
@@ -1078,7 +1305,7 @@ export function AnalyticsWorkspace({
                     />
                     <Bar
                       dataKey="score"
-                      name="Overall Score"
+                      name="Overall"
                       fill={ORBIT_ACCENT}
                       radius={[4, 4, 0, 0]}
                       cursor="pointer"
@@ -1088,6 +1315,18 @@ export function AnalyticsWorkspace({
                         )?.jurisdictionId;
                         if (jId) onLocateOrigin(jId);
                       }}
+                    />
+                    <Bar
+                      dataKey="legal"
+                      name="Legal"
+                      fill={ORBIT_CYAN}
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="esg"
+                      name="ESG"
+                      fill="#A78BFA"
+                      radius={[4, 4, 0, 0]}
                     />
                     <Bar
                       dataKey="tariff"
@@ -1109,20 +1348,31 @@ export function AnalyticsWorkspace({
 
             <div className="grid gap-2">
               {(supplyChain?.hubComparisons ?? []).map((h) => (
-                <MeterBar
+                <div
                   key={h.id}
-                  label={h.name}
-                  value={h.overallScore}
-                  detail={`${h.overallScore}/100  ~${h.estimatedTariffPct}% duty  ~${h.transitDaysToUs}d`}
-                  tone={
-                    h.overallScore >= 80
-                      ? "accent"
-                      : h.overallScore >= 65
-                      ? "cyan"
-                      : "warn"
-                  }
-                  onClick={() => onLocateOrigin(h.jurisdictionId)}
-                />
+                  className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/70 p-2.5 grid gap-1.5"
+                >
+                  <MeterBar
+                    label={h.name}
+                    value={h.overallScore}
+                    detail={`${h.overallScore}/100 · ~${h.estimatedTariffPct}% duty · ~${h.transitDaysToDestination ?? h.transitDaysToUs}d to ${h.destinationName ?? "market"}`}
+                    tone={
+                      h.overallScore >= 80
+                        ? "accent"
+                        : h.overallScore >= 65
+                        ? "cyan"
+                        : "warn"
+                    }
+                    onClick={() => onLocateOrigin(h.jurisdictionId)}
+                  />
+                  {(h.legalNotes || h.esgNotes || h.geopoliticalNotes) && (
+                    <div className="text-[11px] text-[#90A8BC] grid gap-0.5 leading-snug px-1">
+                      {h.legalNotes && <div><b className="text-[#BAE6FD]">Legal:</b> {h.legalNotes}</div>}
+                      {h.esgNotes && <div><b className="text-[#6CE6C2]">ESG:</b> {h.esgNotes}</div>}
+                      {h.geopoliticalNotes && <div><b className="text-[#FDE68A]">Geopolitics:</b> {h.geopoliticalNotes}</div>}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </section>
@@ -1527,7 +1777,24 @@ export function AnalyticsWorkspace({
               <span>Safety incidents</span>
             </h3>
             {(analytics?.incidents ?? []).length === 0 ? (
-              <div className="text-xs text-[#90A8BC]">{totals ? "None active" : "Incident data unavailable"}</div>
+              <div className="rounded-[9px] border border-dashed border-[#94C5E8]/20 bg-[#081522]/70 px-3.5 py-4 grid gap-2 text-xs text-[#90A8BC]">
+                <span>
+                  {hasActiveResearch && scope === "active"
+                    ? "No matching safety recalls recorded for this active product and route."
+                    : totals
+                    ? "None active"
+                    : "Incident data unavailable"}
+                </span>
+                {hasActiveResearch && scope === "active" && (
+                  <button
+                    type="button"
+                    onClick={() => setScopeOverride("global")}
+                    className="justify-self-start text-[#38BDF8] hover:underline font-semibold cursor-pointer"
+                  >
+                    View all global recalls →
+                  </button>
+                )}
+              </div>
             ) : (
               (analytics?.incidents ?? []).slice(0, 6).map((inc) => {
                 const key = `feed-inc-${inc.id}`;

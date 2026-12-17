@@ -1534,6 +1534,70 @@ export function BlueprintWorkspace({
                 </div>
               );
             })}
+
+            {(supplyChain?.hubComparisons ?? []).length > 0 && (
+              <div className="mt-2 pt-3 border-t border-[#94C5E8]/15 grid gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                    5-Pillar Hub Recommendations
+                  </span>
+                  {supplyChain?.hubComparisons?.[0]?.destinationName && (
+                    <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+                      to {supplyChain.hubComparisons[0].destinationName}
+                    </span>
+                  )}
+                </div>
+                {(supplyChain?.hubComparisons ?? []).map((hub) => (
+                  <div
+                    key={hub.id}
+                    className="rounded-[9px] border border-[#94C5E8]/18 bg-[#0D1924]/80 p-2.5 grid gap-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onLocateOrigin(hub.jurisdictionId)}
+                        className="text-xs font-semibold text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer text-left truncate"
+                      >
+                        {hub.name}
+                      </button>
+                      <span className="font-mono-code text-[11px] font-semibold text-[#00F59B] shrink-0">
+                        {hub.overallScore}/100 · ~{hub.estimatedTariffPct}% · ~{hub.transitDaysToDestination ?? hub.transitDaysToUs}d
+                      </span>
+                    </div>
+                    <p className="m-0 text-[11px] text-[#C2D6E6] leading-relaxed">
+                      {hub.tradeoff}
+                    </p>
+                    <div className="flex flex-wrap gap-1 text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#38BDF8]/30 text-[#BAE6FD]">
+                        Legal {hub.regulatoryEase}/100
+                      </span>
+                      {typeof hub.esgRiskScore === "number" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#00F59B]/30 text-[#6CE6C2]">
+                          ESG {hub.esgRiskScore}/100
+                        </span>
+                      )}
+                      {typeof hub.geopoliticalRiskScore === "number" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#F59E0B]/30 text-[#FDE68A]">
+                          Geo {hub.geopoliticalRiskScore}/100
+                        </span>
+                      )}
+                      {hub.sanctionsExposure && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#94C5E8]/25 text-[#C2D6E6]">
+                          Sanctions: {hub.sanctionsExposure}
+                        </span>
+                      )}
+                    </div>
+                    {(hub.legalNotes || hub.esgNotes || hub.geopoliticalNotes) && (
+                      <div className="text-[11px] text-[#90A8BC] grid gap-0.5 leading-snug pt-0.5">
+                        {hub.legalNotes && <div><b className="text-[#BAE6FD]">Legal:</b> {hub.legalNotes}</div>}
+                        {hub.esgNotes && <div><b className="text-[#6CE6C2]">ESG:</b> {hub.esgNotes}</div>}
+                        {hub.geopoliticalNotes && <div><b className="text-[#FDE68A]">Geopolitics:</b> {hub.geopoliticalNotes}</div>}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             </div>
           </div>
         )}
