@@ -657,7 +657,7 @@ export function AnalyticsWorkspace({
   const activeHubMeta = HUB_ITEMS.find((h) => h.id === activeHubTab) ?? HUB_ITEMS[0];
 
   const workspace = (
-    <div className="surface-clarity fixed inset-0 overflow-y-auto overscroll-contain bg-[#F5F7FA] px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-16 text-[#0F172A] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#15368A]">
+    <div className="surface-clarity fixed inset-0 overflow-y-auto overscroll-contain bg-[#F5F7FA] px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-24 text-[#0F172A] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#15368A]">
       <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-1">
           <div className="grid min-w-0 grid-cols-1 gap-2">

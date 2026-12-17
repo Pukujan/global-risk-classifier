@@ -220,6 +220,14 @@ export function SpatialCockpit({
       }
     };
 
+    const is3DWorkspace =
+      workspace === "globe" ||
+      workspace === "blueprint" ||
+      workspace === "graph";
+    if (!is3DWorkspace) {
+      onEmitCue(null);
+    }
+
     let cueTimer = 0;
     const emitTransientCue = (msg: string | null) => {
       window.clearTimeout(cueTimer);
@@ -240,7 +248,7 @@ export function SpatialCockpit({
       }
 
       const mod = e.ctrlKey || e.metaKey;
-      if (overviewOpen) return;
+      if (overviewOpen || !is3DWorkspace) return;
 
       if (mod && e.shiftKey) {
         emitTransientCue("Tilt 3D");
@@ -259,9 +267,7 @@ export function SpatialCockpit({
 
     const onKeyUp = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod && !e.shiftKey) {
-        emitTransientCue(null);
-      } else if (overviewOpen) {
+      if (!is3DWorkspace || overviewOpen || (!mod && !e.shiftKey)) {
         emitTransientCue(null);
       } else if (e.shiftKey && !mod) {
         emitTransientCue("Pan 3D");

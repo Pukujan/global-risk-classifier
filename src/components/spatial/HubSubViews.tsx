@@ -807,7 +807,10 @@ export function LogisticsView({
                 </div>
                 <div className="text-[11px] text-[#5B677A]">
                   Confidence {Math.round(f.confidenceBand.low * 100)}–{Math.round(f.confidenceBand.high * 100)}% · PortWatch YoY:{" "}
-                  {f.portwatchTransitDeltaPct === null ? "Unavailable" : `${f.portwatchTransitDeltaPct}%`} · GDELT 90d Z:{" "}
+                  {f.portwatchTransitDeltaPct === null
+                    ? "Unavailable"
+                    : `${f.portwatchTransitDeltaPct > 0 ? "+" : ""}${f.portwatchTransitDeltaPct}%`}{" "}
+                  · GDELT 90d Z:{" "}
                   {f.gdeltZVol === null ? "Insufficient history" : f.gdeltZVol.toFixed(2)}
                 </div>
                 <div className="flex items-center justify-between pt-1">

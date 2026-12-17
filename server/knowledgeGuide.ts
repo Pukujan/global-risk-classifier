@@ -1315,6 +1315,36 @@ export function filterAndRankRagMatches(params: {
       queryAndProdText
     );
 
+  const TOPIC_STOPWORDS = new Set([
+    "about", "actually", "after", "already", "also", "alternative", "alternatives",
+    "analysis", "anything", "around", "because", "between", "business", "businesses",
+    "chain", "check", "compare", "compared", "compliance", "country", "countries",
+    "current", "custom", "customer", "customers", "data", "details", "device", "devices",
+    "difference", "earning", "earnings", "equipment", "existing", "export", "exports",
+    "factory", "factories", "feature", "features", "global", "hardware", "import", "imports",
+    "industry", "info", "insight", "insights", "legal", "load", "logistics", "machine",
+    "machines", "machinery", "make", "makes", "manufacturing", "margin", "margins", "market",
+    "markets", "model", "models", "needed", "needs", "numbers", "older", "operate", "operates",
+    "overview", "partner", "partners", "parts", "price", "prices", "product", "products",
+    "profit", "profitable", "question", "recent", "regulation", "regulations", "regulatory",
+    "report", "reports", "research", "revenue", "right", "risk", "risks", "route", "routes",
+    "rules", "scan", "sell", "selling", "sense", "ship", "shipping", "should", "show",
+    "source", "sources", "state", "strategy", "supplier", "suppliers", "supply", "system",
+    "systems", "tariff", "tariffs", "tech", "technology", "their", "there", "these", "thing",
+    "things", "think", "tool", "tools", "trade", "using", "what", "whats", "where", "which",
+    "while", "would", "your",
+  ]);
+  const distinctiveDomainTokens = Array.from(
+    new Set(
+      queryAndProdText
+        .replace(/[^a-z0-9\s-]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 4 && !TOPIC_STOPWORDS.has(w))
+    )
+  );
+  const hasCustomOrBlankProduct =
+    params.products.length === 0 || params.products.some((p) => p.type === "custom");
+
   const allowedJurisdictions = new Set<string>();
   for (const stop of params.stops) {
     for (const id of resolveJurisdictionChain(stop.id)) {
@@ -1375,7 +1405,7 @@ export function filterAndRankRagMatches(params: {
     const combinedHay = `${lowerTitle} ${lowerContent}`;
     if (
       !wantsBatteryOrBike &&
-      /\b(e-?bike|powered bicycle|electric bicycle|micromobility|ul\s*2849|ul\s*2271)\b/.test(
+      /\b(e-?bike|powered bicycle|electric bicycle|micromobility|ul\s*2849|ul\s*2271|power\s*bank|lithium[-\s]?ion\s+battery|battery\s+pack|portable\s+charger|hoverboard|scooter|battery\s+fire|thermal\s+runaway)\b/.test(
         combinedHay
       )
     ) {
@@ -1384,6 +1414,15 @@ export function filterAndRankRagMatches(params: {
     if (
       !wantsSemi &&
       /\b(semiconductor|foundry wafer|3a090|4a090|shtc|cowos)\b/.test(combinedHay)
+    ) {
+      continue;
+    }
+    if (
+      hasCustomOrBlankProduct &&
+      !wantsBatteryOrBike &&
+      !wantsSemi &&
+      distinctiveDomainTokens.length > 0 &&
+      !distinctiveDomainTokens.some((tok) => combinedHay.includes(tok))
     ) {
       continue;
     }

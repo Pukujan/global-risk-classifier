@@ -106,6 +106,7 @@ export function BlueprintWorkspace({
   onAskAboutPart,
   productPicker: _productPicker,
   onOpenResearch,
+  surfaceTone = "telemetry",
 }: {
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
@@ -123,7 +124,11 @@ export function BlueprintWorkspace({
   onAskAboutPart: (question: string) => void;
   productPicker?: React.ReactNode;
   onOpenResearch?: () => void;
+  surfaceTone?: "clarity" | "telemetry";
 }) {
+  const isPaper = surfaceTone === "clarity";
+  const isPaperRef = useRef(isPaper);
+  isPaperRef.current = isPaper;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -302,7 +307,7 @@ export function BlueprintWorkspace({
     }
 
     const clearStudio = lightStudio(scene, renderer);
-    const model = buildBlueprintModel(preset, components);
+    const model = buildBlueprintModel(preset, components, { clarityPalette: isPaper });
     scene.add(model.root);
     motion.addEventListener("change", onMotionChange);
     const fitModel = () => {
@@ -540,7 +545,7 @@ export function BlueprintWorkspace({
           p.group.scale.setScalar(
             p.group.scale.x + (targetScale - p.group.scale.x) * 0.16
           );
-          renderPart(p, finishRef.current, focusId);
+          renderPart(p, finishRef.current, focusId, isPaperRef.current ? "#15368A" : "#78D5E3");
         }
 
         renderer.render(scene, camera);
@@ -608,7 +613,7 @@ export function BlueprintWorkspace({
       model.dispose();
       renderer.dispose();
     };
-  }, [compsSignature]);
+  }, [compsSignature, isPaper]);
 
   const activeOverride = activeComp ? hubOverrides[activeComp.id] ?? null : null;
   const highRiskCount = activeComp
@@ -683,7 +688,11 @@ export function BlueprintWorkspace({
   const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
   return (
-    <div className="fixed inset-0 bg-[#070A0E] pt-[54px] md:pl-[var(--workspace-rail-w,56px)] overflow-hidden">
+    <div
+      className={`fixed inset-0 pt-[54px] md:pl-[var(--workspace-rail-w,56px)] overflow-hidden transition-colors ${
+        isPaper ? "bg-[#F8FAFC]" : "bg-[#070A0E]"
+      }`}
+    >
       {/* Full-Screen 3D Blueprint Stage — Smoothly Pushes Aside When Floating Panel Opens */}
       <div
         onDragOver={(e) => {
@@ -712,7 +721,16 @@ export function BlueprintWorkspace({
           setDropTargetPartId(null);
           if (hit) applyDroppedHub(hit, hubId);
         }}
-        style={{ background: "radial-gradient(ellipse at center, #0B1119 0%, #070A0E 100%)" }}
+        style={
+          isPaper
+            ? {
+                backgroundColor: "#F8FAFC",
+                backgroundImage:
+                  "linear-gradient(to right, rgba(21,54,138,0.065) 1px, transparent 1px), linear-gradient(to bottom, rgba(21,54,138,0.065) 1px, transparent 1px)",
+                backgroundSize: "28px 28px",
+              }
+            : { background: "radial-gradient(ellipse at center, #0B1119 0%, #070A0E 100%)" }
+        }
         className={`relative h-full overflow-hidden transition-all duration-300 motion-reduce:transition-none ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
         } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
@@ -720,29 +738,36 @@ export function BlueprintWorkspace({
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
         <div className="relative h-full w-full @container">
-        {stageScales}
+        {!isPaper && stageScales}
         <div ref={mountRef} className="relative w-full h-full" />
 
         <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col gap-2">
         {hoveredComp && !inspectorOpen && !dropTargetPartId && (
-          <div data-blueprint-hover="true" className="pointer-events-none max-w-full self-start rounded-md border border-[#1E2936] bg-[#0E141C]/92 px-3.5 py-2 flex items-center gap-3 backdrop-blur-md fade-slide-in">
+          <div
+            data-blueprint-hover="true"
+            className={`pointer-events-none max-w-full self-start rounded-md border px-3.5 py-2 flex items-center gap-3 backdrop-blur-md fade-slide-in ${
+              isPaper
+                ? "border-[#DCE3EE] bg-[#FFFFFF]/95 shadow-sm"
+                : "border-[#1E2936] bg-[#0E141C]/92"
+            }`}
+          >
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-[#F1F5F9] truncate max-w-[220px]">
+              <div className={`text-xs font-semibold truncate max-w-[220px] ${isPaper ? "text-[#0F172A]" : "text-[#F1F5F9]"}`}>
                 {hoveredComp.component}
               </div>
-              <div className="font-mono-code text-[10px] text-[#78D5E3]">
+              <div className={`font-mono-code text-[10px] ${isPaper ? "text-[#15368A]" : "text-[#78D5E3]"}`}>
                 {hoveredOverride
                   ? `${hoveredOverride.hubName} (Live)`
                   : hoveredComp.primaryOriginName}
               </div>
             </div>
-            <div className="h-6 w-px bg-[#1E2936]" />
-            <div className="font-mono-code text-xs font-semibold text-[#78D5E3]">
+            <div className={`h-6 w-px ${isPaper ? "bg-[#DCE3EE]" : "bg-[#1E2936]"}`} />
+            <div className={`font-mono-code text-xs font-semibold ${isPaper ? "text-[#15368A]" : "text-[#78D5E3]"}`}>
               {hoveredOverride
                 ? estimate(hoveredOverride.tariffPct, "%")
                 : tariffLabel(hoveredComp.primaryTariffPct, hoveredComp.primaryTariffSource)}
             </div>
-            <div className="font-mono-code text-[11px] text-[#94A3B8]">
+            <div className={`font-mono-code text-[11px] ${isPaper ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>
               {estimate(hoveredOverride ? hoveredOverride.transitDays : hoveredComp.primaryTransitDays, "d")}
             </div>
           </div>
@@ -750,9 +775,15 @@ export function BlueprintWorkspace({
 
         </div>
         {loading && (
-          <div className="absolute inset-0 bg-[#070A0E]/70 backdrop-blur-sm flex items-center justify-center z-20">
-            <div className="rounded-lg border border-[#1E2936] bg-[#0E141C]/92 px-4 py-3 text-xs font-semibold text-[#78D5E3] flex items-center gap-2.5">
-              <span className="h-3.5 w-3.5 rounded-full border-2 border-[#78D5E3]/30 border-t-[#78D5E3] animate-spin" />
+          <div className={`absolute inset-0 backdrop-blur-sm flex items-center justify-center z-20 ${isPaper ? "bg-[#F8FAFC]/75" : "bg-[#070A0E]/70"}`}>
+            <div className={`rounded-lg border px-4 py-3 text-xs font-semibold flex items-center gap-2.5 ${
+              isPaper
+                ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#15368A] shadow-sm"
+                : "border-[#1E2936] bg-[#0E141C]/92 text-[#78D5E3]"
+            }`}>
+              <span className={`h-3.5 w-3.5 rounded-full border-2 animate-spin ${
+                isPaper ? "border-[#15368A]/25 border-t-[#15368A]" : "border-[#78D5E3]/30 border-t-[#78D5E3]"
+              }`} />
               <span>Generating live blueprint &amp; parts...</span>
             </div>
           </div>
@@ -760,16 +791,20 @@ export function BlueprintWorkspace({
 
         {!loading && (!supplyChain || supplyChain.components.length === 0) && (
           <div className="absolute inset-0 flex items-center justify-center z-20 px-4">
-            <div className="max-w-md rounded-xl bg-[#0E141C]/92 border border-[#1E2936] p-8 text-center grid gap-4 justify-items-center">
-              <div className="grid size-14 place-items-center rounded-2xl bg-[#78D5E3]/10 border border-[#1E2936] text-[#78D5E3]">
+            <div className={`max-w-md rounded-xl border p-8 text-center grid gap-4 justify-items-center ${
+              isPaper ? "bg-[#FFFFFF] border-[#DCE3EE] shadow-md" : "bg-[#0E141C]/92 border-[#1E2936]"
+            }`}>
+              <div className={`grid size-14 place-items-center rounded-2xl border ${
+                isPaper ? "bg-[#EEF2F7] border-[#DCE3EE] text-[#15368A]" : "bg-[#78D5E3]/10 border-[#1E2936] text-[#78D5E3]"
+              }`}>
                 <Box size={26} strokeWidth={1.5} />
               </div>
-              <h2 className="text-xl font-semibold tracking-tight text-[#F1F5F9]">
+              <h2 className={`text-xl font-semibold tracking-tight ${isPaper ? "text-[#0F172A]" : "text-[#F1F5F9]"}`}>
                 {supplyChain?.unavailable
                   ? `Live blueprint unavailable for ${supplyChain.productCategory}`
                   : "Explore a product in 3D"}
               </h2>
-              <p className="m-0 text-sm text-slate-300 leading-relaxed">
+              <p className={`m-0 text-sm leading-relaxed ${isPaper ? "text-[#475569]" : "text-slate-300"}`}>
                 {supplyChain?.unavailable
                   ? supplyChain.errorMessage ||
                     "The live supply-chain model could not be reached right now — no placeholder parts are shown."
@@ -785,7 +820,9 @@ export function BlueprintWorkspace({
                       onOpenResearch?.();
                     }
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  className={`px-4 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
+                    isPaper ? "bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]" : "bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9]"
+                  }`}
                 >
                   <MessageSquare size={15} />
                   {supplyChain?.productCategory ? "Research this product" : "Open Research Chat"}
@@ -805,7 +842,7 @@ export function BlueprintWorkspace({
           {calloutDefs.map((c) => {
             const isSel = (inspectorOpen && activeComp?.id === c.id) || hoveredPartId === c.id || dropTargetPartId === c.id;
             return (
-              <g key={c.id} color="#78D5E3" opacity={isSel ? 0.96 : 0.6}>
+              <g key={c.id} color={isPaper ? "#15368A" : "#78D5E3"} opacity={isSel ? 0.96 : isPaper ? 0.72 : 0.6}>
                 <polyline
                   data-bp-line={c.id}
                   points="50,50 72,24 95,24"
@@ -870,19 +907,33 @@ export function BlueprintWorkspace({
                 c.side === "right"
                   ? "right-[3%] @3xl:right-[7%]"
                   : "left-[3%] @3xl:left-[7%]"
-              } -translate-y-1/2 max-w-[29%] @lg:max-w-[30%] @3xl:max-w-[24%] flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border bg-[#0B1017]/94 font-mono-code text-[11px] tracking-[0.04em] uppercase cursor-pointer transition-colors backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-[#78D5E3] ${
-                isDrop
-                  ? "border-[#78D5E3] text-[#78D5E3] ring-2 ring-[#78D5E3]/25"
-                  : isSel || isHov
-                  ? "border-[#78D5E3] text-[#F1F5F9]"
-                  : c.overridden
-                  ? "border-[#78D5E3]/55 text-[#F1F5F9]"
-                  : "border-[#243242] text-[#F1F5F9]"
+              } -translate-y-1/2 max-w-[29%] @lg:max-w-[30%] @3xl:max-w-[24%] flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border font-mono-code text-[11px] tracking-[0.04em] uppercase cursor-pointer transition-colors backdrop-blur-sm ${
+                isPaper
+                  ? `focus-visible:outline-2 focus-visible:outline-[#15368A] bg-[#FFFFFF]/96 shadow-sm ${
+                      isDrop
+                        ? "border-[#15368A] text-[#15368A] ring-2 ring-[#15368A]/20"
+                        : isSel || isHov
+                          ? "border-[#15368A] text-[#0F172A]"
+                          : c.overridden
+                            ? "border-[#15368A]/65 text-[#0F172A]"
+                            : "border-[#DCE3EE] text-[#0F172A] hover:border-[#15368A]/60"
+                    }`
+                  : `focus-visible:outline-2 focus-visible:outline-[#78D5E3] bg-[#0B1017]/94 ${
+                      isDrop
+                        ? "border-[#78D5E3] text-[#78D5E3] ring-2 ring-[#78D5E3]/25"
+                        : isSel || isHov
+                          ? "border-[#78D5E3] text-[#F1F5F9]"
+                          : c.overridden
+                            ? "border-[#78D5E3]/55 text-[#F1F5F9]"
+                            : "border-[#243242] text-[#F1F5F9]"
+                    }`
               }`}
             >
-              <span aria-hidden className="hidden @3xl:inline text-[#78D5E3]">[{String(index + 1).padStart(2, "0")}]</span>
+              <span aria-hidden className={`hidden @3xl:inline font-semibold ${isPaper ? "text-[#15368A]" : "text-[#78D5E3]"}`}>
+                {isPaper ? String(index + 1).padStart(2, "0") : `[${String(index + 1).padStart(2, "0")}]`}
+              </span>
               <span className="truncate">{c.label}</span>
-              <span className="hidden @lg:inline shrink-0 text-[#94A3B8]">· {c.code}</span>
+              <span className={`hidden @lg:inline shrink-0 ${isPaper ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>· {c.code}</span>
               {c.lockedRisk && (
                 <span className="shrink-0 rounded-[3px] bg-[#E53935] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] leading-none text-[#FFFFFF]">
                   <span className="sr-only">Risk Lock</span>
@@ -931,7 +982,11 @@ export function BlueprintWorkspace({
             {hubsMenuOpen && (
               <div
                 data-spatial-dock="true"
-                className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full rounded-xl border border-[#1E2936] bg-[#0B1017]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md fade-slide-in"
+                className={`pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full rounded-xl border px-2.5 py-1.5 backdrop-blur-md fade-slide-in ${
+                  isPaper
+                    ? "border-[#DCE3EE] bg-[#FFFFFF]/96 shadow-lg"
+                    : "border-[#1E2936] bg-[#0B1017]/95 shadow-2xl"
+                }`}
               >
                 {DRAGGABLE_HUBS.map((hub) => (
                   <button
@@ -948,10 +1003,14 @@ export function BlueprintWorkspace({
                       if (targetId) applyDroppedHub(targetId, hub.id);
                       setHubsMenuOpen(false);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#1E2936] bg-[#0E141C] px-2.5 py-1 text-[11px] font-medium text-[#F1F5F9] hover:border-[#78D5E3]/55 hover:text-[#78D5E3] whitespace-nowrap cursor-pointer transition-colors"
+                    className={`inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      isPaper
+                        ? "border-[#DCE3EE] bg-[#F8FAFC] text-[#0F172A] hover:border-[#15368A] hover:text-[#15368A]"
+                        : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3]/55 hover:text-[#78D5E3]"
+                    }`}
                   >
                     <span>{hub.name}</span>
-                    <span className="font-mono-code text-[10px] text-[#94A3B8]">~{hub.tariffPct}%</span>
+                    <span className={`font-mono-code text-[10px] ${isPaper ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>~{hub.tariffPct}%</span>
                   </button>
                 ))}
               </div>
@@ -960,29 +1019,41 @@ export function BlueprintWorkspace({
             <div
               role="group"
               aria-label="Blueprint controls"
-              className="pointer-events-auto flex max-w-full flex-nowrap items-center justify-start @2xl:justify-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-[#1E2936] bg-[#0B1017]/94 px-2 py-1 text-[#F1F5F9] shadow-xl backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]"
+              className={`pointer-events-auto flex max-w-full flex-nowrap items-center justify-start @2xl:justify-center gap-1 overflow-x-auto no-scrollbar rounded-xl border px-2 py-1 shadow-xl backdrop-blur-md [&_button]:cursor-pointer ${
+                isPaper
+                  ? "border-[#DCE3EE] bg-[#FFFFFF]/96 text-[#0F172A] [&_button:focus-visible]:outline-[#15368A]"
+                  : "border-[#1E2936] bg-[#0B1017]/94 text-[#F1F5F9] [&_button:focus-visible]:outline-[#78D5E3]"
+              }`}
             >
-              <div role="group" aria-label="Render style" className="flex shrink-0 items-center rounded-lg bg-[#070A0E]/80 p-0.5">
+              <div role="group" aria-label="Render style" className={`flex shrink-0 items-center rounded-lg p-0.5 ${isPaper ? "bg-[#F1F5F9]" : "bg-[#070A0E]/80"}`}>
                 {finishes.map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     aria-pressed={finish === mode}
                     onClick={() => setFinish(mode)}
-                    className="h-8 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#F1F5F9]"
+                    className={`h-8 rounded-md px-2.5 text-xs font-medium whitespace-nowrap ${
+                      isPaper
+                        ? "text-[#475569] hover:text-[#0F172A] aria-pressed:bg-[#15368A] aria-pressed:text-[#FFFFFF]"
+                        : "text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#F1F5F9]"
+                    }`}
                   >
                     {mode}
                   </button>
                 ))}
               </div>
-              <span aria-hidden className="mx-1 hidden h-5 w-px shrink-0 bg-[#1E2936] @2xl:block" />
+              <span aria-hidden className={`mx-1 hidden h-5 w-px shrink-0 @2xl:block ${isPaper ? "bg-[#DCE3EE]" : "bg-[#1E2936]"}`} />
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   aria-label="Exploded view"
                   aria-pressed={explodeFactor > 0}
                   onClick={() => setExplodeFactor((v) => (v > 0 ? 0 : 1))}
-                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
+                    isPaper
+                      ? "hover:bg-[#EEF2F7] text-[#334155] aria-pressed:text-[#15368A]"
+                      : "hover:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  }`}
                 >
                   <Expand size={14} />
                   <span>{explodeFactor > 0 ? "Exploded" : "Assembled"}</span>
@@ -996,15 +1067,19 @@ export function BlueprintWorkspace({
                   step="0.01"
                   value={explodeFactor}
                   onChange={(e) => setExplodeFactor(e.currentTarget.valueAsNumber)}
-                  className="hidden @lg:block mx-1.5 h-1 w-20 cursor-pointer accent-[#78D5E3]"
+                  className={`hidden @lg:block mx-1.5 h-1 w-20 cursor-pointer ${isPaper ? "accent-[#15368A]" : "accent-[#78D5E3]"}`}
                 />
-                <span aria-hidden className="hidden h-5 w-px bg-[#1E2936] @2xl:block" />
+                <span aria-hidden className={`hidden h-5 w-px @2xl:block ${isPaper ? "bg-[#DCE3EE]" : "bg-[#1E2936]"}`} />
                 <button
                   type="button"
                   title={spinning ? "Pause rotation" : "Start rotation"}
                   aria-label="Auto-rotate"
                   aria-pressed={spinning}
-                  className="grid size-8 shrink-0 place-items-center rounded-md text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:text-[#78D5E3]"
+                  className={`grid size-8 shrink-0 place-items-center rounded-md ${
+                    isPaper
+                      ? "text-[#5B677A] hover:bg-[#EEF2F7] hover:text-[#0F172A] aria-pressed:text-[#15368A]"
+                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:text-[#78D5E3]"
+                  }`}
                   onClick={() => setSpinning((v) => !v)}
                 >
                   {spinning ? <Pause size={14} /> : <Play size={14} />}
@@ -1013,7 +1088,11 @@ export function BlueprintWorkspace({
                   type="button"
                   title="Reset view"
                   aria-label="Reset view"
-                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9]"
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
+                    isPaper
+                      ? "text-[#475569] hover:bg-[#EEF2F7] hover:text-[#0F172A]"
+                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9]"
+                  }`}
                   onClick={() => {
                     setSpinning(false);
                     resetView.current?.();
@@ -1027,7 +1106,11 @@ export function BlueprintWorkspace({
                   aria-label="Switch sourcing hub"
                   aria-pressed={hubsMenuOpen}
                   onClick={() => setHubsMenuOpen((v) => !v)}
-                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
+                    isPaper
+                      ? "text-[#475569] hover:bg-[#EEF2F7] hover:text-[#0F172A] aria-pressed:bg-[#EEF2F7] aria-pressed:text-[#15368A]"
+                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  }`}
                 >
                   <Layers size={13} />
                   <span className="hidden @2xl:inline">Hubs</span>
@@ -1044,7 +1127,11 @@ export function BlueprintWorkspace({
                       setInspectorOpen(true);
                     }
                   }}
-                  className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
+                    isPaper
+                      ? "text-[#475569] hover:bg-[#EEF2F7] hover:text-[#0F172A] aria-pressed:bg-[#EEF2F7] aria-pressed:text-[#15368A]"
+                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
+                  }`}
                 >
                   <Wrench size={13} />
                   <span className="hidden @3xl:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
@@ -1072,6 +1159,7 @@ export function BlueprintWorkspace({
             )
           }
           placement={panelPlacement}
+          tone={surfaceTone}
           onFlip={() => {
             if (isCompact) {
               setMobileEdge((e) => (e === "bottom" ? "top" : "bottom"));

@@ -402,4 +402,37 @@ describe("Phase 3 GDELT 2.0 Anomaly, Circuit Breaker & Walk-Forward Forecaster E
     expect(shiftedBacktest.brierModel).toBeLessThan(shiftedBacktest.brierPrior ?? 1);
     expect(shiftedBacktest.brierModel).toBeLessThan(shiftedBacktest.brierBaseline);
   });
+
+  it("differentiates corridor forecasts from live PortWatch transit deltas rather than collapsing to 22%", () => {
+    const sampleDeltas = [
+      { corridorId: "strait_of_hormuz", delta: -95.7 },
+      { corridorId: "bab_el_mandeb", delta: -22.1 },
+      { corridorId: "panama_canal", delta: -12.8 },
+      { corridorId: "strait_of_malacca", delta: -6.4 },
+      { corridorId: "taiwan_strait", delta: 0.3 },
+      { corridorId: "red_sea_suez", delta: 6.9 },
+    ];
+    const probs = sampleDeltas.map((row) =>
+      forecastCorridor30d({
+        corridorId: row.corridorId,
+        asOfDate: "2026-12-17",
+        includeNonCommercial: true,
+        dailyHistory: [
+          {
+            date: "2026-12-13",
+            gdeltVolume: 0,
+            gdeltTone: 0,
+            portwatchTransitDeltaPct: row.delta,
+            officialAdvisoryActive: false,
+          },
+        ],
+      })
+    );
+    const byId = Object.fromEntries(probs.map((p) => [p.corridorId, p.disruptionProb30d]));
+    expect(byId.strait_of_hormuz).toBeGreaterThanOrEqual(0.4);
+    expect(byId.bab_el_mandeb).toBeGreaterThanOrEqual(0.4);
+    expect(byId.panama_canal).toBeGreaterThan(0.25);
+    expect(byId.red_sea_suez).toBeLessThan(0.22);
+    expect(new Set(probs.map((p) => p.disruptionProb30d)).size).toBeGreaterThanOrEqual(5);
+  });
 });

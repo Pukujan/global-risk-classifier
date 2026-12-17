@@ -1,4 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { projectCorridorEventToGraph } from "../server/graphProjectors.js";
+import { spatialInstructions } from "../server/spatialPrompt.js";
+import { detectNavigationIntent } from "../server/tanstackAiStream.js";
 import {
   computeIdfWeights,
   jaroWinkler,
@@ -714,5 +719,80 @@ describe("Phase 2 Medallion Parsers, Entity Resolution & GLEIF Contagion", () =>
     expect(wapSummary.quarantinedIrrelevant).toBe(1);
     expect(wapSummary.quorumIngested).toBe(1);
     expect(mockIngest).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves full corridor event fields in graph projection and guards 3D key cues to 3D Studio", () => {
+    const withDelta = projectCorridorEventToGraph({
+      eventId: "imf-portwatch-bab-el-mandeb-2026-12-13",
+      provider: "imf_portwatch",
+      occurredAt: "2026-12-13T00:00:00.000Z",
+      jurisdictionId: null,
+      corridorId: "bab_el_mandeb",
+      actorPrimary: "IMF PortWatch (Bab el-Mandeb Strait)",
+      actorTarget: "Bab el-Mandeb Strait",
+      eventCategory: "chokepoint_congestion",
+      verifiedTier: "verified_incident",
+      severityScore: 4.7,
+      toneScore: null,
+      transitDeltaPct: -22.1,
+      licenseTier: "non_commercial",
+      attributionText: "IMF PortWatch Daily Chokepoints (Non-Commercial R&D)",
+      sourceUrl: "https://portwatch.imf.org/",
+      ingestedAt: "2026-12-17T00:00:00.000Z",
+    });
+    expect(withDelta.nodes[0]?.properties).toMatchObject({
+      eventId: "imf-portwatch-bab-el-mandeb-2026-12-13",
+      corridorId: "bab_el_mandeb",
+      transitDeltaPct: -22.1,
+    });
+
+    const withoutDelta = projectCorridorEventToGraph({
+      eventId: "adv-null-delta",
+      provider: "official_advisory",
+      occurredAt: "2026-12-13T00:00:00.000Z",
+      jurisdictionId: "tw",
+      corridorId: "taiwan_strait",
+      actorPrimary: "MARAD",
+      actorTarget: "Taiwan Strait",
+      eventCategory: "chokepoint_congestion",
+      verifiedTier: "official_notice",
+      severityScore: 6.0,
+      toneScore: null,
+      transitDeltaPct: null,
+      licenseTier: "public_domain",
+      attributionText: "MARAD",
+      sourceUrl: "https://www.maritime.dot.gov/msci-advisories",
+      ingestedAt: "2026-12-17T00:00:00.000Z",
+    });
+    expect(withoutDelta.nodes[0]?.properties?.transitDeltaPct).toBeNull();
+
+    const cockpitSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/SpatialCockpit.tsx"),
+      "utf8"
+    );
+    expect(cockpitSrc).toContain("is3DWorkspace");
+    expect(cockpitSrc).toContain("if (overviewOpen || !is3DWorkspace) return;");
+  });
+
+  it("routes natural-language navigation, mode switches, and PDF export deterministically while enforcing prompt honesty", () => {
+    expect(detectNavigationIntent("show blueprint")).toEqual({ switchWorkspace: "blueprint" });
+    expect(detectNavigationIntent("open suppliers")).toEqual({
+      switchWorkspace: "analytics",
+      hubTab: "suppliers",
+    });
+    expect(detectNavigationIntent("open tariffs")).toEqual({
+      switchWorkspace: "analytics",
+      hubTab: "tariffs",
+    });
+    expect(detectNavigationIntent("export pdf report")).toEqual({ openReportExport: true });
+    expect(detectNavigationIntent("switch to friendly mode")).toEqual({ surfaceMode: "friendly" });
+    expect(detectNavigationIntent("switch to technical mode")).toEqual({ surfaceMode: "technical" });
+    expect(detectNavigationIntent("is it profitable and what are competitor revenues?")).toEqual({});
+
+    const joinedPrompt = spatialInstructions.join("\n");
+    expect(joinedPrompt).toMatch(/rough background estimates/i);
+    expect(joinedPrompt).toMatch(/NEVER claim suppliers, factories, or certificates were 'screened'/i);
+    expect(joinedPrompt).toMatch(/Never output raw ```mermaid/i);
+    expect(joinedPrompt).toMatch(/Starting example assumed/i);
   });
 });

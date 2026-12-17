@@ -134,6 +134,66 @@ export function parseMaradMsciHtml(
   return out;
 }
 
+async function fetchMaradFederalRegisterFallback(
+  nowIso: string
+): Promise<{ events: SilverGeopoliticalEvent[]; digestInput: string }> {
+  const url = `${FEDERAL_REGISTER_API_URL}?conditions%5Bagencies%5D%5B%5D=maritime-administration&per_page=25`;
+  const res = await fetchWithTimeout(url, {
+    timeoutMs: 12_000,
+    headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
+  });
+  if (!res.ok) {
+    return { events: [], digestInput: "" };
+  }
+  const body = (await res.json()) as {
+    results?: Array<{
+      document_number?: string;
+      title?: string;
+      abstract?: string | null;
+      html_url?: string;
+      publication_date?: string;
+    }>;
+  };
+  const docs = Array.isArray(body.results) ? body.results : [];
+  const events: SilverGeopoliticalEvent[] = [];
+  for (const doc of docs) {
+    const combined = `${doc.title ?? ""} ${doc.abstract ?? ""}`.trim();
+    const corridorId = inferCorridorFromText(combined);
+    if (!corridorId) continue;
+
+    const pubMs =
+      doc.publication_date && !Number.isNaN(Date.parse(doc.publication_date))
+        ? Date.parse(doc.publication_date)
+        : Date.parse(nowIso);
+    const occurredAt = new Date(pubMs).toISOString();
+    const expiresAt = new Date(pubMs + 90 * 86_400_000).toISOString();
+    const highKinetic = /\b(attack|missile|drone|seizure|mining|blockade|hostile|threat|security)\b/i.test(
+      combined
+    );
+    const docId = (doc.document_number ?? sha256Hex(combined).slice(0, 10)).trim();
+    events.push({
+      eventId: `marad-fr-${docId}`,
+      provider: "official_advisory",
+      occurredAt,
+      expiresAt,
+      jurisdictionId: corridorId === "taiwan_strait" ? "tw" : null,
+      corridorId,
+      actorPrimary: "U.S. Maritime Administration (Federal Register)",
+      actorTarget: corridorId,
+      eventCategory: highKinetic ? "port_blockade" : "chokepoint_congestion",
+      verifiedTier: "official_notice",
+      severityScore: highKinetic ? 8.2 : 6.0,
+      toneScore: null,
+      transitDeltaPct: null,
+      licenseTier: "public_domain",
+      attributionText: "Federal Register MARAD Notices (Public Domain)",
+      sourceUrl: doc.html_url || MARAD_MSCI_URL,
+      ingestedAt: nowIso,
+    });
+  }
+  return { events, digestInput: JSON.stringify(docs) };
+}
+
 export async function fetchMaradMsciAdvisories(options?: {
   archiveToDuckLake?: boolean;
 }): Promise<{
@@ -143,23 +203,45 @@ export async function fetchMaradMsciAdvisories(options?: {
 }> {
   const nowIso = new Date().toISOString();
   try {
-    const res = await fetchWithTimeout(MARAD_MSCI_URL, {
-      timeoutMs: 15_000,
-      headers: { "User-Agent": POLITE_UA, Accept: "text/html" },
-    });
-    if (!res.ok) {
-      return { events: [], manifest: null, error: `MARAD HTTP ${res.status}` };
+    let events: SilverGeopoliticalEvent[] = [];
+    let rawForDigest = "";
+    let usedFallback = false;
+
+    try {
+      const res = await fetchWithTimeout(MARAD_MSCI_URL, {
+        timeoutMs: 15_000,
+        headers: { "User-Agent": POLITE_UA, Accept: "text/html" },
+      });
+      if (res.ok) {
+        const html = await res.text();
+        rawForDigest = html;
+        events = parseMaradMsciHtml(html, nowIso);
+      }
+    } catch {
+      // Fall through to official Federal Register MARAD query below
     }
-    const html = await res.text();
-    const events = parseMaradMsciHtml(html, nowIso);
+
+    if (events.length === 0) {
+      const fallback = await fetchMaradFederalRegisterFallback(nowIso).catch(() => ({
+        events: [] as SilverGeopoliticalEvent[],
+        digestInput: "",
+      }));
+      events = fallback.events;
+      if (fallback.digestInput) {
+        rawForDigest = fallback.digestInput;
+        usedFallback = true;
+      }
+    }
+
     if (options?.archiveToDuckLake === false) {
       return { events, manifest: null };
     }
 
+    const sourceUsed = usedFallback ? FEDERAL_REGISTER_API_URL : MARAD_MSCI_URL;
     const obs = chunkRecordsAsObservations(events, {
       prefix: "marad-msci",
       sourceKind: "corridor_advisory",
-      sourceUrl: MARAD_MSCI_URL,
+      sourceUrl: sourceUsed,
       jurisdiction: "us",
       chunkSize: 100,
     });
@@ -169,10 +251,10 @@ export async function fetchMaradMsciAdvisories(options?: {
       domainRowCount: events.length,
       minRowCountThreshold: 0,
       maxAgeHours: 24,
-      sourceUrl: MARAD_MSCI_URL,
+      sourceUrl: sourceUsed,
       licenseTier: "public_domain",
       syncedAt: nowIso,
-      rawDigest: sha256Hex(html),
+      rawDigest: sha256Hex(rawForDigest || nowIso),
     });
     return { events, manifest };
   } catch (err) {

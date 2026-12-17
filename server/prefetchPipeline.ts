@@ -19,6 +19,8 @@ import {
   type DatasetSlug,
   type EffectiveLaneTariff,
   type EntityScreeningHit,
+  type EventVerificationTier,
+  type LicenseTier,
   type SilverGeopoliticalEvent,
   type SilverSanctionedEntity,
   type SilverTariffRate,
@@ -753,6 +755,79 @@ export function upsertEventCache(rows: SilverGeopoliticalEvent[]): void {
   for (const r of rows) eventCache.set(r.eventId, r);
 }
 
+const VALID_CORRIDOR_PROVIDERS = new Set(["gdelt_v2", "imf_portwatch", "official_advisory"]);
+
+export async function hydrateCorridorEventsFromGraph(): Promise<number> {
+  if (process.env.NODE_ENV === "test") return 0;
+  try {
+    const res = await octoClient.queryGraph<Record<string, unknown>>(
+      "SELECT FROM GeopoliticalEvent ORDER BY occurredAt DESC LIMIT 500"
+    );
+    if (!res.ok || !Array.isArray(res.rows) || res.rows.length === 0) {
+      return 0;
+    }
+
+    const hydrated: SilverGeopoliticalEvent[] = [];
+    for (const row of res.rows) {
+      const p =
+        row.properties && typeof row.properties === "object"
+          ? (row.properties as Record<string, unknown>)
+          : row;
+      const eventId = String(p.eventId ?? row.key ?? "").trim();
+      const provider = String(p.provider ?? "").trim();
+      const occurredAt = String(p.occurredAt ?? "").trim();
+      const rawCorridor = String(p.corridorId ?? "").trim();
+      const rawJurisdiction = String(p.jurisdictionId ?? "").trim();
+      if (
+        !eventId ||
+        !occurredAt ||
+        !VALID_CORRIDOR_PROVIDERS.has(provider) ||
+        (!rawCorridor && !rawJurisdiction)
+      ) {
+        continue;
+      }
+
+      hydrated.push({
+        eventId,
+        provider: provider as SilverGeopoliticalEvent["provider"],
+        occurredAt,
+        expiresAt: String(p.expiresAt ?? "").trim() || null,
+        corridorId: (rawCorridor || null) as CorridorId | null,
+        jurisdictionId: rawJurisdiction || null,
+        actorPrimary: String(p.actorPrimary ?? "").trim() || null,
+        actorTarget: String(p.actorTarget ?? "").trim() || null,
+        eventCategory: (String(p.eventCategory ?? "").trim() ||
+          "chokepoint_congestion") as SilverGeopoliticalEvent["eventCategory"],
+        verifiedTier: (String(p.verifiedTier ?? "").trim() ||
+          "verified_incident") as EventVerificationTier,
+        severityScore:
+          typeof p.severityScore === "number" && Number.isFinite(p.severityScore)
+            ? p.severityScore
+            : 5.0,
+        toneScore:
+          typeof p.toneScore === "number" && Number.isFinite(p.toneScore)
+            ? p.toneScore
+            : null,
+        transitDeltaPct:
+          typeof p.transitDeltaPct === "number" && Number.isFinite(p.transitDeltaPct)
+            ? p.transitDeltaPct
+            : null,
+        licenseTier: (String(p.licenseTier ?? "").trim() || "public_domain") as LicenseTier,
+        attributionText: String(p.attributionText ?? "").trim() || provider,
+        sourceUrl: String(p.sourceUrl ?? "").trim() || null,
+        ingestedAt: String(p.ingestedAt ?? "").trim() || occurredAt,
+      });
+    }
+
+    if (hydrated.length > 0) {
+      upsertEventCache(hydrated);
+    }
+    return hydrated.length;
+  } catch {
+    return 0;
+  }
+}
+
 export function setChapter99Overlays(overlays: Chapter99OverlayEntry[]): void {
   cachedCh99Overlays = overlays;
 }
@@ -1250,7 +1325,9 @@ export async function syncSanctionsFromOfficialLists(
   return { synced: bulk.entities.length };
 }
 
-export async function syncCorridorPulse(observations?: Observation[]): Promise<{ synced: number }> {
+let corridorSyncInFlight: Promise<{ synced: number }> | null = null;
+
+async function runSyncCorridorPulse(observations?: Observation[]): Promise<{ synced: number }> {
   const [maradRes, portWatchRes] = await Promise.all([
     fetchMaradMsciAdvisories(),
     fetchImfPortWatchChokepoints(),
@@ -1259,10 +1336,16 @@ export async function syncCorridorPulse(observations?: Observation[]): Promise<{
   if (maradRes.manifest) setDatasetManifest(maradRes.manifest);
   if (portWatchRes.manifest) setDatasetManifest(portWatchRes.manifest);
 
-  const collectedEvents: SilverGeopoliticalEvent[] = [
+  const immediateEvents: SilverGeopoliticalEvent[] = [
     ...maradRes.events,
     ...portWatchRes.events,
   ];
+  // Populate live PortWatch & maritime advisories immediately before sequential GDELT calls
+  if (immediateEvents.length > 0) {
+    upsertEventCache(immediateEvents);
+  }
+
+  const collectedEvents: SilverGeopoliticalEvent[] = [...immediateEvents];
 
   // Secondary media signal via GDELT 2.0 90-day timelinevol with circuit-breaker
   const nowIso = new Date().toISOString();
@@ -1345,6 +1428,9 @@ export async function syncCorridorPulse(observations?: Observation[]): Promise<{
   if (dailyGdeltBatch.length > 0) {
     upsertEventCache(dailyGdeltBatch);
   }
+  if (collectedEvents.length > 0) {
+    upsertEventCache(collectedEvents);
+  }
 
   if (observations && collectedEvents.length > 0) {
     observations.push({
@@ -1361,13 +1447,26 @@ export async function syncCorridorPulse(observations?: Observation[]): Promise<{
     });
   }
 
-  const synced = await persistGraphBatchesAndApply(
-    collectedEvents,
-    projectCorridorEventToGraph,
-    (batch) => upsertEventCache(batch),
-    100
-  );
-  return { synced };
+  let persisted = 0;
+  try {
+    persisted = await persistGraphBatchesAndApply(
+      collectedEvents,
+      projectCorridorEventToGraph,
+      (batch) => upsertEventCache(batch),
+      100
+    );
+  } catch {
+    // Keep serving live in-memory events even if Octo graph persistence fails temporarily
+  }
+  return { synced: Math.max(persisted, collectedEvents.length) + dailyGdeltBatch.length };
+}
+
+export async function syncCorridorPulse(observations?: Observation[]): Promise<{ synced: number }> {
+  if (corridorSyncInFlight) return corridorSyncInFlight;
+  corridorSyncInFlight = runSyncCorridorPulse(observations).finally(() => {
+    corridorSyncInFlight = null;
+  });
+  return corridorSyncInFlight;
 }
 
 const POLITE_UA_FALLBACK = POLITE_BOT_USER_AGENT;

@@ -65,9 +65,11 @@ import {
   analyzeSupplyChainDynamic,
 } from "./supplyChainEngine.js";
 import {
+  detectNavigationIntent,
   extractDirectivesAndChoices,
   streamWithTanStackAI,
   type A2UIChoiceCard,
+  type HubTabId,
 } from "./tanstackAiStream.js";
 import {
   CORE_CHOKEPOINT_IDS,
@@ -76,6 +78,7 @@ import {
   getCorridorEventsForTarget,
   getSanctionsCoverageStatus,
   getTariffCoverageStatus,
+  hydrateCorridorEventsFromGraph,
   OFFICIAL_SOURCE_REGISTRY,
   queryCorridorPulseRollup,
   queryEffectiveLaneTariffs,
@@ -84,6 +87,7 @@ import {
   screenEntitiesLocally,
   startEltScheduler,
   startPrefetchScheduler,
+  syncCorridorPulse,
 } from "./prefetchPipeline.js";
 import { forecastCorridor30d } from "./feeds/corridorForecaster.js";
 import type { CorridorDailyObservation } from "./dataModel.js";
@@ -1730,8 +1734,9 @@ app.post("/api/chat/ask", async (req, res) => {
     "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
     "6. If the user asks where to assemble, manufacture, or optimize cost/tariffs, compare concrete, realistic manufacturing hubs (such as Vietnam, Mexico, Malaysia, Taiwan, India, Japan, or China) and explain the tariff, export-control, and logistics trade-offs plainly.",
     "7. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
-    "8. CRITICAL: Always answer the user's ACTUAL question first. If the user is asking about a new product, industry, or destination country (such as agricultural machinery to India, robotics, solar equipment, etc.) rather than the previously selected product or route, focus 100% on their actual question — NEVER talk about e-bikes or old stops they did not ask about.",
-    "9. If the user's question introduces a different product or country than the active setup, append ONE final metadata line at the very bottom (never mentioned in prose) using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role>]]",
+    "8. Strict source & estimate honesty: Whenever you mention prices, profit margins, market sizes, company revenues, or unverified rules/tariffs not explicitly shown above, label them UP FRONT as rough background estimates from general knowledge. NEVER claim suppliers or certificates were 'screened' or 'verified' unless uploaded supplier/certificate data was checked. NEVER output raw ```mermaid blocks or ASCII flowcharts.",
+    "9. CRITICAL: Always answer the user's ACTUAL question first. If the user is asking about a new product, industry, or destination country (such as agricultural machinery to India, robotics, solar equipment, etc.) rather than the previously selected product or route, focus 100% on their actual question — NEVER talk about e-bikes or old stops they did not ask about.",
+    "10. If the user's question introduces a different product or country than the active setup, or asks to open/export a screen/tab/PDF, append ONE final metadata line at the very bottom (never mentioned in prose) using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role> | view=<optional screen> | tab=<optional hub tab> | action=<optional export_pdf>]]",
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -1892,12 +1897,16 @@ app.post("/api/chat/ask", async (req, res) => {
     }
   }
 
+  const explicitNav = detectNavigationIntent(question);
   const uiActions: {
     setStops?: RouteStop[];
     setProducts?: ProductSpec[];
     focusLocationId?: string | null;
     switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
+    hubTab?: HubTabId;
+    surfaceMode?: "friendly" | "technical";
     openVrRoom?: boolean;
+    openReportExport?: boolean;
   } = {};
   if (finalStopsInferred) {
     uiActions.setStops = finalNormalizedStops;
@@ -1908,12 +1917,16 @@ app.post("/api/chat/ask", async (req, res) => {
   if (focusLocationId !== undefined) {
     uiActions.focusLocationId = focusLocationId;
   }
-  if (parsedMeta.directive.switchWorkspace) {
-    uiActions.switchWorkspace = parsedMeta.directive.switchWorkspace;
-  }
-  if (parsedMeta.directive.openVrRoom) {
-    uiActions.openVrRoom = true;
-  }
+  const targetWorkspace = explicitNav.switchWorkspace ?? parsedMeta.directive.switchWorkspace;
+  const targetHubTab = explicitNav.hubTab ?? parsedMeta.directive.hubTab;
+  const targetSurface = explicitNav.surfaceMode ?? parsedMeta.directive.surfaceMode;
+  const targetVr = explicitNav.openVrRoom ?? parsedMeta.directive.openVrRoom;
+  const targetPdf = explicitNav.openReportExport ?? parsedMeta.directive.openReportExport;
+  if (targetWorkspace) uiActions.switchWorkspace = targetWorkspace;
+  if (targetHubTab) uiActions.hubTab = targetHubTab;
+  if (targetSurface) uiActions.surfaceMode = targetSurface;
+  if (targetVr) uiActions.openVrRoom = true;
+  if (targetPdf) uiActions.openReportExport = true;
 
   res.json({
     answer,
@@ -2081,7 +2094,7 @@ app.post("/api/chat/stream", async (req, res) => {
 
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
-    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — infer directly from the user's question"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
+    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — if suggesting an example, label it clearly as a starting example assumed (not your confirmed setup yet)"}, uploadedFilesAttached=${documentContext ? "yes" : "no (NO suppliers or certificates uploaded — NEVER claim suppliers or certs were screened)"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
     "",
     documentContext
       ? `Uploaded user project files (ground your answers in these real details):\n${documentContext}\n`
@@ -2204,21 +2217,29 @@ app.post("/api/chat/stream", async (req, res) => {
         : supplyChain
       : null;
 
+  const explicitNav = detectNavigationIntent(question);
   const uiActions: {
     setStops?: RouteStop[];
     setProducts?: ProductSpec[];
     focusLocationId?: string | null;
     switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
+    hubTab?: HubTabId;
+    surfaceMode?: "friendly" | "technical";
     openVrRoom?: boolean;
+    openReportExport?: boolean;
   } = {};
   if (finalStopsInferred) uiActions.setStops = finalNormalizedStops;
   if (finalProductsInferred) uiActions.setProducts = finalProducts;
-  if (parsedDirectives.directive.switchWorkspace) {
-    uiActions.switchWorkspace = parsedDirectives.directive.switchWorkspace;
-  }
-  if (parsedDirectives.directive.openVrRoom) {
-    uiActions.openVrRoom = true;
-  }
+  const targetWorkspace = explicitNav.switchWorkspace ?? parsedDirectives.directive.switchWorkspace;
+  const targetHubTab = explicitNav.hubTab ?? parsedDirectives.directive.hubTab;
+  const targetSurface = explicitNav.surfaceMode ?? parsedDirectives.directive.surfaceMode;
+  const targetVr = explicitNav.openVrRoom ?? parsedDirectives.directive.openVrRoom;
+  const targetPdf = explicitNav.openReportExport ?? parsedDirectives.directive.openReportExport;
+  if (targetWorkspace) uiActions.switchWorkspace = targetWorkspace;
+  if (targetHubTab) uiActions.hubTab = targetHubTab;
+  if (targetSurface) uiActions.surfaceMode = targetSurface;
+  if (targetVr) uiActions.openVrRoom = true;
+  if (targetPdf) uiActions.openReportExport = true;
 
   void octoClient.recordOtelSpan({
     name: "chat.stream",
@@ -4239,6 +4260,20 @@ if (isMain) {
         console.log(
           `Global Risk Classifier API listening on http://localhost:${port} (storage: ${mode})`
         );
+        if (process.env.NODE_ENV !== "test") {
+          void hydrateCorridorEventsFromGraph()
+            .then((hydrated) => {
+              if (hydrated > 0) {
+                console.log(`Hydrated ${hydrated} corridor events from Octo graph`);
+              }
+            })
+            .catch((err) => console.warn("Corridor graph hydration skipped:", err))
+            .finally(() => {
+              syncCorridorPulse()
+                .then((res) => console.log(`Startup corridor pulse synced ${res.synced} events`))
+                .catch((err) => console.warn("Startup corridor pulse failed:", err));
+            });
+        }
       });
     })
     .catch((err) => {

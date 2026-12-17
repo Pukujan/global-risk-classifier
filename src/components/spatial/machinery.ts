@@ -23,6 +23,7 @@ export function lightStudio(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 
 const lensGlass = "#194966";
 const reservoir = "#2c4050";
+const clarityTank = "#d8e3f0";
 
 export function dronePartVerticalRank(label: string): number {
   const s = label.toLowerCase();
@@ -37,11 +38,15 @@ export function dronePartVerticalRank(label: string): number {
 // fins and contacts don't each require an extra pair of draw calls.
 export function machineLayer(
   part: Pick<ComponentOriginItem, "shape" | "component" | "family" | "solids">,
-  options?: { isDroneAssembly?: boolean },
+  options?: { isDroneAssembly?: boolean; clarityPalette?: boolean },
 ) {
-  const steel = "#7f93a6",
-    dark = "#18202b",
-    graphite = "#0f151d",
+  const clarity = Boolean(options?.clarityPalette);
+  const steel = clarity ? "#94a3b8" : "#7f93a6",
+    dark = clarity ? "#2b52b0" : "#18202b",
+    graphite = clarity ? "#1e3a8a" : "#0f151d",
+    propBlade = clarity ? "#334155" : graphite,
+    tankShell = clarity ? clarityTank : reservoir,
+    boomRod = clarity ? "#c8a35a" : graphite,
     copper = "#c47d44";
   type Point = [number, number, number];
   const quarterTurn = Math.PI / 2;
@@ -239,7 +244,7 @@ export function machineLayer(
         disk(0.106, 0.024, graphite, 0.118, x, z, 28);
         disk(0.052, 0.034, steel, 0.142, x, z, 16);
         for (const theta of [0, Math.PI]) {
-          place(blade(hand), steel, x, 0.155, z, theta + hand * 0.54);
+          place(blade(hand), propBlade, x, 0.155, z, theta + hand * 0.54);
         }
         disk(0.042, 0.028, graphite, 0.17, x, z, 16);
       }
@@ -285,7 +290,7 @@ export function machineLayer(
         studs(x, 0.112, z, 6, 0.078, 0.01);
         disk(0.055, 0.038, steel, 0.122, x, z, 14);
         for (const theta of [0, Math.PI]) {
-          place(blade(hand), graphite, x, 0.145, z, theta + hand * 0.54);
+          place(blade(hand), propBlade, x, 0.145, z, theta + hand * 0.54);
         }
         disk(0.044, 0.028, graphite, 0.16, x, z, 16);
         place(new THREE.CylinderGeometry(0.01, 0.042, 0.065, 20), steel, x, 0.198, z);
@@ -318,18 +323,18 @@ export function machineLayer(
   function spraySystem() {
     // Smoked dark molded tank, angled carbon landing skids & wide horizontal spray boom
     slab(0.78, 0.055, 0.62, dark, 0, 0.19);
-    slab(0.72, 0.31, 0.56, reservoir, 0, 0.03);
-    slab(0.62, 0.065, 0.48, reservoir, 0, -0.14);
+    slab(0.72, 0.31, 0.56, tankShell, 0, 0.03);
+    slab(0.62, 0.065, 0.48, tankShell, 0, -0.14);
     for (const x of [-0.26, 0.26]) {
-      slab(0.032, 0.33, 0.58, graphite, x, 0.03);
+      slab(0.032, 0.33, 0.58, clarity ? "#94a3b8" : graphite, x, 0.03);
     }
     place(collar(0.14, 0.1, 0.042), steel, 0, 0.225, -0.04);
-    disk(0.098, 0.052, graphite, 0.245, 0, -0.04);
+    disk(0.098, 0.052, clarity ? "#64748b" : graphite, 0.245, 0, -0.04);
 
-    // Twin angled tubular carbon landing skids + dampened foot tubes
+    // Twin angled tubular landing skids + dampened foot tubes
     for (const s of sides) {
-      rod([s * 0.22, 0.18, -0.24], [s * 0.48, -0.34, -0.34], 0.022, graphite);
-      rod([s * 0.22, 0.18, 0.24], [s * 0.48, -0.34, 0.34], 0.022, graphite);
+      rod([s * 0.22, 0.18, -0.24], [s * 0.48, -0.34, -0.34], 0.022, propBlade);
+      rod([s * 0.22, 0.18, 0.24], [s * 0.48, -0.34, 0.34], 0.022, propBlade);
       rod([s * 0.48, -0.34, -0.46], [s * 0.48, -0.34, 0.46], 0.026, rubber);
     }
 
@@ -337,7 +342,7 @@ export function machineLayer(
     slab(0.36, 0.11, 0.24, dark, 0, -0.18);
     disk(0.068, 0.09, copper, -0.19, -0.08, 0.1, 16);
     for (const y of [-0.24, -0.31]) {
-      rod([-1.28, y, 0.08], [1.28, y, 0.08], 0.02, graphite);
+      rod([-1.28, y, 0.08], [1.28, y, 0.08], 0.02, boomRod);
     }
     for (const sx of sides) {
       pipe(
@@ -786,7 +791,7 @@ function addWirePart(
     color: new THREE.Color(color),
     emissive: color,
     emissiveIntensity: 0.035,
-    metalness: color === reservoir || color === lensGlass ? 0.12 : 0.78,
+    metalness: color === reservoir || color === clarityTank || color === lensGlass ? 0.12 : 0.78,
     roughness: color === lensGlass ? 0.085 : 0.29,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -796,7 +801,7 @@ function addWirePart(
     depthWrite: false,
   });
   hitMat.userData.shellOpacity =
-    color === reservoir ? 0.68 : color === lensGlass ? 0.39 : 1;
+    color === reservoir ? 0.68 : color === clarityTank ? 0.56 : color === lensGlass ? 0.39 : 1;
   const hit = new THREE.Mesh(geo, hitMat);
   if (hitMat.userData.shellOpacity < 1) hit.renderOrder = 1;
   hit.position.set(pos[0], pos[1], pos[2]);
@@ -809,6 +814,7 @@ function addWirePart(
 export function buildBlueprintModel(
   preset: "ebike" | "semiconductor" | "procedural",
   components: ComponentOriginItem[],
+  options?: { clarityPalette?: boolean },
 ): {
   root: THREE.Group;
   parts: PartRig[];
@@ -1147,7 +1153,10 @@ export function buildBlueprintModel(
       const grp = new THREE.Group();
       const lMats: THREE.LineBasicMaterial[] = [];
       const hits: THREE.Mesh[] = [];
-      const layers = machineLayer(comp, { isDroneAssembly });
+      const layers = machineLayer(comp, {
+        isDroneAssembly,
+        clarityPalette: options?.clarityPalette,
+      });
       halfHeights.push(
         Math.max(...layers.map(({ geometry }) => geometry.boundingBox!.max.y)),
       );
@@ -1196,9 +1205,9 @@ export function buildBlueprintModel(
   ]) {
     const ringGeo = new THREE.TorusGeometry(r * 0.72, 0.004, 4, 112);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: "#38BDF8",
+      color: options?.clarityPalette ? "#15368A" : "#38BDF8",
       transparent: true,
-      opacity: op,
+      opacity: options?.clarityPalette ? op * 0.48 : op,
     });
     geos.push(ringGeo);
     extraMats.push(ringMat);
@@ -1229,6 +1238,7 @@ export function renderPart(
   part: PartRig,
   finish: Finish,
   focused: string | null,
+  lineHex = "#78D5E3",
 ) {
   const active = focused === part.id;
   const dim = Boolean(focused && !active);
@@ -1240,7 +1250,7 @@ export function renderPart(
     surface.emissiveIntensity = active ? 0.24 : 0.015;
   }
   for (const line of part.lineMats) {
-    line.color.set("#78D5E3");
+    line.color.set(lineHex);
     line.opacity = dim
       ? 0.09
       : active

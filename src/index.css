@@ -754,3 +754,86 @@ nav.workshop-menu button {border-radius: 99px}
   }
   body:has(.vr-station-dock) [data-hand-desk="vr"] { max-width: 174px; }
 }
+
+/* ============================================================================
+   Technical Mode Override for Intelligence Hub ([data-hub-tone="telemetry"])
+   ============================================================================ */
+[data-hub-tone="telemetry"] {
+  background-color: #070A0E;
+  color: #F1F5F9;
+}
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\],
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/65,
+[data-hub-tone="telemetry"] .bg-\[\#F8FAFC\] {
+  background-color: #070A0E;
+}
+[data-hub-tone="telemetry"] .bg-\[\#FFFFFF\],
+[data-hub-tone="telemetry"] .bg-\[\#EEF2F7\],
+[data-hub-tone="telemetry"] .bg-\[\#EEF2F6\] {
+  background-color: #0E141C;
+}
+[data-hub-tone="telemetry"] .border-\[\#E2E8F0\],
+[data-hub-tone="telemetry"] .border-\[\#DCE3EE\] {
+  border-color: #1E2936;
+}
+[data-hub-tone="telemetry"] .divide-\[\#EEF2F6\] > :not(:first-child) {
+  border-color: #1E2936;
+}
+[data-hub-tone="telemetry"] .text-\[\#0F172A\],
+[data-hub-tone="telemetry"] .text-\[\#1E293B\],
+[data-hub-tone="telemetry"] .text-\[\#334155\] {
+  color: #F1F5F9;
+}
+[data-hub-tone="telemetry"] .text-\[\#5B677A\],
+[data-hub-tone="telemetry"] .text-\[\#64748B\],
+[data-hub-tone="telemetry"] .text-\[\#94A3B8\] {
+  color: #94A3B8;
+}
+[data-hub-tone="telemetry"] .text-\[\#15368A\] {
+  color: #78D5E3;
+}
+[data-hub-tone="telemetry"] .bg-\[\#15368A\] {
+  background-color: #78D5E3;
+  color: #070A0E;
+}
+[data-hub-tone="telemetry"] .border-t-\[\#15368A\] {
+  border-top-color: #78D5E3;
+}
+
+/* ============================================================================
+   Swiss Editorial PDF Print Styles (#grc-printable-briefing)
+   ============================================================================ */
+@media print {
+  @page {
+    size: auto;
+    margin: 14mm;
+  }
+  html, body {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body *:not(#grc-printable-briefing):not(#grc-printable-briefing *) {
+    visibility: hidden !important;
+  }
+  #grc-printable-briefing {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    visibility: visible !important;
+  }
+  #grc-printable-briefing .print\:hidden {
+    display: none !important;
+  }
+}
