@@ -94,7 +94,6 @@ import type {
 } from "../server/projectIngest.js";
 import {
   buildHubOverride,
-  LiveHubDock,
   type ComponentHubOverride,
   type SpatialHubPreset,
 } from "./components/spatial/hubCatalog.js";
@@ -2180,38 +2179,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Live Draggable Country Hub Dock on Globe & 3D Graph (Blueprint integrates Hubs inside its bottom dock) */}
-          {!overviewOpen &&
-            !chatFullscreen &&
-            !walkActive &&
-            !walkLoading &&
-            (workspace === "graph" ||
-              (workspace === "globe" && activePanel === "none")) && (
-              <LiveHubDock
-                activeDragHub={activeDragHub}
-                onStartHubDrag={setActiveDragHub}
-                onEndHubDrag={() => setActiveDragHub(null)}
-                onQuickPickHub={(hub) => {
-                  if (workspace === "globe") {
-                    handleDropHubOnRoute(hub.id, "origin");
-                  } else {
-                    const firstPart = supplyChainQuery.data?.components?.[0];
-                    if (firstPart) {
-                      handleOverridePartHub(firstPart.id, hub.id);
-                      setGestureCue(
-                        `${firstPart.component} → ${hub.name} (~${hub.tariffPct}%)`
-                      );
-                      window.setTimeout(() => setGestureCue(null), 1800);
-                    }
-                  }
-                }}
-                bottomOffsetClass={
-                  workspace === "globe"
-                    ? "bottom-[136px] md:bottom-[72px]"
-                    : "bottom-[72px] md:bottom-3"
-                }
-              />
-            )}
         </>
       }
     >
