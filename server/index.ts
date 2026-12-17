@@ -1918,7 +1918,10 @@ app.post("/api/chat/ask", async (req, res) => {
     uiActions.focusLocationId = focusLocationId;
   }
   const targetWorkspace = explicitNav.switchWorkspace ?? parsedMeta.directive.switchWorkspace;
-  const targetHubTab = explicitNav.hubTab ?? parsedMeta.directive.hubTab;
+  const targetHubTab =
+    targetWorkspace && targetWorkspace !== "analytics"
+      ? undefined
+      : explicitNav.hubTab ?? parsedMeta.directive.hubTab;
   const targetSurface = explicitNav.surfaceMode ?? parsedMeta.directive.surfaceMode;
   const targetVr = explicitNav.openVrRoom ?? parsedMeta.directive.openVrRoom;
   const targetPdf = explicitNav.openReportExport ?? parsedMeta.directive.openReportExport;
@@ -2231,7 +2234,10 @@ app.post("/api/chat/stream", async (req, res) => {
   if (finalStopsInferred) uiActions.setStops = finalNormalizedStops;
   if (finalProductsInferred) uiActions.setProducts = finalProducts;
   const targetWorkspace = explicitNav.switchWorkspace ?? parsedDirectives.directive.switchWorkspace;
-  const targetHubTab = explicitNav.hubTab ?? parsedDirectives.directive.hubTab;
+  const targetHubTab =
+    targetWorkspace && targetWorkspace !== "analytics"
+      ? undefined
+      : explicitNav.hubTab ?? parsedDirectives.directive.hubTab;
   const targetSurface = explicitNav.surfaceMode ?? parsedDirectives.directive.surfaceMode;
   const targetVr = explicitNav.openVrRoom ?? parsedDirectives.directive.openVrRoom;
   const targetPdf = explicitNav.openReportExport ?? parsedDirectives.directive.openReportExport;
