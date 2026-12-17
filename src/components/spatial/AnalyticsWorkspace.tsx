@@ -466,10 +466,11 @@ export function AnalyticsWorkspace({
       askPrompt: string;
     }> = [];
     const primary = analytics;
-    const backup = rawAnalytics;
-    const incidents = primary?.incidents?.length ? primary.incidents : backup?.incidents ?? [];
-    const upcoming = primary?.futureOutlook?.length ? primary.futureOutlook : backup?.futureOutlook ?? [];
-    const rules = primary?.activeRulesList?.length ? primary.activeRulesList : backup?.activeRulesList ?? [];
+    const allowRawFallback = scope === "global" || !hasActiveResearch;
+    const backup = allowRawFallback ? rawAnalytics : null;
+    const incidents = primary ? primary.incidents : backup?.incidents ?? [];
+    const upcoming = primary ? primary.futureOutlook : backup?.futureOutlook ?? [];
+    const rules = primary ? primary.activeRulesList : backup?.activeRulesList ?? [];
 
     for (const inc of incidents.slice(0, 2)) {
       items.push({
@@ -501,7 +502,7 @@ export function AnalyticsWorkspace({
       });
     }
     return items.slice(0, 4);
-  }, [analytics, rawAnalytics]);
+  }, [analytics, rawAnalytics, scope, hasActiveResearch]);
 
   const [activeDrill, setActiveDrill] = useState<DrillTab>("none");
   const [historyMode, setHistoryMode] = useState<HistoryMode>("cumulative");
