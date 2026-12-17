@@ -1,6 +1,6 @@
 # Global Risk Classifier — Scale, Storage & Forecasting Benchmark Report
 
-Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
+Generated live on `2026-12-17T19:29:36.642Z` via `npm run benchmark`.
 
 ## 1. 100k+ Passage & Multi-Feed Scale Summary
 
@@ -19,7 +19,7 @@ Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
 | ZSTD Parquet Compressed Size | **0.26 MB** |
 | Measured Compression Ratio | **319.4x** |
 | Cloudflare R2 Permanent 10 GB Free-Tier Usage | **0.003%** ($0/month storage cost) |
-| Compression Throughput Time | **786 ms** |
+| Compression Throughput Time | **790 ms** |
 | SHA-256 Unchanged Re-Sync Upload Reduction | **100%** skipped |
 
 ## 3. Selective Prose RAG vs. Brute-Force Indexing + Scalar Quantization
@@ -34,9 +34,9 @@ Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
 
 | Operation | p50 (ms) | p95 (ms) | p99 (ms) |
 | --- | --- | --- | --- |
-| Entity Screening (32,343 rows, IDF + JW) | 306.367 | 326.495 | 343.629 |
-| Tariff Lane Stack Lookup | 0.14 | 0.198 | 0.537 |
-| Point-in-Time 30-Day Corridor Forecast (360d history) | 0.12 | 0.172 | 0.38 |
+| Entity Screening (32,343 rows, IDF + JW) | 310.365 | 427.742 | 435.13 |
+| Tariff Lane Stack Lookup | 0.132 | 0.199 | 0.676 |
+| Point-in-Time 30-Day Corridor Forecast (360d history) | 0.121 | 0.156 | 0.344 |
 
 ## 5. Walk-Forward 30-Day Corridor Disruption Backtest (Zero Future Lookahead)
 
@@ -49,7 +49,7 @@ Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
 
 ```json
 {
-  "generatedAt": "2026-12-17T04:05:38.150Z",
+  "generatedAt": "2026-12-17T19:29:36.642Z",
   "totalDocsAndRecords": 168162,
   "sanctionsRows": 32343,
   "tariffRows": 35819,
@@ -59,7 +59,7 @@ Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
     "zstdMb": 0.26,
     "ratio": 319.4,
     "r2FreePct": 0.003,
-    "durationMs": 786
+    "durationMs": 790
   },
   "incrementalSkipSavingsPct": 100,
   "ragQuantization": {
@@ -71,19 +71,19 @@ Generated live on `2026-12-17T04:05:38.150Z` via `npm run benchmark`.
   },
   "latencyMs": {
     "entityScreening32k": {
-      "p50Ms": 306.367,
-      "p95Ms": 326.495,
-      "p99Ms": 343.629
+      "p50Ms": 310.365,
+      "p95Ms": 427.742,
+      "p99Ms": 435.13
     },
     "tariffLookup5kWindow": {
-      "p50Ms": 0.14,
-      "p95Ms": 0.198,
-      "p99Ms": 0.537
+      "p50Ms": 0.132,
+      "p95Ms": 0.199,
+      "p99Ms": 0.676
     },
     "corridorForecast360d": {
-      "p50Ms": 0.12,
-      "p95Ms": 0.172,
-      "p99Ms": 0.38
+      "p50Ms": 0.121,
+      "p95Ms": 0.156,
+      "p99Ms": 0.344
     }
   },
   "walkForwardBacktest": {

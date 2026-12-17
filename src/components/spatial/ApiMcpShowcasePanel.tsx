@@ -243,6 +243,30 @@ const BENCHMARK_PRESETS: readonly BenchmarkPreset[] = [
   },
 ];
 
+interface LiveBenchmarkData {
+  generatedAt: string;
+  totalDocsAndRecords: number;
+  ragPassages: number;
+  compression: {
+    rawMb: number;
+    zstdMb: number;
+    ratio: number;
+    r2FreePct: number;
+  };
+  incrementalSkipSavingsPct: number;
+  ragQuantization: {
+    bruteForceFloat32Mb: number;
+    selectiveInt8Mb: number;
+    vectorMemorySavingsFactor: number;
+  };
+  walkForwardBacktest: {
+    samples: number;
+    brierModel: number;
+    brierBaseline: number;
+    brierSkillScore: number;
+  };
+}
+
 function statusBadgeCls(status: RiskPillarMeasure["status"]): string {
   if (status === "duty_applicable") {
     return "border-[#F59E0B]/55 bg-[#F59E0B]/10 text-[#F59E0B]";
@@ -460,6 +484,17 @@ export function ApiMcpShowcasePanel({
       return r.json();
     },
     staleTime: 60_000,
+  });
+
+  const benchmarksQuery = useQuery<ApiEnvelope<LiveBenchmarkData | null>>({
+    queryKey: ["v1-benchmarks"],
+    enabled: tab === "forecast" || tab === "mcp",
+    queryFn: async () => {
+      const r = await fetch("/v1/benchmarks");
+      if (!r.ok) throw new Error("Benchmarks unavailable");
+      return r.json();
+    },
+    staleTime: 300_000,
   });
 
   const copyText = async (key: string, text: string) => {
@@ -1170,6 +1205,45 @@ export function ApiMcpShowcasePanel({
             <span role="status" className="text-xs text-[#FDE68A]">The forecast for this corridor is unavailable.</span>
           ) : (
             <ForecastDetails forecast={forecastQuery.data.data} />
+          )}
+
+          {benchmarksQuery.data?.data && (
+            <div className="rounded-[10px] border border-[#1E2936] bg-[#0E141C] p-3 grid gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F1F5F9]">
+                  Measured Scale, Storage &amp; Forecast Benchmarks
+                </span>
+                <span className="font-mono-code text-[10px] text-[#78D5E3]">
+                  {benchmarksQuery.data.data.totalDocsAndRecords.toLocaleString()} records
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E] p-2">
+                  <div className="text-[#94A3B8]">Structured RAG Corpus</div>
+                  <div className="font-mono-code text-sm font-bold text-[#F1F5F9]">
+                    {benchmarksQuery.data.data.ragPassages.toLocaleString()} passages
+                  </div>
+                </div>
+                <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E] p-2">
+                  <div className="text-[#94A3B8]">DuckLake ZSTD Parquet</div>
+                  <div className="font-mono-code text-sm font-bold text-[#78D5E3]">
+                    {benchmarksQuery.data.data.compression.zstdMb} MB ({benchmarksQuery.data.data.compression.ratio}x)
+                  </div>
+                </div>
+                <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E] p-2">
+                  <div className="text-[#94A3B8]">Selective Vector RAM</div>
+                  <div className="font-mono-code text-sm font-bold text-[#78D5E3]">
+                    {benchmarksQuery.data.data.ragQuantization.selectiveInt8Mb} MB ({benchmarksQuery.data.data.ragQuantization.vectorMemorySavingsFactor}x smaller)
+                  </div>
+                </div>
+                <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E] p-2">
+                  <div className="text-[#94A3B8]">30d Forecast Skill Score</div>
+                  <div className="font-mono-code text-sm font-bold text-[#F1F5F9]">
+                    {benchmarksQuery.data.data.walkForwardBacktest.brierSkillScore} BSS
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
         </section>
       )}

@@ -3,6 +3,7 @@ import {chatRoute,blueprintRoute,fleetBlueprint} from "./fleetModels.js";
 import {spatialInstructions} from "./spatialPrompt.js";
 import dotenv from "dotenv";
 dotenv.config({ override: true });
+import fs from "node:fs";
 import path from "node:path";
 import express from "express";
 import cors from "cors";
@@ -3422,6 +3423,62 @@ app.get("/v1/datasets/manifests", (_req, res) => {
       ? ["No bulk DatasetManifests synced yet; lookups fall back to unverified coverage status."]
       : [];
   res.json(wrapV1Envelope({ manifests }, [], gaps));
+});
+
+interface BenchmarkSnapshot {
+  generatedAt: string;
+  totalDocsAndRecords: number;
+  sanctionsRows: number;
+  tariffRows: number;
+  ragPassages: number;
+  compression: {
+    rawMb: number;
+    zstdMb: number;
+    ratio: number;
+    r2FreePct: number;
+    durationMs: number;
+  };
+  incrementalSkipSavingsPct: number;
+  ragQuantization: {
+    bruteForceVectors: number;
+    selectiveVectors: number;
+    bruteForceFloat32Mb: number;
+    selectiveInt8Mb: number;
+    vectorMemorySavingsFactor: number;
+  };
+  latencyMs: {
+    entityScreening32k: { p50Ms: number; p95Ms: number; p99Ms: number };
+    tariffLookup5kWindow: { p50Ms: number; p95Ms: number; p99Ms: number };
+    corridorForecast360d: { p50Ms: number; p95Ms: number; p99Ms: number };
+  };
+  walkForwardBacktest: {
+    corridorId: string;
+    horizonDays: number;
+    samples: number;
+    brierModel: number;
+    brierBaseline: number;
+    brierSkillScore: number;
+  };
+}
+
+function readBenchmarkReportSnapshot(): BenchmarkSnapshot | null {
+  try {
+    const mdPath = path.resolve(process.cwd(), "docs/BENCHMARK_REPORT.md");
+    const raw = fs.readFileSync(mdPath, "utf8");
+    const match = raw.match(/```json\s*([\s\S]*?)```/);
+    if (!match) return null;
+    return JSON.parse(match[1]) as BenchmarkSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+app.get("/v1/benchmarks", (_req, res) => {
+  const snapshot = readBenchmarkReportSnapshot();
+  const gaps = snapshot
+    ? []
+    : ["Benchmark snapshot has not been generated yet; run benchmark script first."];
+  res.json(wrapV1Envelope(snapshot, [], gaps));
 });
 
 app.get("/v1/entities/screen", (req, res) => {

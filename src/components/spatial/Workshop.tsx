@@ -7,20 +7,24 @@ import { SupplyDisplay } from "./SupplyDisplay.js";
 import type { GyroState } from "./useGyroscope.js";
 import { useEffect, useState, useRef } from "react";
 import { Canvas } from "@react-three/fiber";
+import { BackSide } from "three";
 import {
   Activity,
+  ArrowLeft,
   Box,
   Boxes,
-  ChevronLeft,
   Compass,
   FolderOpen,
+  Footprints,
   GitBranch,
   Globe,
   Layers,
   LayoutGrid,
   MessageSquare,
   Network,
-  Scan,
+  Orbit,
+  RotateCcw,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { WorkshopScene, type WorkshopStyle } from "./WorkshopScene.js";
@@ -29,7 +33,6 @@ import {
   VRBlueprintDashboard,
   VRChatDashboard,
   VRGlobeDashboard,
-  VRGraphDashboard,
   VRMultiChainDashboard,
   VRProjectsDashboard,
   type VRLiveDashboardData,
@@ -46,6 +49,100 @@ const views = {
   projects: ["Projects", FolderOpen, VRProjectsDashboard],
   chat: ["Research", MessageSquare, VRChatDashboard],
 } as const;
+
+// The workshop shell masks the skyline. In free flight, draw it as a
+// backdrop so its floor and ceiling cannot obscure distant stations.
+export function ShowroomWall({ radius, floor, height, freeFlight = false }: {
+  radius: number;
+  floor: number;
+  height: number;
+  freeFlight?: boolean;
+}) {
+  return (
+    <mesh position={[0, floor + height / 2, 0]} renderOrder={-1}>
+      <cylinderGeometry args={[radius, radius, height, 128]} />
+      <shaderMaterial
+        side={BackSide}
+        depthWrite={!freeFlight}
+        vertexShader={`
+          varying vec2 wall;
+          varying float cap;
+          void main() {
+            wall = uv;
+            cap = normal.y;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+          }
+        `}
+        fragmentShader={`
+          varying vec2 wall;
+          varying float cap;
+          void main() {
+            float panel = wall.x * 32.;
+            float seam = abs(fract(panel) - .5);
+            float pixel = max(fwidth(panel), .001);
+            float h = wall.y;
+            vec3 slate = mix(vec3(.003, .005, .010), vec3(.012, .022, .040), h);
+            vec3 cove = vec3(.085, .135, .205) * exp(-15. * (1. - h));
+            vec3 paint = (slate + cove) * (.92 + .08 * cos(panel * 6.283185));
+            paint *= .32 + .68 * smoothstep(.002, .002 + pixel, seam);
+            paint *= .12 + .88 * smoothstep(.012, .044, h);
+            if (abs(cap) > .5) {
+              float r = length(wall - .5) * 2.;
+              vec3 ceiling = mix(vec3(.002, .004, .008), vec3(.014, .027, .048), r * r);
+              vec3 floorTint = vec3(.005, .009, .015) +
+                vec3(.022, .033, .052) * (1. - smoothstep(.25, 1., r));
+              paint = cap > 0. ? ceiling : floorTint;
+            }
+            gl_FragColor = vec4(paint, 1.);
+            #include <colorspace_fragment>
+          }
+        `}
+      />
+    </mesh>
+  );
+}
+
+const labGlass = "border border-[#1E2936] bg-[#090D13]/92 text-[#F1F5F9] backdrop-blur-xl shadow-[0_12px_36px_#0006,inset_0_1px_0_#ffffff0a]";
+export const labButton = labGlass + " pointer-events-auto inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:border-[#78D5E3]/50 focus-visible:outline-[#78D5E3]";
+export const labDrawer = labGlass + " grid w-[min(344px,calc(100vw-24px))] max-h-[min(60dvh,calc(100dvh-180px))] overflow-y-auto rounded-2xl p-2 gap-1";
+export const labAction = "flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium cursor-pointer hover:bg-[#1E2936] aria-pressed:bg-[#78D5E3]/10 aria-pressed:text-[#78D5E3] aria-[current=location]:text-[#78D5E3] focus-visible:outline-[#78D5E3]";
+export const labHeader = "pointer-events-none absolute inset-x-0 top-[max(16px,env(safe-area-inset-top))] z-[90] flex flex-wrap px-4 sm:top-[max(28px,env(safe-area-inset-top))] sm:px-8";
+export const labSheetPadding = "pt-[calc(max(16px,env(safe-area-inset-top))+56px)] sm:pt-[calc(max(28px,env(safe-area-inset-top))+56px)]";
+export const labTitle = "workshop-title min-w-0 max-w-full [&_button[aria-expanded]]:!text-base [&_button[aria-expanded]>span:first-child]:truncate [&_.absolute]:!bg-[#090D13] [&_.absolute]:!border-[#1E2936] [&_.absolute]:max-w-[calc(100vw-32px)]";
+
+export type LabMenu = "tools" | "stations" | null;
+
+export function LabDock({ menu, setMenu, gyroEnabled, onToggleGyro }: {
+  menu: LabMenu;
+  setMenu: (menu: LabMenu) => void;
+  gyroEnabled: boolean;
+  onToggleGyro?: () => void;
+}) {
+  const control = "inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 sm:px-4 text-xs sm:text-[13px] font-medium cursor-pointer transition-colors hover:bg-[#1E2936] aria-expanded:bg-[#78D5E3]/10 aria-expanded:text-[#78D5E3] aria-pressed:text-[#78D5E3] focus-visible:outline-[#78D5E3] max-[350px]:[&_svg]:hidden";
+  return (
+    <nav aria-label="VR Lab controls" className={labGlass + " flex items-center rounded-full p-1 gap-0.5 sm:gap-1"}>
+      {onToggleGyro && (
+        <>
+          <button type="button" aria-pressed={gyroEnabled} className={control}
+            onClick={() => { setMenu(null); onToggleGyro(); }}>
+            <Orbit size={16} /> Motion Sensor
+            <span className={`size-1.5 rounded-full ${gyroEnabled ? "bg-[#78D5E3]" : "border border-[#94A3B8]"}`} />
+          </button>
+          <span className="h-4 w-px bg-[#1E2936]" />
+        </>
+      )}
+      <button type="button" className={control} aria-expanded={menu === "tools"}
+        onClick={() => setMenu(menu === "tools" ? null : "tools")}>
+        <SlidersHorizontal size={16} /> Tools
+      </button>
+      <span className="h-4 w-px bg-[#1E2936]" />
+      <button type="button" className={control} aria-expanded={menu === "stations"}
+        onClick={() => setMenu(menu === "stations" ? null : "stations")}>
+        <LayoutGrid size={16} /> Stations
+      </button>
+    </nav>
+  );
+}
 
 export function Workshop({
   liveData: data,
@@ -96,7 +193,7 @@ export function Workshop({
   useEffect(() => {
     if (!gyroEnabled) setTilt(false);
   }, [gyroEnabled]);
-  const [menu, setMenu] = useState<"views" | "style" | null>(null);
+  const [menu, setMenu] = useState<LabMenu>(null);
   const [style, setStyle] = useState<WorkshopStyle>("Projection");
   const [selected, setSelected] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
@@ -131,7 +228,7 @@ export function Workshop({
       if (!gyroRef.current.isHardware) {
         setTilt(false);
         setNotice("No motion detected. Drag to rotate.");
-        setMenu("views");
+        setMenu("tools");
       }
     }, 3500);
     return () => clearTimeout(timer);
@@ -202,10 +299,10 @@ export function Workshop({
   return (
     <main
       data-vr-overview="true"
-      className="workshop fixed inset-0 z-40 bg-[#06101a] text-slate-50 isolate"
+      className="workshop fixed inset-0 z-40 isolate overflow-hidden bg-[#05080D] text-[#F1F5F9] [&_.lab-assist]:!top-[calc(max(24px,env(safe-area-inset-top))+56px)] [&_.lab-assist_button]:!border-[#1E2936] [&_.lab-assist_button]:!bg-[#0E141C]/90 [&_.lab-assist_button]:!text-[#F1F5F9] [&_.lab-assist_button:is(:hover,[aria-pressed=true],[aria-expanded=true])]:!text-[#78D5E3] [&_.lab-tray]:!bg-[#090D13]/95 [&_.lab-tray]:!border-[#1E2936]"
     >
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 [&_canvas]:saturate-[.62]"
         onPointerDown={() => {
           setMenu(null);
           if (!wide) setPanels([]);
@@ -218,6 +315,7 @@ export function Workshop({
           gl={{ antialias: true }}
           onPointerMissed={() => setSelected(null)}
         >
+          <ShowroomWall radius={7.2} floor={-1.16} height={5.51} />
           <SpatialBoard
             key={"board" + scope}
             visible={drawing}
@@ -253,60 +351,26 @@ export function Workshop({
           />
         </Canvas>
       </div>
-      <div className="absolute inset-0 pointer-events-none workshop-shade" />
-      <header className="absolute z-40 max-sm:bg-gradient-to-b max-sm:from-[#020910] max-sm:via-[#020910]/80 max-sm:pb-12 top-0 inset-x-0 flex items-start justify-between gap-3 px-4 py-5 sm:px-8 sm:py-7 pointer-events-none">
-        <div className="min-w-0">
-          <div className="flex items-center font-mono text-[10px] tracking-[.23em] text-cyan-100/80 uppercase gap-2">
-            <span className="size-1.5 rounded-full bg-cyan-200 shadow-[0_0_10px_#71efff]" />
-            Workshop
-          </div>
-          <div className="workshop-title mt-1">{data.productPicker}</div>
-          <p className="text-xs text-slate-300/85 mt-1">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_42%,transparent_28%,#05080D66_82%,#05080Dcc),linear-gradient(0deg,#05080D99,transparent_35%)]" />
+      <header className={labHeader + " items-start justify-between gap-3"}>
+        <button type="button" aria-label="Exit VR Lab" onClick={onExit} className={labButton}>
+          <ArrowLeft size={16} /> Exit VR Lab
+        </button>
+        <div hidden={!!expanded || (!wide && !!panel)} className={labTitle + " order-last w-[calc(100%-132px)] sm:order-none sm:w-auto sm:flex-1 sm:max-w-[42vw] sm:pt-1"}>
+          {data.productPicker}
+          <p className="mt-1 truncate text-xs text-[#94A3B8]">
             {data.supplyChainLoading
               ? "Building projection…"
               : chain?.unavailable
                 ? "Projection unavailable"
                 : active
-                  ? [
-                      data.routeStops.length ? data.routeLabel : null,
-                      chain?.components.length + " parts",
-                      "Schematic",
-                    ]
-                      .filter(Boolean)
-                      .join("   /   ")
+                  ? [data.routeStops.length ? data.routeLabel : null, chain.components.length + " parts", "Schematic"].filter(Boolean).join("   /   ")
                   : ""}
           </p>
         </div>
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
-          {onToggleGyro && (
-            <button
-              type="button"
-              onClick={onToggleGyro}
-              aria-label="Toggle motion sensor"
-              aria-pressed={gyroEnabled}
-              className={`rounded-full px-3 py-2 text-xs font-medium border transition-colors cursor-pointer ${
-                gyroEnabled
-                  ? "border-[#78D5E3]/60 bg-[#78D5E3]/15 text-[#78D5E3]"
-                  : "border-[#1E2936] bg-[#0E141C]/85 text-[#94A3B8] hover:text-[#F1F5F9]"
-              }`}
-            >
-              Motion
-            </button>
-          )}
-          <button type="button" onClick={onPanorama} aria-label="Open 360° workshop"
-            className="flex items-center gap-1.5 rounded-full px-3 py-2 text-sm text-[#78D5E3] bg-[#0E141C]/85 border border-[#1E2936] hover:border-[#78D5E3]/50 cursor-pointer">
-            <Compass size={16}/> 360°<span className="hidden sm:inline">room</span>
-          </button>
-        <button
-          type="button"
-          onClick={onExit}
-          aria-label="Exit VR Lab"
-          className="pointer-events-auto shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9] rounded-full py-2 px-3.5 border border-[#1E2936] bg-[#090D13]/92 hover:border-[#78D5E3]/55 cursor-pointer"
-        >
-          <ChevronLeft size={15} className="text-[#78D5E3]" />
-          <span>Exit VR Lab</span>
+        <button type="button" onClick={onPanorama} aria-label="Open 360° workshop" className={labButton}>
+          <Compass size={16} className="text-[#78D5E3]" /> 360° room
         </button>
-        </div>
       </header>
       <div hidden={drawing || !!expanded || (!wide && !!panel)}>
         <LabAssistant
@@ -350,10 +414,10 @@ export function Workshop({
       {!data.hasProduct && !panel && !drawing && (
         <button
           type="button"
-          className="workshop-glass absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full px-5 py-3 whitespace-nowrap"
+          className={labButton + " absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 !px-5"}
           onClick={() => open("chat")}
         >
-          Research a product
+          <MessageSquare size={16} className="text-[#78D5E3]" /> Research a product
         </button>
       )}
       {panels.map((id, i) => (
@@ -378,7 +442,7 @@ export function Workshop({
       {(!panel || wide) && !expanded && !drawing && (
         <div className="vr-tool-dock absolute z-40 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3">
           {part && !menu && (
-            <div className="workshop-glass rounded-2xl w-[min(320px,90vw)] p-4">
+            <div className={labGlass + " rounded-2xl w-[min(320px,90vw)] p-4 break-words"}>
               <button
                 className="float-right p-1"
                 aria-label="Close part"
@@ -387,7 +451,7 @@ export function Workshop({
                 <X size={16} />
               </button>
               <button
-                className="text-xs text-cyan-200 mb-1"
+                className="text-xs text-[#78D5E3] mb-1"
                 onClick={() => {
                   setWalking(false);
                   recenter((n) => n + 1);
@@ -398,13 +462,13 @@ export function Workshop({
                 Sketch on this part
               </button>
               <h3 className="text-base font-medium">{part.component}</h3>
-              <p className="text-sky-100/75 text-xs my-2">
+              <p className="text-[#94A3B8] text-xs my-2">
                 {data.hubOverrides[part.id]?.hubName ?? part.primaryOriginName}{" "}
                 · {part.shareNote}
               </p>
               <button
                 type="button"
-                className="text-sm text-cyan-200"
+                className="text-sm text-[#78D5E3]"
                 onClick={() => {
                   open("chat");
                   callbacks.onAskQuestion(
@@ -419,76 +483,67 @@ export function Workshop({
               </button>
             </div>
           )}
-          {menu === "views" && (
-            <div className="workshop-glass workshop-menu rounded-2xl grid grid-cols-2 p-2 gap-1">
-              {(Object.keys(views) as StationId[])
-                .filter((k) => k !== "chat")
-                .map((k) => {
-                  const [name, Icon] = views[k];
-                  return (
-                    <button type="button" key={k} onClick={() => open(k)}>
-                      <Icon size={16} />
-                      {name}
-                    </button>
-                  );
-                })}
-              <button
-                type="button"
-                onClick={() => {
-                  recenter((n) => n + 1);
-                  setWalking(false);
-                  setMenu(null);
-                }}
-              >
-                <Compass size={16} />
-                Reset view
-              </button>
+          {menu === "stations" && (
+            <div className={labDrawer + " grid-cols-2"}>
+              {(Object.keys(views) as StationId[]).map((id) => {
+                const [name, Icon] = views[id];
+                return (
+                  <button type="button" key={id} className={labAction} aria-pressed={panels.includes(id)} onClick={() => open(id)}>
+                    <Icon size={16} /> {name}
+                  </button>
+                );
+              })}
               {wide && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPanels(["graph", "analytics"]);
-                    setMenu(null);
-                  }}
-                >
-                  Compare risk
+                <button type="button" className={labAction} onClick={() => {
+                  setPanels(["graph", "analytics"]);
+                  setMenu(null);
+                }}>
+                  <Layers size={16} /> Compare risk
+                </button>
+              )}
+            </div>
+          )}
+          {menu === "tools" && (
+            <div className={labDrawer + " grid-cols-2"}>
+              <button type="button" className={labAction} onClick={() => {
+                recenter((n) => n + 1);
+                setWalking(false);
+                setMenu(null);
+              }}>
+                <RotateCcw size={16} /> Reset view
+              </button>
+              <button type="button" className={labAction} aria-pressed={walking} onClick={() => {
+                setWalking(!walking);
+                setMenu(null);
+              }}>
+                <Footprints size={16} /> {walking ? "Bench" : "Walk"}
+              </button>
+              {active && (
+                <button type="button" className={labAction} aria-pressed={exploded} onClick={toggle}>
+                  {exploded ? <Boxes size={16} /> : <Layers size={16} />}
+                  {exploded ? "Assemble" : "Explode"}
                 </button>
               )}
               {navigator.maxTouchPoints > 0 && (
-                <button
-                  type="button"
-                  aria-pressed={tilt}
-                  onClick={toggleMotion}
-                >
-                  Phone tilt {tilt ? "on" : "off"}
+                <button type="button" className={labAction} aria-pressed={tilt} onClick={toggleMotion}>
+                  <Orbit size={16} /> Phone tilt {tilt ? "on" : "off"}
                 </button>
               )}
-              {notice && (
-                <p role="status" className="col-span-2 px-2 text-xs">
-                  {notice}
-                </p>
+              {notice && <p role="status" className="col-span-2 px-2 text-xs">{notice}</p>}
+              {active && (
+                <div role="group" aria-label="Render style" className="col-span-2 flex justify-between border-t border-[#1E2936] pt-1">
+                  {(["Projection", "Metal", "Wireframe"] as const).map((s) => (
+                    <button type="button" className={labAction} key={s} aria-pressed={style === s}
+                      onClick={() => { setStyle(s); setMenu(null); }}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
               )}
-            </div>
-          )}
-          {menu === "style" && (
-            <div className="workshop-menu workshop-glass rounded-2xl p-1.5 flex">
-              {(["Projection", "Metal", "Wireframe"] as const).map((s) => (
-                <button
-                  type="button"
-                  key={s}
-                  aria-pressed={style === s}
-                  onClick={() => {
-                    setStyle(s);
-                    setMenu(null);
-                  }}
-                >
-                  {s}
-                </button>
-              ))}
             </div>
           )}
           {walking && !menu && !part && (
-            <div className="workshop-glass rounded-xl p-2 text-center text-xs">
+            <div className={labGlass + " rounded-xl p-2 text-center text-xs"}>
               <p>Drag to look · WASD to walk</p>
               <div className="flex justify-center">
                 {[
@@ -514,55 +569,7 @@ export function Workshop({
               </div>
             </div>
           )}
-          <nav
-            aria-label="Workshop tools"
-            className="workshop-glass workshop-menu rounded-full flex gap-1 p-1.5"
-          >
-            <button
-              type="button"
-              aria-expanded={menu === "views"}
-              onClick={() => setMenu(menu === "views" ? null : "views")}
-            >
-              <LayoutGrid size={17} />
-              Views
-            </button>
-            <button
-              type="button"
-              aria-pressed={walking}
-              onClick={() => {
-                setWalking(!walking);
-                setMenu(null);
-              }}
-            >
-              {walking ? "Bench" : "Walk"}
-            </button>
-            {active && (
-              <>
-                <button type="button" aria-pressed={exploded} onClick={toggle}>
-                  {exploded ? <Boxes size={17} /> : <Layers size={17} />}
-                  {exploded ? "Assemble" : "Explode"}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Render style"
-                  title="Render style"
-                  aria-expanded={menu === "style"}
-                  onClick={() => setMenu(menu === "style" ? null : "style")}
-                >
-                  <Scan size={17} />
-                  <span className="hidden sm:inline">{style}</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              aria-label="Research chat"
-              onClick={() => open("chat")}
-            >
-              <MessageSquare size={17} />
-              <span className="hidden sm:inline">Chat</span>
-            </button>
-          </nav>
+          <LabDock {...{ menu, setMenu, gyroEnabled, onToggleGyro }} />
         </div>
       )}
     </main>
@@ -673,10 +680,10 @@ function LabDisplay({
       }}
       aria-label={views[id][0]}
       className={
-        "workshop-glass absolute rounded-2xl p-4 flex flex-col overflow-hidden " +
+        labGlass + " absolute rounded-2xl p-4 flex flex-col overflow-hidden " +
         (wide
           ? "z-30 focus-within:z-[35]"
-          : "inset-0 z-50 !rounded-none !bg-[#071420]")
+          : "inset-0 z-50 !rounded-none !bg-[#070A0E] " + labSheetPadding)
       }
       style={
         wide
@@ -707,7 +714,7 @@ function LabDisplay({
       }
     >
       {attached && (
-        <div className="mb-2 flex items-center gap-2 border-b border-sky-200/20 pb-2 text-xs text-cyan-100">
+        <div className="mb-2 flex items-center gap-2 border-b border-[#1E2936] pb-2 text-xs text-[#78D5E3]">
           <button
             type="button"
             className="truncate text-left flex-1"

@@ -128,23 +128,44 @@ export async function fetchGdeltCorridorTimeline(
   }
 
   try {
-    const [volRes, toneRes] = await Promise.all([
-      fetchWithTimeout(volUrl, {
-        timeoutMs: 10_000,
-        headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
-      }),
-      fetchWithTimeout(toneUrl, {
-        timeoutMs: 10_000,
-        headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
-      }).catch(() => null),
-    ]);
-
-    if (!volRes.ok) {
-      throw new Error(`GDELT HTTP ${volRes.status}`);
-    }
-    const volJson = (await volRes.json()) as {
-      timeline?: Array<{ data?: Array<{ date?: string; value?: number }> }>;
+    const fetchGdeltJson = async (url: string) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const res = await fetchWithTimeout(url, {
+          timeoutMs: 12_000,
+          headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
+        });
+        if (res.ok) {
+          const text = await res.text();
+          try {
+            return {
+              ok: true as const,
+              json: JSON.parse(text) as {
+                timeline?: Array<{ data?: Array<{ date?: string; value?: number }> }>;
+              },
+            };
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 1200));
+              continue;
+            }
+          }
+        }
+        if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        return { ok: false as const, status: res.status };
+      }
+      return { ok: false as const, status: 503 };
     };
+
+    const volFetched = await fetchGdeltJson(volUrl);
+    if (!volFetched.ok) {
+      throw new Error(`GDELT HTTP ${volFetched.status}`);
+    }
+    const volJson = volFetched.json;
+    await new Promise((r) => setTimeout(r, 250));
+    const toneFetched = await fetchGdeltJson(toneUrl).catch(() => null);
     const rawVol = volJson.timeline?.[0]?.data ?? [];
     const timelineVol: GdeltTimelinePoint[] = rawVol
       .filter((p) => p.date && Number.isFinite(Number(p.value)))
@@ -158,10 +179,8 @@ export async function fetchGdeltCorridorTimeline(
     }
 
     let timelineTone: GdeltTimelinePoint[] = [];
-    if (toneRes && toneRes.ok) {
-      const toneJson = (await toneRes.json()) as {
-        timeline?: Array<{ data?: Array<{ date?: string; value?: number }> }>;
-      };
+    if (toneFetched && toneFetched.ok) {
+      const toneJson = toneFetched.json;
       timelineTone = (toneJson.timeline?.[0]?.data ?? [])
         .filter((p) => p.date && Number.isFinite(Number(p.value)))
         .map((p) => ({
