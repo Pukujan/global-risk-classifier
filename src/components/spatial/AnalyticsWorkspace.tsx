@@ -8,7 +8,6 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  Legend,
   Line,
   LineChart,
   PolarAngleAxis,
@@ -16,8 +15,6 @@ import {
   PolarRadiusAxis,
   Radar,
   RadarChart,
-  ResponsiveContainer,
-  Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
@@ -32,6 +29,7 @@ import {
   FileText,
   Globe,
   History,
+  Info,
   MapPin,
   MessageSquare,
   ShieldCheck,
@@ -54,14 +52,135 @@ import {
   buildFivePillarScorecard,
   filterAnalyticsForResearch,
   type AnalyticsScope,
+  type FivePillarScorecardItem,
 } from "../../lib/analyticsPivot.js";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  MeterBar,
-  ORBIT_ACCENT,
-  ORBIT_CYAN,
-  ORBIT_DANGER,
-  ORBIT_WARN,
-} from "./Instruments.js";
+  ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+const radarConfig = {
+  score: { label: "Readiness", color: "#00f59b" },
+} satisfies ChartConfig;
+
+const corridorConfig = {
+  disruptionPct: { label: "30-day risk (%)", color: "#38bdf8" },
+  baselinePct: { label: "Baseline (%)", color: "#f59e0b" },
+} satisfies ChartConfig;
+
+const historyConfig = {
+  cumulativeRules: { label: "Rules in force", color: "#00f59b" },
+  newRules: { label: "New rules", color: "#38bdf8" },
+  batteryRules: { label: "Safety & energy", color: "#00f59b" },
+  chipRules: { label: "Trade & export", color: "#38bdf8" },
+  incidents: { label: "Incidents", color: "#f87171" },
+  upcoming: { label: "Upcoming bills", color: "#f59e0b" },
+} satisfies ChartConfig;
+
+const hubConfig = {
+  score: { label: "Overall", color: "#00f59b" },
+  legal: { label: "Legal", color: "#38bdf8" },
+  esg: { label: "ESG", color: "#60a5fa" },
+  tariff: { label: "Est. duty (%)", color: "#f59e0b" },
+} satisfies ChartConfig;
+
+const regionConfig = {
+  rules: { label: "Active rules", color: "#38bdf8" },
+  selected: { color: "#00f59b" },
+} satisfies ChartConfig;
+
+const activityConfig = {
+  guides: { label: "Guides updated", color: "#60a5fa" },
+} satisfies ChartConfig;
+
+const chartFrame = "min-w-0 rounded-lg border border-[#94C5E8]/16 bg-[#04080B] p-2";
+const toggleGroupClass = "w-fit max-w-full flex-wrap gap-0.5 rounded-lg border border-[#94C5E8]/16 bg-[#04080B] p-0.5";
+const toggleItemClass = "h-9 cursor-pointer px-2.5 text-xs font-semibold text-[#90A8BC] hover:text-[#EBF4FA] data-[state=on]:bg-[#00F59B]/15 data-[state=on]:text-[#00F59B]";
+const axisStyle = { axisLine: false, tickLine: false, tick: { fontSize: 11, fill: "#90a8bc" } };
+const gridStyle = { stroke: "#94c5e8", strokeOpacity: 0.12, vertical: false };
+
+const pillarTones = {
+  Low: "text-[#00F59B]",
+  Watch: "text-[#F59E0B]",
+  Elevated: "text-[#F87171]",
+};
+
+function ScoreTrack({ score, tone }: { score: number; tone: string }) {
+  return (
+    <span aria-hidden className="block h-1.5 rounded-full bg-[#94C5E8]/15">
+      <span
+        className={`block h-full rounded-full bg-current ${tone}`}
+        style={{ width: `${Math.min(100, Math.max(0, score))}%` }}
+      />
+    </span>
+  );
+}
+
+function PillarRow({ pillar }: { pillar: FivePillarScorecardItem }) {
+  const [detail, setDetail] = useState<"closed" | "preview" | "expanded">("closed");
+  const expanded = detail === "expanded";
+  const tone = pillarTones[pillar.riskLevel];
+
+  return (
+    <HoverCard
+      open={detail === "preview"}
+      openDelay={250}
+      closeDelay={100}
+      onOpenChange={(open) => {
+        setDetail((current) => current === "expanded" ? current : open ? "preview" : "closed");
+      }}
+    >
+      <HoverCardTrigger
+        asChild
+        onFocus={(event) => {
+          // A tap opens the inline detail. Only keyboard focus needs a preview.
+          if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+        }}
+      >
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setDetail(expanded ? "closed" : "expanded")}
+          className="grid w-full min-w-0 cursor-pointer grid-cols-1 gap-1.5 rounded-lg border border-[#94C5E8]/16 bg-[#0D1924] px-3 py-2.5 text-left text-xs hover:border-[#38BDF8]/50"
+        >
+          <span className="flex items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#EBF4FA]">
+              {pillar.label}
+              <ChevronDown aria-hidden size={13} className={`shrink-0 text-[#90A8BC] ${expanded ? "rotate-180" : ""}`} />
+            </span>
+            <Badge className={`border-current/30 bg-transparent text-[11px] ${tone}`}>
+              {pillar.riskLevel}
+            </Badge>
+          </span>
+          <span className="leading-relaxed text-[#C2D6E6]">
+            <strong className="font-mono-code text-[#EBF4FA]">{pillar.score}/100</strong>
+            {" · "}{pillar.headline}
+          </span>
+          <ScoreTrack score={pillar.score} tone={tone} />
+          {expanded && <span className="pt-1 leading-relaxed text-[#C2D6E6]">{pillar.detail}</span>}
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent
+        side="top"
+        collisionPadding={16}
+        className="w-72 max-w-[calc(100vw-2rem)] border-[#94C5E8]/25 bg-[#0D1924] p-3 text-xs leading-relaxed text-[#EBF4FA] shadow-xl"
+      >
+        {pillar.detail}
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
 
 type DrillTab = "none" | "rules" | "incidents" | "upcoming" | "markets";
 type HistoryMode = "cumulative" | "sector" | "yearly";
@@ -269,7 +388,6 @@ export function AnalyticsWorkspace({
         disruptionPct: Math.round(c.disruptionProb30d * 1000) / 10,
         baselinePct: Math.round(c.baselineRate30d * 1000) / 10,
         portwatchDelta: c.portwatchTransitDeltaPct,
-        gdeltZ: c.gdeltZVol,
       })),
     [corridorForecasts]
   );
@@ -353,11 +471,8 @@ export function AnalyticsWorkspace({
     jurisdictionId: h.jurisdictionId,
     score: h.overallScore,
     legal: h.regulatoryEase,
-    esg: h.esgRiskScore ?? 72,
-    geo: h.geopoliticalRiskScore ?? 75,
+    esg: h.esgRiskScore,
     tariff: h.estimatedTariffPct,
-    days: h.transitDaysToDestination ?? h.transitDaysToUs,
-    destinationName: h.destinationName ?? "market",
   }));
 
   const regionChart = analytics?.byRegion ?? [];
@@ -418,12 +533,22 @@ export function AnalyticsWorkspace({
     },
   ];
 
-  return (
-    <div className="fixed inset-0 bg-[#050C16] bg-[radial-gradient(ellipse_at_24%_0%,#112C42,transparent_58%)] pt-[78px] pb-24 px-3 sm:px-6 overflow-y-auto overscroll-contain [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-sky-300">
+  const historyAxes = (
+    <>
+      <CartesianGrid {...gridStyle} />
+      <XAxis dataKey="year" {...axisStyle} minTickGap={14} />
+      <YAxis {...axisStyle} width={36} allowDecimals={false} />
+      <ChartTooltip content={<ChartTooltipContent />} />
+      <ChartLegend itemSorter={null} content={<ChartLegendContent />} />
+    </>
+  );
+
+  const workspace = (
+    <div className="fixed inset-0 overflow-y-auto overscroll-contain bg-[#04080B] px-4 pt-[78px] pb-24 text-[#EBF4FA] tabular-nums [overflow-wrap:anywhere] sm:px-6 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-sky-300">
       <div className="max-w-6xl mx-auto grid grid-cols-1 gap-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="grid gap-1">
-            <h1 className="m-0 text-2xl sm:text-3xl font-semibold tracking-tight text-[#F2F9FF]">
+            <h1 className="m-0 text-2xl sm:text-3xl font-semibold tracking-tight text-[#EBF4FA]">
               Risk &amp; compliance
             </h1>
             <p className="m-0 text-sm text-[#ACC5D9]">
@@ -434,66 +559,51 @@ export function AnalyticsWorkspace({
                       : ""
                   }`
                 : totals
-                ? "Full global regulatory benchmark catalog across reviewed markets."
+                ? "Global catalog across reviewed markets"
                 : "No compliance data to display."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {hasActiveResearch && (
-              <div
-                role="group"
+              <ToggleGroup
+                type="single"
                 aria-label="Analytics scope"
-                className="flex items-center rounded-[9px] border border-[#94C5E8]/22 bg-[#04080B]/80 p-0.5 text-xs font-semibold"
+                value={scope}
+                onValueChange={(value) => {
+                  if (value === "active" || value === "global") setScopeOverride(value);
+                }}
+                className={toggleGroupClass}
               >
-                <button
-                  type="button"
-                  aria-pressed={scope === "active"}
-                  onClick={() => setScopeOverride("active")}
-                  className={`px-3 py-1.5 rounded-[7px] cursor-pointer transition-colors ${
-                    scope === "active"
-                      ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/45"
-                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                  }`}
-                >
-                  Active Research
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={scope === "global"}
-                  onClick={() => setScopeOverride("global")}
-                  className={`px-3 py-1.5 rounded-[7px] cursor-pointer transition-colors ${
-                    scope === "global"
-                      ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/45"
-                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                  }`}
-                >
-                  Global Catalog
-                </button>
-              </div>
+                <ToggleGroupItem value="active" className={toggleItemClass}>Active Research</ToggleGroupItem>
+                <ToggleGroupItem value="global" className={toggleItemClass}>Global Catalog</ToggleGroupItem>
+              </ToggleGroup>
             )}
             {onSelectDomain && (
-              <label className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#94C5E8]/22 bg-[#0D1924]/90 px-2.5 py-1.5 text-xs text-[#C2D6E6]">
-                <span className="text-[#90A8BC] font-medium">Topic:</span>
-                <select
+              <Select
+                value={selectedDomain ?? "all"}
+                onValueChange={(value) => {
+                  const domain = SCORE_DOMAIN_META.find((item) => item.id === value)?.id;
+                  onSelectDomain(domain);
+                }}
+              >
+                <SelectTrigger
                   aria-label="Filter regulations by domain"
-                  value={selectedDomain ?? ""}
-                  onChange={(e) =>
-                    onSelectDomain(
-                      (e.target.value || undefined) as ScoreDomain | undefined
-                    )
-                  }
-                  className="bg-transparent text-[#EBF4FA] font-semibold focus:outline-none cursor-pointer"
+                  className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-[#94C5E8]/16 bg-[#0D1924] px-3 text-xs font-semibold text-[#EBF4FA] tabular-nums"
                 >
-                  <option value="" className="bg-[#091625]">
-                    All 7 Domains
-                  </option>
-                  {SCORE_DOMAIN_META.map((dom) => (
-                    <option key={dom.id} value={dom.id} className="bg-[#091625]">
-                      {dom.shortLabel}
-                    </option>
+                  <span className="shrink-0 font-medium text-[#90A8BC]">Topic</span>
+                  <SelectValue />
+                </SelectTrigger>
+<SelectContent
+                  collisionPadding={12}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  className="z-[200] border-[#94C5E8]/16 bg-[#0D1924] text-[#EBF4FA] tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-[#38BDF8]/15 [&_[data-state=checked]]:text-[#00F59B]"
+                >
+                  <SelectItem value="all">All {SCORE_DOMAIN_META.length} Domains</SelectItem>
+                  {SCORE_DOMAIN_META.map((domain) => (
+                    <SelectItem key={domain.id} value={domain.id}>{domain.shortLabel}</SelectItem>
                   ))}
-                </select>
-              </label>
+                </SelectContent>
+              </Select>
             )}
             {onOpenApiPanel && (
               <button
@@ -512,16 +622,18 @@ export function AnalyticsWorkspace({
         {onSelectDomain && selectedDomain && activeDomainMeta && (
           <section
             aria-label="Selected regulatory domain details"
-            className="rounded-2xl border border-[#38BDF8]/30 bg-[#0A1726]/95 p-3.5 sm:p-4 grid gap-3 fade-slide-in"
+            className="rounded-2xl border border-[#38BDF8]/30 bg-[#081118] p-3.5 sm:p-4 grid gap-3 fade-slide-in"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold text-[#EBF4FA]">
                   {activeDomainMeta.fullLabel}
                 </span>
-                <span className="font-mono-code text-[11px] text-[#7DD3FC]">
-                  Active: {domainFeed.data?.data.activeRules.length ?? 0} · Pending: {domainFeed.data?.data.pendingProposals.length ?? 0}
-                </span>
+                {domainFeed.data && (
+                  <Badge className="border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#BAE6FD]">
+                    {domainFeed.data.data.activeRules.length} active · {domainFeed.data.data.pendingProposals.length} pending
+                  </Badge>
+                )}
               </div>
               <button
                 type="button"
@@ -532,7 +644,9 @@ export function AnalyticsWorkspace({
               </button>
             </div>
             {domainFeed.isPending ? (
-              <div className="text-xs text-[#90A8BC]">Loading domain statutes...</div>
+              <Skeleton role="status" aria-label="Loading domain rules" className="h-24" />
+            ) : domainFeed.isError ? (
+              <span className="text-xs text-[#FDE68A]">Domain rules unavailable</span>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {(domainFeed.data?.data.activeRules ?? []).slice(0, 6).map((rule) => (
@@ -617,7 +731,7 @@ export function AnalyticsWorkspace({
                 className={`group text-left rounded-2xl border p-3 sm:p-4 flex flex-col justify-between gap-3 cursor-pointer transition-colors disabled:cursor-default ${
                   isOpen
                     ? "border-sky-300/70 bg-[#14324B]"
-                    : "border-sky-200/15 bg-[#0C1B2C]/90 enabled:hover:border-sky-200/45 enabled:hover:bg-[#11263A]"
+                    : "border-[#94C5E8]/16 bg-[#081118] enabled:hover:border-sky-200/45 enabled:hover:bg-[#11263A]"
                 }`}
               >
                 <span className="inline-flex gap-2 items-center text-xs sm:text-sm font-medium text-[#C9DEED]">
@@ -637,7 +751,7 @@ export function AnalyticsWorkspace({
 
         {/* Interactive Drill-Down Panel for Clicked KPI Card */}
         {totals && activeDrill !== "none" && (
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start fade-slide-in">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start fade-slide-in">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {activeDrill === "rules" && (
@@ -812,129 +926,104 @@ export function AnalyticsWorkspace({
 
         {/* 5-Pillar Risk Scorecard Radar + 30-Day Maritime Corridor Forecasts */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
               <div className="grid gap-0.5">
                 <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
                   5-Pillar Risk Scorecard
                 </h2>
-                <span className="text-xs text-[#90A8BC]">
-                  Higher score = stronger readiness &amp; lower exposure
-                </span>
+                <span className="text-xs text-[#90A8BC]">Higher scores mean lower exposure</span>
               </div>
-              <span className="font-mono-code text-xs px-2 py-0.5 rounded bg-[#00F59B]/12 border border-[#00F59B]/35 text-[#00F59B]">
-                Avg {Math.round(scorecard.reduce((a, s) => a + s.score, 0) / scorecard.length)}/100
-              </span>
+              <Badge className="border-[#00F59B]/35 bg-[#00F59B]/10 font-mono-code text-[#00F59B]">
+                Avg {Math.round(scorecard.reduce((sum, item) => sum + item.score, 0) / scorecard.length)}/100
+              </Badge>
             </div>
 
-            <div className="h-56 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-              <ResponsiveContainer width="100%" height="100%">
-                <RadarChart data={scorecard}>
-                  <PolarGrid stroke="#94C5E8" strokeOpacity={0.22} />
-                  <PolarAngleAxis
-                    dataKey="shortLabel"
-                    tick={{ fill: "#C2D6E6", fontSize: 11 }}
-                  />
-                  <PolarRadiusAxis
-                    angle={90}
-                    domain={[0, 100]}
-                    tick={{ fill: "#90A8BC", fontSize: 10 }}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#081118",
-                      border: "1px solid rgba(56,189,248,0.35)",
-                      borderRadius: "8px",
-                      fontSize: "12px",
-                      color: "#EBF4FA",
-                    }}
-                  />
+            <div className={chartFrame}>
+              <ChartContainer config={radarConfig} className="aspect-auto h-[250px] w-full">
+                <RadarChart data={scorecard} outerRadius="70%">
+                  <PolarGrid stroke="#94C5E8" strokeOpacity={0.24} />
+                  <PolarAngleAxis dataKey="shortLabel" tick={{ fill: "#C2D6E6", fontSize: 11 }} />
+                  <PolarRadiusAxis angle={90} domain={[0, 100]} tick={false} axisLine={false} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
                   <Radar
-                    name="Readiness Score"
                     dataKey="score"
-                    stroke={ORBIT_ACCENT}
-                    fill={ORBIT_ACCENT}
-                    fillOpacity={0.26}
+                    stroke="var(--color-score)"
+                    strokeWidth={2}
+                    fill="var(--color-score)"
+                    fillOpacity={0.2}
+                    dot={{ r: 3, fill: "var(--color-score)" }}
                   />
                 </RadarChart>
-              </ResponsiveContainer>
+              </ChartContainer>
             </div>
 
-            <div className="grid gap-1.5">
-              {scorecard.map((pillar) => (
-                <MeterBar
-                  key={pillar.key}
-                  label={`${pillar.label} (${pillar.riskLevel})`}
-                  value={pillar.score}
-                  detail={`${pillar.score}/100 · ${pillar.headline}`}
-                  tone={
-                    pillar.score >= 76
-                      ? "accent"
-                      : pillar.score >= 56
-                      ? "cyan"
-                      : "warn"
-                  }
-                />
-              ))}
+            <div className="grid grid-cols-1 gap-2">
+              {scorecard.map((pillar) => <PillarRow key={pillar.key} pillar={pillar} />)}
             </div>
           </section>
 
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
-            <div className="flex items-center justify-between gap-2">
-              <div className="grid gap-0.5">
-                <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
-                  <Compass size={15} className="text-[#38BDF8]" />
-                  <span>30-Day Maritime Chokepoint Forecast</span>
-                </h2>
-                <span className="text-xs text-[#90A8BC]">
-                  Disruption probability vs historical baseline (IMF PortWatch + GDELT)
-                </span>
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+            <div className="grid gap-0.5">
+              <h2 className="m-0 flex items-center gap-2 text-base font-semibold tracking-tight">
+                <Compass size={16} className="shrink-0 text-[#38BDF8]" />
+                30-Day Maritime Chokepoint Forecast
+              </h2>
+              <div className="flex items-center gap-1 text-xs text-[#90A8BC]">
+                Disruption risk vs. historical baseline
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button type="button" aria-label="Forecast sources" className="cursor-help px-1 text-[#BAE6FD]">
+                      <Info size={14} />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64 border-[#94C5E8]/16 bg-[#0D1924] text-xs">
+                    Estimates use GDELT news and IMF PortWatch ship traffic when available.
+                  </TooltipContent>
+                </Tooltip>
               </div>
-              <span className="font-mono-code text-[11px] text-[#7DD3FC]">
-                6 corridors
-              </span>
             </div>
 
-            {corridorChartData.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-sky-200/20 bg-sky-200/[0.025] px-5 py-9 text-center text-sm text-[#C2D6E6]">
-                Loading corridor disruption forecasts...
-              </div>
+            {corridorForecastsQuery.isPending ? (
+              <Skeleton role="status" aria-label="Loading corridor forecasts" className="h-[253px]" />
+            ) : corridorChartData.length === 0 ? (
+              <p className="m-0 text-sm text-[#90A8BC]">Corridor forecasts unavailable</p>
             ) : (
               <>
-                <div className="h-56 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={corridorChartData}
-                      margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
-                    >
-                      <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
-                      <CartesianGrid stroke="#94C5E8" strokeOpacity={0.12} vertical={false} />
-                      <XAxis dataKey="name" tick={{ fill: "#90A8BC", fontSize: 10 }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fill: "#9CB4C9", fontSize: 11 }} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#081118",
-                          border: "1px solid rgba(56,189,248,0.35)",
-                          borderRadius: "8px",
-                          fontSize: "12px",
-                          color: "#EBF4FA",
-                        }}
+                <div className={chartFrame}>
+                  <ChartContainer config={corridorConfig} className="aspect-auto h-[235px] w-full">
+                    <BarChart layout="vertical" data={corridorChartData} margin={{ right: 14, top: 4 }}>
+                      <CartesianGrid {...gridStyle} vertical horizontal={false} />
+                      <XAxis type="number" {...axisStyle} unit="%" tickCount={5} height={24} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        {...axisStyle}
+                        interval={0}
+                        width={100}
+                        tickFormatter={(name: string) => name.replaceAll(" ", "\u00a0")}
                       />
-                      <Bar dataKey="disruptionPct" name="30d Disruption %" fill={ORBIT_CYAN} radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="baselinePct" name="Base Rate %" fill={ORBIT_WARN} radius={[4, 4, 0, 0]} />
+                      <ChartTooltip content={<ChartTooltipContent />} />
+                      <ChartLegend itemSorter={null} content={<ChartLegendContent />} />
+                      <Bar dataKey="disruptionPct" fill="var(--color-disruptionPct)" radius={[0, 3, 3, 0]} />
+                      <Bar dataKey="baselinePct" fill="var(--color-baselinePct)" radius={[0, 3, 3, 0]} />
                     </BarChart>
-                  </ResponsiveContainer>
+                  </ChartContainer>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <div className="grid gap-2 text-xs">
+                  <div className="flex items-center justify-between text-[#90A8BC]">
+                    <span>{corridorChartData.length} corridors</span>
+                    <span>30-day risk / baseline</span>
+                  </div>
+                  <Separator className="bg-[#94C5E8]/16" />
                   {corridorChartData.map((c) => (
-                    <div
-                      key={c.name}
-                      className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/75 px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-semibold text-[#EBF4FA] truncate">{c.name}</span>
-                      <span className="font-mono-code text-[11px] text-[#7DD3FC] shrink-0">
-                        {c.disruptionPct}%{c.portwatchDelta != null ? ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ships` : ""}
+                    <div key={c.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#94C5E8]/16 bg-[#0D1924] px-3 py-3.5">
+                      <span className="font-semibold">{c.name}</span>
+                      <span className="font-mono-code text-[#90A8BC]">
+                        <span className="text-[#7DD3FC]">{c.disruptionPct}%</span>
+                        {" / "}<span className="text-[#FCD34D]">{c.baselinePct}%</span>
+                        {c.portwatchDelta != null && ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ships`}
                       </span>
                     </div>
                   ))}
@@ -946,7 +1035,7 @@ export function AnalyticsWorkspace({
 
         {/* Regulatory history and outlook */}
         {historyTimeline.length > 0 && (
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <TrendingUp size={15} className="text-[#00F59B]" />
@@ -955,186 +1044,44 @@ export function AnalyticsWorkspace({
                 </h2>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-0.5">
-                {(
-                  [
-                    ["cumulative", "Cumulative"],
-                    ["sector", "By sector"],
-                    ["yearly", "Yearly"],
-                  ] as Array<[HistoryMode, string]>
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={historyMode === id}
-                    onClick={() => setHistoryMode(id)}
-                    className={`px-2.5 py-2 rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
-                      historyMode === id
-                        ? "bg-[#00F59B]/18 text-[#00F59B] border border-[#00F59B]/45"
-                        : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <ToggleGroup
+                type="single"
+                aria-label="History mode"
+                value={historyMode}
+                onValueChange={(value) => {
+                  if (value === "cumulative" || value === "sector" || value === "yearly") setHistoryMode(value);
+                }}
+                className={toggleGroupClass}
+              >
+                <ToggleGroupItem value="cumulative" className={toggleItemClass}>Cumulative</ToggleGroupItem>
+                <ToggleGroupItem value="sector" className={toggleItemClass}>By sector</ToggleGroupItem>
+                <ToggleGroupItem value="yearly" className={toggleItemClass}>Yearly</ToggleGroupItem>
+              </ToggleGroup>
             </div>
 
-            <div className="h-64 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2.5">
-              <ResponsiveContainer width="100%" height="100%">
+            <div className={chartFrame}>
+              <ChartContainer config={historyConfig} className="aspect-auto h-[235px] w-full">
                 {historyMode === "cumulative" ? (
-                  <AreaChart
-                    data={historyTimeline}
-                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
-                  >
-                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                    <CartesianGrid
-                      stroke="#94C5E8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fill: "#90A8BC", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#081118",
-                        border: "1px solid rgba(56,189,248,0.35)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        color: "#EBF4FA",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="cumulativeRules"
-                      name="Total rules in force"
-                      stroke={ORBIT_ACCENT}
-                      strokeWidth={2}
-                      fill={ORBIT_ACCENT}
-                      fillOpacity={0.16}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="newRules"
-                      name="New rules that year"
-                      stroke={ORBIT_CYAN}
-                      strokeWidth={2}
-                      fill={ORBIT_CYAN}
-                      fillOpacity={0.12}
-                    />
+                  <AreaChart data={historyTimeline} margin={{ right: 16, top: 8 }}>
+                    {historyAxes}
+                    <Area type="monotone" dataKey="cumulativeRules" stroke="var(--color-cumulativeRules)" strokeWidth={2} fill="var(--color-cumulativeRules)" fillOpacity={0.16} />
+                    <Area type="monotone" dataKey="newRules" stroke="var(--color-newRules)" strokeWidth={2} fill="var(--color-newRules)" fillOpacity={0.12} />
                   </AreaChart>
                 ) : historyMode === "sector" ? (
-                  <LineChart
-                    data={historyTimeline}
-                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
-                  >
-                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                    <CartesianGrid
-                      stroke="#94C5E8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fill: "#90A8BC", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#081118",
-                        border: "1px solid rgba(56,189,248,0.35)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        color: "#EBF4FA",
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="batteryRules"
-                      name="Safety & Energy rules"
-                      stroke={ORBIT_ACCENT}
-                      strokeWidth={2.2}
-                      dot={{ r: 3.5, fill: ORBIT_ACCENT }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="chipRules"
-                      name="Trade & Export controls"
-                      stroke={ORBIT_CYAN}
-                      strokeWidth={2.2}
-                      dot={{ r: 3.5, fill: ORBIT_CYAN }}
-                    />
+                  <LineChart data={historyTimeline} margin={{ right: 16, top: 8 }}>
+                    {historyAxes}
+                    <Line type="monotone" dataKey="batteryRules" stroke="var(--color-batteryRules)" strokeWidth={2} dot={{ r: 3, fill: "var(--color-batteryRules)" }} />
+                    <Line type="monotone" dataKey="chipRules" stroke="var(--color-chipRules)" strokeWidth={2} dot={{ r: 3, fill: "var(--color-chipRules)" }} />
                   </LineChart>
                 ) : (
-                  <BarChart
-                    data={historyTimeline}
-                    margin={{ top: 8, right: 16, left: -18, bottom: 0 }}
-                  >
-                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                    <CartesianGrid
-                      stroke="#94C5E8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fill: "#90A8BC", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      allowDecimals={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#081118",
-                        border: "1px solid rgba(56,189,248,0.35)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        color: "#EBF4FA",
-                      }}
-                    />
-                    <Bar
-                      dataKey="newRules"
-                      name="New active rules"
-                      fill={ORBIT_ACCENT}
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Bar
-                      dataKey="incidents"
-                      name="Safety incidents"
-                      fill={ORBIT_DANGER}
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Bar
-                      dataKey="upcoming"
-                      name="Upcoming / bills"
-                      fill={ORBIT_WARN}
-                      radius={[4, 4, 0, 0]}
-                    />
+                  <BarChart data={historyTimeline} margin={{ right: 16, top: 8 }}>
+                    {historyAxes}
+                    <Bar dataKey="newRules" fill="var(--color-newRules)" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="incidents" fill="var(--color-incidents)" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="upcoming" fill="var(--color-upcoming)" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 )}
-              </ResponsiveContainer>
+              </ChartContainer>
             </div>
 
             {/* Clickable Year Selector for Inspecting Exact Historical Milestones */}
@@ -1169,7 +1116,7 @@ export function AnalyticsWorkspace({
             </div>
 
             {activeYearBucket && (
-              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2 fade-slide-in">
+              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#0D1924] p-3 grid gap-2 fade-slide-in">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#EBF4FA]">
                     {activeYearBucket.isForecast
@@ -1251,7 +1198,7 @@ export function AnalyticsWorkspace({
 
         {/* Hub Scorecard + Rules by Region */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
                 Assembly hub comparison
@@ -1270,79 +1217,26 @@ export function AnalyticsWorkspace({
               </div>
             )}
             {hubChart.length > 0 && (
-              <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={hubChart}
-                    margin={{ top: 8, right: 12, left: -20, bottom: 0 }}
-                  >
-                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                    <CartesianGrid
-                      stroke="#94C5E8"
-                      strokeOpacity={0.12}
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fill: "#90A8BC", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      domain={[0, 100]}
-                      tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#081118",
-                        border: "1px solid rgba(56,189,248,0.35)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        color: "#EBF4FA",
-                      }}
-                    />
-                    <Bar
-                      dataKey="score"
-                      name="Overall"
-                      fill={ORBIT_ACCENT}
-                      radius={[4, 4, 0, 0]}
-                      cursor="pointer"
-                      onClick={(barData) => {
-                        const jId = (
-                          barData as unknown as { jurisdictionId?: string }
-                        )?.jurisdictionId;
-                        if (jId) onLocateOrigin(jId);
-                      }}
-                    />
-                    <Bar
-                      dataKey="legal"
-                      name="Legal"
-                      fill={ORBIT_CYAN}
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Bar
-                      dataKey="esg"
-                      name="ESG"
-                      fill="#A78BFA"
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Bar
-                      dataKey="tariff"
-                      name="Est. Tariff %"
-                      fill={ORBIT_WARN}
-                      radius={[4, 4, 0, 0]}
-                      cursor="pointer"
-                      onClick={(barData) => {
-                        const jId = (
-                          barData as unknown as { jurisdictionId?: string }
-                        )?.jurisdictionId;
-                        if (jId) onLocateOrigin(jId);
-                      }}
-                    />
+              <div className={chartFrame}>
+                <ChartContainer config={hubConfig} className="aspect-auto h-[235px] w-full">
+                  <BarChart data={hubChart} margin={{ top: 8, right: 8 }}>
+                    <CartesianGrid {...gridStyle} />
+                    <XAxis dataKey="name" {...axisStyle} />
+                    <YAxis domain={[0, 100]} width={36} {...axisStyle} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <ChartLegend itemSorter={null} content={<ChartLegendContent className="gap-x-3 gap-y-1" />} />
+                    {(["score", "legal", "esg", "tariff"] as const).map((key) => (
+                      <Bar
+                        key={key}
+                        dataKey={key}
+                        fill={`var(--color-${key})`}
+                        radius={[3, 3, 0, 0]}
+                        cursor="pointer"
+                        onClick={(_, index) => onLocateOrigin(hubChart[index].jurisdictionId)}
+                      />
+                    ))}
                   </BarChart>
-                </ResponsiveContainer>
+                </ChartContainer>
               </div>
             )}
 
@@ -1350,21 +1244,25 @@ export function AnalyticsWorkspace({
               {(supplyChain?.hubComparisons ?? []).map((h) => (
                 <div
                   key={h.id}
-                  className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/70 p-2.5 grid gap-1.5"
+                  className="grid grid-cols-1 gap-1.5 rounded-lg border border-[#94C5E8]/16 bg-[#0D1924] p-2.5"
                 >
-                  <MeterBar
-                    label={h.name}
-                    value={h.overallScore}
-                    detail={`${h.overallScore}/100 · ~${h.estimatedTariffPct}% duty · ~${h.transitDaysToDestination ?? h.transitDaysToUs}d to ${h.destinationName ?? "market"}`}
-                    tone={
-                      h.overallScore >= 80
-                        ? "accent"
-                        : h.overallScore >= 65
-                        ? "cyan"
-                        : "warn"
-                    }
+                  <button
+                    type="button"
                     onClick={() => onLocateOrigin(h.jurisdictionId)}
-                  />
+                    className="grid cursor-pointer grid-cols-1 gap-1.5 rounded-md p-1 text-left text-xs hover:bg-[#38BDF8]/10"
+                  >
+                    <span className="flex items-center justify-between gap-2 font-semibold">
+                      {h.name}
+                      <MapPin size={14} className="shrink-0 text-[#38BDF8]" />
+                    </span>
+                    <span className="text-[#C2D6E6]">
+                      {h.overallScore}/100 · ~{h.estimatedTariffPct}% duty · ~{h.transitDaysToDestination ?? h.transitDaysToUs}d to {h.destinationName ?? "market"}
+                    </span>
+                    <ScoreTrack
+                      score={h.overallScore}
+                      tone={h.overallScore >= 80 ? "text-[#00F59B]" : h.overallScore >= 65 ? "text-[#38BDF8]" : "text-[#F59E0B]"}
+                    />
+                  </button>
                   {(h.legalNotes || h.esgNotes || h.geopoliticalNotes) && (
                     <div className="text-[11px] text-[#90A8BC] grid gap-0.5 leading-snug px-1">
                       {h.legalNotes && <div><b className="text-[#BAE6FD]">Legal:</b> {h.legalNotes}</div>}
@@ -1377,7 +1275,7 @@ export function AnalyticsWorkspace({
             </div>
           </section>
 
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0">
                 Regulatory coverage
@@ -1398,7 +1296,7 @@ export function AnalyticsWorkspace({
             </div>
 
             {totals ? (
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-sky-200/10 bg-[#050D17] p-1">
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-sky-200/10 bg-[#04080B] p-1">
                 {kpiCards.map(({ id, label, value, accentCls }) => {
                   if (id === "markets") return null;
                   return (
@@ -1419,49 +1317,20 @@ export function AnalyticsWorkspace({
 
             {regionChart.length > 0 && (
               <div className="grid gap-2">
-                <div className="h-52 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={regionChart}
-                      margin={{ top: 8, right: 12, left: -20, bottom: 0 }}
-                    >
-                      <CartesianGrid
-                        stroke="#94C5E8"
-                        strokeOpacity={0.12}
-                        vertical={false}
-                      />
-                      <XAxis
-                        dataKey="region"
-                        tick={{ fill: "#90A8BC", fontSize: 11 }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                        axisLine={false}
-                        tickLine={false}
-                        allowDecimals={false}
-                      />
-                      <Tooltip
-                        cursor={{ fill: "rgba(56,189,248,0.08)" }}
-                        contentStyle={{
-                          backgroundColor: "#081118",
-                          border: "1px solid rgba(56,189,248,0.35)",
-                          borderRadius: "8px",
-                          fontSize: "12px",
-                          color: "#EBF4FA",
-                        }}
-                      />
+                <div className={chartFrame}>
+                  <ChartContainer config={regionConfig} className="aspect-auto h-[235px] w-full">
+                    <BarChart layout="vertical" data={regionChart} margin={{ right: 12, top: 4 }}>
+                      <CartesianGrid {...gridStyle} vertical horizontal={false} />
+                      <XAxis type="number" {...axisStyle} allowDecimals={false} />
+                      <YAxis type="category" dataKey="region" {...axisStyle} width={94} interval={0} />
+                      <ChartTooltip content={<ChartTooltipContent />} />
                       <Bar
                         dataKey="rules"
-                        name="Rules"
-                        radius={[4, 4, 0, 0]}
+                        fill="var(--color-rules)"
+                        radius={[0, 4, 4, 0]}
                         cursor="pointer"
-                        onClick={(barData) => {
-                          const reg = (
-                            barData as unknown as { region?: string }
-                          )?.region;
-                          if (!reg) return;
+                        onClick={(_, index) => {
+                          const reg = regionChart[index].region;
                           setSelectedRegion((prev) =>
                             prev === reg ? null : reg
                           );
@@ -1474,14 +1343,14 @@ export function AnalyticsWorkspace({
                           return (
                             <Cell
                               key={entry.region}
-                              fill={selectedRegion === entry.region ? ORBIT_ACCENT : ORBIT_CYAN}
+                              fill={selectedRegion === entry.region ? "var(--color-selected)" : "var(--color-rules)"}
                               fillOpacity={active ? 1 : 0.28}
                             />
                           );
                         })}
                       </Bar>
                     </BarChart>
-                  </ResponsiveContainer>
+                  </ChartContainer>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -1554,7 +1423,7 @@ export function AnalyticsWorkspace({
 
             {/* Inline Live Drill-Down Inside Regulatory coverage */}
             {densityView !== "none" && (
-              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#081522]/90 p-3 grid gap-2 fade-slide-in">
+              <div className="rounded-[9px] border border-[#38BDF8]/30 bg-[#0D1924] p-3 grid gap-2 fade-slide-in">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#EBF4FA]">
                     {densityView === "rules"
@@ -1713,7 +1582,7 @@ export function AnalyticsWorkspace({
 
         {/* Saved Research Activity Timeline */}
         {activityHistory.length > 0 && (
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <History size={15} className="text-[#38BDF8]" />
@@ -1725,53 +1594,31 @@ export function AnalyticsWorkspace({
                 {activityHistory.reduce((acc, d) => acc + d.guides, 0)} saved guides
               </span>
             </div>
-            <div className="h-32 w-full rounded-[8px] border border-[#94C5E8]/15 bg-[#04080B]/75 p-2">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={activityHistory}
-                  margin={{ top: 6, right: 12, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    stroke="#94C5E8"
-                    strokeOpacity={0.12}
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="date"
-                    tick={{ fill: "#90A8BC", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: "#9CB4C9", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#081118",
-                      border: "1px solid rgba(56,189,248,0.35)",
-                      borderRadius: "8px",
-                      fontSize: "12px",
-                      color: "#EBF4FA",
-                    }}
-                  />
-                  <Bar
+            <div className={chartFrame}>
+              <ChartContainer config={activityConfig} className="aspect-auto h-[235px] w-full">
+                <AreaChart data={activityHistory} margin={{ top: 8, right: 16 }}>
+                  <CartesianGrid {...gridStyle} />
+                  <XAxis dataKey="date" {...axisStyle} minTickGap={16} />
+                  <YAxis {...axisStyle} width={32} allowDecimals={false} />
+                  <ChartTooltip content={<ChartTooltipContent />} />
+                  <Area
+                    type="monotone"
                     dataKey="guides"
-                    name="Guides updated"
-                    fill={ORBIT_CYAN}
-                    radius={[4, 4, 0, 0]}
+                    stroke="var(--color-guides)"
+                    strokeWidth={2}
+                    fill="var(--color-guides)"
+                    fillOpacity={0.18}
+                    dot={{ r: 3, fill: "var(--color-guides)" }}
                   />
-                </BarChart>
-              </ResponsiveContainer>
+                </AreaChart>
+              </ChartContainer>
             </div>
           </section>
         )}
 
         {/* Live Incidents & Upcoming Bills Feeds */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <h3 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
               <AlertTriangle size={14} className="text-[#F87171]" />
               <span>Safety incidents</span>
@@ -1822,7 +1669,7 @@ export function AnalyticsWorkspace({
             )}
           </section>
 
-          <section className="min-w-0 rounded-2xl border border-sky-200/15 bg-[#0A1726]/95 p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
+          <section className="min-w-0 rounded-2xl border border-[#94C5E8]/16 bg-[#081118] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start">
             <h3 className="text-base font-semibold tracking-tight text-[#EBF4FA] m-0 flex items-center gap-2">
               <CalendarClock size={14} className="text-[#F59E0B]" />
               <span>Upcoming legislation &amp; outlook</span>
@@ -1868,7 +1715,7 @@ export function AnalyticsWorkspace({
               event.preventDefault();
               readerTrigger.current?.focus();
             }}
-            className="fixed z-[151] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] max-w-3xl max-h-[84dvh] rounded-2xl border border-sky-200/20 bg-[#091625] shadow-2xl flex flex-col overflow-hidden"
+            className="fixed tabular-nums [overflow-wrap:anywhere] z-[151] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] max-w-3xl max-h-[84dvh] rounded-2xl border border-sky-200/20 bg-[#081118] shadow-2xl flex flex-col overflow-hidden"
           >
             <header className="px-4 py-3 border-b border-[#94C5E8]/16 bg-[#081118]/95 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -1910,12 +1757,7 @@ export function AnalyticsWorkspace({
 
             <div className="flex-1 overflow-y-auto p-4 grid gap-3 content-start">
               {feed.isPending ? (
-                <div className="py-10 grid place-items-center gap-2.5">
-                  <div className="h-1.5 w-48 rounded-full bg-[#0D1924] border border-[#94C5E8]/18 overflow-hidden">
-                    <div className="h-full w-2/3 rounded-full bg-[#00F59B] animate-pulse" />
-                  </div>
-                  <span className="text-xs text-[#90A8BC]">Loading...</span>
-                </div>
+                <Skeleton role="status" aria-label="Loading official notices" className="h-32" />
               ) : (readerData?.items ?? []).length === 0 ? (
                 <div className="rounded-[9px] border border-[#94C5E8]/16 bg-[#0D1924]/70 p-4 text-xs text-[#90A8BC]">
                   {feed.isError ? (
@@ -1998,4 +1840,6 @@ export function AnalyticsWorkspace({
       </Dialog.Root>
     </div>
   );
+
+  return <TooltipProvider delayDuration={250}>{workspace}</TooltipProvider>;
 }

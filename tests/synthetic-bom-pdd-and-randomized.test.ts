@@ -16,7 +16,12 @@ import {
   dedupeComplianceAnalytics,
   filterAnalyticsForResearch,
 } from "../src/lib/analyticsPivot.js";
-import { buildBlueprintModel, finishes, renderPart } from "../src/components/spatial/machinery.js";
+import {
+  buildBlueprintModel,
+  finishes,
+  renderPart,
+} from "../src/components/spatial/machinery.js";
+import type { ComponentOriginItem } from "../server/supplyChainEngine.js";
 import type { ComplianceAnalyticsData } from "../src/components/AnalyticsDropdown.js";
 import type { ProductSpec, RouteStop } from "../server/types.js";
 
@@ -663,7 +668,7 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     expect(parsed[1].entityKind).toBe("person");
   });
 
-  it("UI Invariants: keeps floating workspace wings & Hands & voice strictly inside 360 VR and drops top-bar Examples clutter", () => {
+  it("UI Invariants: keeps floating workspace wings & Hands & voice strictly inside 360 VR, drops top-bar Examples clutter, and enforces shadcn Charts", () => {
     const cockpitSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/spatial/SpatialCockpit.tsx"),
       "utf8"
@@ -673,5 +678,71 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
     expect(appSrc).toMatch(/\{overviewOpen\s*&&\s*\([\s\S]*?<HandDesk/);
     expect(appSrc).not.toMatch(/overlay === "examples"/);
+
+    const analyticsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/AnalyticsWorkspace.tsx"),
+      "utf8"
+    );
+    expect(analyticsSrc).toContain("ChartContainer");
+    expect(analyticsSrc).toContain("ChartTooltipContent");
+    expect(analyticsSrc).toContain("ChartLegendContent");
+    expect(analyticsSrc).toContain("HoverCard");
+
+    const apiPanelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/ApiMcpShowcasePanel.tsx"),
+      "utf8"
+    );
+    expect(apiPanelSrc).toContain("SelectTrigger");
+  });
+
+  it("Studio 3D Industrial Silhouettes: renders all 8 Astra procedural hardware assemblies cleanly across all finishes", () => {
+    const partNames = [
+      "Carbon X-Frame Drone Airframe",
+      "Quad Brushless Propulsion Rotor Array",
+      "Agricultural Spray Tank & Nozzle Boom",
+      "LiDAR Optical Gimbal Sensor",
+      "High-Pressure Hydraulic Valve Manifold",
+      "Robotic Harmonic Servo Actuator",
+      "Grid-Tied Solar Inverter Power Module",
+      "Precision qPCR Thermal Cycler Block",
+    ];
+    const syntheticComps: ComponentOriginItem[] = partNames.map((component, i) => ({
+      id: `studio-part-${i}`,
+      component,
+      family: "custom",
+      solids: [],
+      shape: "frame",
+      shareNote: "Studio verification assembly",
+      whereToSource: "Shenzhen (China)",
+      primaryOriginId: "cn",
+      primaryOriginName: "China",
+      alternateOriginId: "in",
+      alternateOriginName: "India",
+      primaryTariffPct: 10,
+      alternateTariffPct: 0,
+      primaryTransitDays: 14,
+      alternateTransitDays: 3,
+      primaryCostTier: "Baseline",
+      alternateCostTier: "+5%",
+      differenceSummary: "Studio verification part",
+      tariffNote: "MFN duty",
+      logisticsNote: "Standard lane",
+      rawMaterials: [],
+    }));
+
+    const model = buildBlueprintModel("procedural", syntheticComps);
+    expect(model.parts).toHaveLength(partNames.length);
+    for (const part of model.parts) {
+      expect(part.hitMeshes.length).toBeGreaterThan(0);
+      for (const mesh of part.hitMeshes) {
+        const pos = mesh.geometry.getAttribute("position");
+        expect(pos).toBeDefined();
+        expect(pos.count).toBeGreaterThan(12);
+      }
+      for (const style of finishes) {
+        renderPart(part, style, null);
+      }
+    }
+    model.dispose();
   });
 });
