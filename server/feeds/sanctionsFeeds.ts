@@ -1,4 +1,5 @@
 import {
+  isNonCommercialFeedsEnabled,
   normalizeEntityTokens,
   type DatasetManifest,
   type DatasetSlug,
@@ -22,6 +23,8 @@ export const TRADE_GOV_CSL_CSV_URL =
   "https://data.trade.gov/downloadable_consolidated_screening_list/v1/consolidated.csv";
 export const EU_FSF_CSV_URL =
   "https://webgate.ec.europa.eu/fsd/fsf/public/files/csvFullSanctionsList_1_1/content";
+export const EU_FSF_OPENSANCTIONS_CSV_URL =
+  "https://data.opensanctions.org/datasets/latest/eu_fsf/targets.simple.csv";
 export const UK_FCDO_XML_URL =
   "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml";
 export const DHS_UFLPA_HTML_URL = "https://www.dhs.gov/uflpa-entity-list";
@@ -277,6 +280,64 @@ export function parseEuFsfCsv(
 }
 
 /**
+ * Pure parser for EU Financial Sanctions Files (FSF) mirrored by OpenSanctions
+ * (`targets.simple.csv`) — strictly marked `non_commercial` (CC-BY-NC-SA 4.0)
+ * and only enabled when `ENABLE_NC_RESEARCH_FEEDS=true`.
+ */
+export function parseOpenSanctionsEuFsfCsv(
+  csvText: string,
+  nowIso = new Date().toISOString()
+): SilverSanctionedEntity[] {
+  const rows = parseCsvRecords(csvText);
+  const out: SilverSanctionedEntity[] = [];
+  const seenIds = new Set<string>();
+
+  for (const row of rows) {
+    const rawId = (row.id ?? "").trim();
+    const canonicalName = (row.name ?? "").trim();
+    if (!rawId || !canonicalName) continue;
+    if (seenIds.has(rawId)) continue;
+    seenIds.add(rawId);
+
+    const schema = (row.schema ?? "").trim().toLowerCase();
+    const entityKind: SilverSanctionedEntity["entityKind"] =
+      schema === "person"
+        ? "person"
+        : schema === "vessel" || schema === "airplane"
+        ? "vessel"
+        : "company";
+
+    const countryCode =
+      extractIso2FromText((row.countries ?? "").split(/[;,]/)[0]) ?? null;
+    const aliases = splitAliases(row.aliases ?? "", canonicalName);
+    const lei = extractLeiFromIds(row.identifiers);
+    const validFrom = normalizeIsoDate(row.first_seen, nowIso.slice(0, 10));
+
+    out.push({
+      entityId: `eu-fsf:${rawId}`,
+      canonicalName,
+      normalizedTokens: normalizeEntityTokens(canonicalName),
+      aliases,
+      entityKind,
+      countryCode,
+      listProgram: "EU_FSF",
+      restrictionEffect: "prohibited",
+      parentEntityId: null,
+      ownershipStakePct: null,
+      sourceUrl: EU_FSF_OPENSANCTIONS_CSV_URL,
+      licenseTier: "non_commercial",
+      attributionText:
+        "EU Financial Sanctions Files via OpenSanctions (CC-BY-NC-SA 4.0 · Non-Commercial R&D)",
+      validFrom,
+      validTo: null,
+      ingestedAt: nowIso,
+      ...(lei ? { lei } : {}),
+    });
+  }
+  return out;
+}
+
+/**
  * Pure parser for official UK FCDO Sanctions List XML (`UK-Sanctions-List.xml`).
  */
 export function parseUkFcdoXml(
@@ -459,7 +520,9 @@ async function runSingleSanctionsFeed(params: {
 
     const nowIso = new Date().toISOString();
     const entities = params.parser(rawText, nowIso);
-    lastFeedHashes.set(params.dataset, rawHash);
+    if (entities.length > 0) {
+      lastFeedHashes.set(params.dataset, rawHash);
+    }
 
     const observations = chunkRecordsAsObservations(entities, {
       prefix: params.dataset,
@@ -541,7 +604,7 @@ export async function fetchEuFsfBulk(options?: {
   forceRefresh?: boolean;
   archiveToDuckLake?: boolean;
 }): Promise<SanctionsFeedSyncResult> {
-  return runSingleSanctionsFeed({
+  const official = await runSingleSanctionsFeed({
     dataset: "grc-sanctions-eu-fsf",
     url: EU_FSF_CSV_URL,
     minRowCountThreshold: 3_000,
@@ -549,9 +612,60 @@ export async function fetchEuFsfBulk(options?: {
     licenseTier: "open_attribution",
     parser: parseEuFsfCsv,
     forceRefresh: options?.forceRefresh,
-    archiveToDuckLake: options?.archiveToDuckLake,
+    archiveToDuckLake: false,
     timeoutMs: 30_000,
   });
+
+  if (official.entities.length > 0 || official.skippedUnchanged) {
+    if (options?.archiveToDuckLake !== false && official.entities.length > 0) {
+      return runSingleSanctionsFeed({
+        dataset: "grc-sanctions-eu-fsf",
+        url: EU_FSF_CSV_URL,
+        minRowCountThreshold: 3_000,
+        maxAgeHours: 48,
+        licenseTier: "open_attribution",
+        parser: parseEuFsfCsv,
+        forceRefresh: true,
+        archiveToDuckLake: true,
+        timeoutMs: 30_000,
+      });
+    }
+    return official;
+  }
+
+  // Commercial-clean default: never pull CC-BY-NC-SA OpenSanctions mirror unless NC R&D feeds are explicitly enabled.
+  if (isNonCommercialFeedsEnabled()) {
+    const ncMirror = await runSingleSanctionsFeed({
+      dataset: "grc-sanctions-eu-fsf",
+      url: EU_FSF_OPENSANCTIONS_CSV_URL,
+      minRowCountThreshold: 3_000,
+      maxAgeHours: 48,
+      licenseTier: "non_commercial",
+      parser: parseOpenSanctionsEuFsfCsv,
+      forceRefresh: options?.forceRefresh,
+      archiveToDuckLake: options?.archiveToDuckLake,
+      timeoutMs: 45_000,
+    });
+    if (ncMirror.entities.length > 0 || ncMirror.skippedUnchanged) {
+      return ncMirror;
+    }
+  }
+
+  // Archive empty official manifest so freshness dashboard honestly marks it unverified.
+  if (options?.archiveToDuckLake !== false) {
+    return runSingleSanctionsFeed({
+      dataset: "grc-sanctions-eu-fsf",
+      url: EU_FSF_CSV_URL,
+      minRowCountThreshold: 3_000,
+      maxAgeHours: 48,
+      licenseTier: "open_attribution",
+      parser: parseEuFsfCsv,
+      forceRefresh: true,
+      archiveToDuckLake: true,
+      timeoutMs: 15_000,
+    });
+  }
+  return official;
 }
 
 export async function fetchUkFcdoBulk(options?: {

@@ -259,7 +259,7 @@ export function GraphWorkspace({
           routeRole: stop.role,
           score: hub?.overallScore,
           tariffPct: hub?.estimatedTariffPct,
-          transitDays: hub?.transitDaysToUs,
+          transitDays: hub ? (hub.transitDaysToDestination ?? hub.transitDaysToUs) : undefined,
           note:
             hub?.tradeoff ??
             `${shortName} is active in your ${

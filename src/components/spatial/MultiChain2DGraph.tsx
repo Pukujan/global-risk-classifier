@@ -229,7 +229,7 @@ export function MultiChain2DGraph({
           col: 2,
           label: `${originName} (Made)`,
           sub: hubComp
-            ? `Score ${hubComp.overallScore}/100 · ~${hubComp.transitDaysToUs}d`
+            ? `Score ${hubComp.overallScore}/100 · ~${hubComp.transitDaysToDestination ?? hubComp.transitDaysToUs}d`
             : `Origin · ${tariff == null ? "Duty unavailable" : `~${tariff}% est.`}`,
           tone: "cyan",
           originId,

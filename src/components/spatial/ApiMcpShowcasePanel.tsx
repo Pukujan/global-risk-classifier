@@ -230,6 +230,7 @@ export function ApiMcpShowcasePanel({
   asOfDate,
   selectedDomain,
   onSelectDomain,
+  onOpenAnalytics,
   onApplyPresetToWorkspace,
 }: {
   activeProducts: ProductSpec[];
@@ -237,6 +238,7 @@ export function ApiMcpShowcasePanel({
   asOfDate: string;
   selectedDomain?: ScoreDomain;
   onSelectDomain: (domain?: ScoreDomain) => void;
+  onOpenAnalytics?: () => void;
   onApplyPresetToWorkspace?: (preset: {
     productName: string;
     stops: RouteStop[];
@@ -534,75 +536,53 @@ export function ApiMcpShowcasePanel({
         )}
       </section>
 
-      {/* URL-Synced 7-Domain Taxonomy Pills */}
-      <div className="grid gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#90A8BC]">
-            Filter by topic
-          </span>
-          {selectedDomain && (
-            <button
-              type="button"
-              onClick={() => onSelectDomain(undefined)}
-              className="text-[11px] text-[#38BDF8] hover:underline cursor-pointer"
-            >
-              Reset filter
-            </button>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      {/* Compact Topic Filter + Quick Link to Visual Analytics Charts */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] px-2.5 py-1.5 text-[11px] text-[#C2D6E6]">
+          <span className="text-[#90A8BC] font-medium">Topic:</span>
+          <select
+            aria-label="Filter /v1 data by topic"
+            value={selectedDomain ?? ""}
+            onChange={(e) => {
+              const next = (e.target.value || undefined) as ScoreDomain | undefined;
+              onSelectDomain(next);
+              if (next && tab !== "regulations") {
+                setTab("regulations");
+              }
+            }}
+            className="bg-transparent text-[#EBF4FA] font-semibold focus:outline-none cursor-pointer"
+          >
+            <option value="" className="bg-[#091625]">
+              All 7 Domains
+            </option>
+            {SCORE_DOMAIN_META.map((dom) => (
+              <option key={dom.id} value={dom.id} className="bg-[#091625]">
+                {dom.shortLabel}
+              </option>
+            ))}
+          </select>
+        </label>
+        {onOpenAnalytics && (
           <button
             type="button"
-            aria-pressed={!selectedDomain}
-            onClick={() => onSelectDomain(undefined)}
-            className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-semibold cursor-pointer transition-colors ${
-              !selectedDomain
-                ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
-            }`}
+            onClick={onOpenAnalytics}
+            className="px-2.5 py-1.5 rounded-[8px] border border-[#38BDF8]/40 bg-[#0C2A3E]/80 text-[#BAE6FD] hover:border-[#00F59B]/55 hover:text-[#00F59B] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            All 7 Domains
+            <ChartNoAxesCombined size={12} />
+            <span>Open Analytics Charts →</span>
           </button>
-          {SCORE_DOMAIN_META.map((dom) => {
-            const active = selectedDomain === dom.id;
-            return (
-              <button
-                key={dom.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  onSelectDomain(active ? undefined : dom.id);
-                  if (!active && tab !== "regulations") {
-                    setTab("regulations");
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-[7px] border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  active
-                    ? "border-[#00F59B] bg-[#00F59B]/16 text-[#00F59B]"
-                    : "border-[#94C5E8]/18 bg-[#0D1924]/80 text-[#C2D6E6] hover:border-[#38BDF8]/45"
-                }`}
-              >
-                <span>{dom.shortLabel}</span>
-                {dom.wedgeBadge && (
-                  <span className="font-mono-code text-[9px] px-1 py-0.2 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/45 text-[#FDE68A]">
-                    {dom.wedgeBadge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        )}
       </div>
 
       {/* Interactive Endpoint Switcher */}
       <div className="flex flex-wrap gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/85 p-1">
         {(
           [
-            ["evaluate", "5-Pillar Eval", Layers],
-            ["regulations", "Regulations", Scale],
+            ["evaluate", "5-Pillar", Layers],
+            ["regulations", "Rules", Scale],
             ["tariffs_csl", "Tariffs & CSL", ShieldAlert],
-            ["forecast", "30-Day Forecast", ChartNoAxesCombined],
-            ["mcp", "MCP & Spec", Terminal],
+            ["forecast", "Forecast", ChartNoAxesCombined],
+            ["mcp", "MCP Spec", Terminal],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -610,13 +590,13 @@ export function ApiMcpShowcasePanel({
             type="button"
             aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            className={`min-w-0 flex-1 basis-28 py-1.5 px-2 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+            className={`min-w-0 flex-1 py-1.5 px-2 rounded-[7px] text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
               tab === id
                 ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
                 : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
             }`}
           >
-            <Icon size={13} className="shrink-0" />
+            <Icon size={12} className="shrink-0" />
             <span>{label}</span>
           </button>
         ))}

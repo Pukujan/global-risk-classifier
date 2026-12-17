@@ -298,8 +298,8 @@ export function SpatialCockpit({
     onEmitCue,
   ]);
 
-  // Peripheral wing portals visible around the active screen on desktop/tablet
-  const showPeripherals = !overviewOpen && !isCompact && workspace !== "graph" && workspace !== "blueprint";
+  // Peripheral edge portals are intentionally hidden on flat workspaces so Chat & tab controls stay in the top bar without overlapping cards.
+  const showPeripherals = false;
   const rightTarget: {
     id: SpatialWorkspace;
     label: string;

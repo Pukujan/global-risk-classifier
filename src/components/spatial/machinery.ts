@@ -38,8 +38,14 @@ export function machineLayer(
     y = 0,
     z = 0,
     yaw = 0,
+    rot?: [number, number, number],
   ) {
-    g.rotateY(yaw).translate(x, y, z);
+    if (rot) {
+      g.rotateX(rot[0]).rotateY(rot[1]).rotateZ(rot[2]);
+    } else if (yaw) {
+      g.rotateY(yaw);
+    }
+    g.translate(x, y, z);
     if (!batches.has(color)) batches.set(color, []);
     batches.get(color)!.push(g.index ? g.toNonIndexed() : g);
   }
@@ -52,6 +58,7 @@ export function machineLayer(
     y = 0,
     z = 0,
     yaw = 0,
+    rot?: [number, number, number],
   ) {
     place(
       new RoundedBoxGeometry(w, h, d, 1, Math.min(0.035, h / 4, d / 4)),
@@ -60,13 +67,14 @@ export function machineLayer(
       y,
       z,
       yaw,
+      rot,
     );
   }
   function disk(r: number, h: number, c: string, y = 0, x = 0, z = 0, n = 64) {
     place(new THREE.CylinderGeometry(r, r, h, n), c, x, y, z);
   }
-  function hoop(r: number, t: number, c: string, y: number) {
-    place(new THREE.TorusGeometry(r, t, 8, 64).rotateX(Math.PI / 2), c, 0, y);
+  function hoop(r: number, t: number, c: string, y: number, x = 0, z = 0) {
+    place(new THREE.TorusGeometry(r, t, 8, 64).rotateX(Math.PI / 2), c, x, y, z);
   }
   function radial(
     n: number,
@@ -83,25 +91,34 @@ export function machineLayer(
     disk(r - 0.09, 0.075, dark, y);
     radial(16, r - 0.047, (x, z) => disk(0.026, 0.093, graphite, y, x, z, 6));
   }
+  const lowDetailCustom = (part.solids?.length ?? 0) < 4;
+  const isDroneFrame = /drone|uav|quadcopter|hexacopter|airframe chassis/i.test(part.component);
+  const isDroneRotors = /propeller|lift rotor|rotor array|brushless motor/i.test(part.component);
+  const isSpraySystem = /spray|nozzle|liquid tank|hopper|atomizer/i.test(part.component);
   const simpleLink = /linkage|arm segment|connecting rod/i.test(part.component);
   const singlePrimitive = (part.solids?.length ?? 0) <= 1;
-  if (part.family === "custom" && part.solids?.length &&
-      !(singlePrimitive && (simpleLink || /motor|servo|pump|drum|gear/i.test(part.component)))) {
+  if (
+    part.family === "custom" &&
+    part.solids?.length &&
+    !(lowDetailCustom && (isDroneFrame || isDroneRotors || isSpraySystem || simpleLink || /motor|servo|pump|drum|gear/i.test(part.component)))
+  ) {
     const colors = { steel, graphite, copper, blue: dark };
     for (const solid of part.solids) {
       const [w, h, d] = solid.size;
       const color = colors[solid.finish];
-      if (solid.form === "box") slab(w, h, d, color, ...solid.center);
+      if (solid.form === "box") slab(w, h, d, color, ...solid.center, 0, solid.rot);
       else {
         const g =
           solid.form === "sphere"
             ? new THREE.SphereGeometry(0.5, 24, 16)
-            : solid.form === "ring"
-              ? new THREE.TorusGeometry(0.4, 0.1, 10, 48)
-                  .rotateX(Math.PI / 2)
-                  .scale(1, 5, 1)
-              : new THREE.CylinderGeometry(0.5, 0.5, 1, 40);
-        place(g.scale(w, h, d), color, ...solid.center);
+            : solid.form === "cone"
+              ? new THREE.ConeGeometry(0.5, 1, 24)
+              : solid.form === "ring"
+                ? new THREE.TorusGeometry(0.4, 0.1, 10, 48)
+                    .rotateX(Math.PI / 2)
+                    .scale(1, 5, 1)
+                : new THREE.CylinderGeometry(0.5, 0.5, 1, 40);
+        place(g.scale(w, h, d), color, ...solid.center, 0, solid.rot);
       }
     }
     return Array.from(batches, ([color, items]) => ({
@@ -113,9 +130,59 @@ export function machineLayer(
     part.family && part.family !== "custom"
       ? part.family
       : part.component.toLowerCase();
-  // Refine a broad rotating-machinery classification when the part name
-  // identifies a more specific silhouette.
-  if (simpleLink) {
+  // Distinct aerial drone, spray tank/boom, and rotating-machinery silhouettes
+  if (isDroneFrame && lowDetailCustom) {
+    // Central avionics fuselage & canopy + 4 diagonal X-arms + motor pods + twin landing skids
+    slab(0.52, 0.15, 0.86, graphite, 0, 0.04, 0);
+    slab(0.36, 0.09, 0.56, dark, 0, 0.14, 0);
+    for (const yaw of [Math.PI / 4, -Math.PI / 4]) {
+      slab(2.1, 0.065, 0.085, steel, 0, 0.03, 0, yaw);
+    }
+    for (const [cx, cz] of [
+      [-0.72, -0.72],
+      [0.72, -0.72],
+      [-0.72, 0.72],
+      [0.72, 0.72],
+    ]) {
+      disk(0.14, 0.11, dark, 0.05, cx, cz, 24);
+      hoop(0.16, 0.018, copper, 0.08, cx, cz);
+    }
+    for (const sx of [-0.34, 0.34]) {
+      slab(0.055, 0.05, 1.05, steel, sx, -0.22, 0);
+      slab(0.045, 0.24, 0.055, dark, sx, -0.09, -0.24, 0, [0.22, 0, 0]);
+      slab(0.045, 0.24, 0.055, dark, sx, -0.09, 0.24, 0, [-0.22, 0, 0]);
+    }
+  } else if (isDroneRotors && (lowDetailCustom || singlePrimitive)) {
+    // Quadcopter 4-corner brushless motor bells + twin-blade propellers + protective duct rings
+    for (const [cx, cz] of [
+      [-0.7, -0.7],
+      [0.7, -0.7],
+      [-0.7, 0.7],
+      [0.7, 0.7],
+    ]) {
+      disk(0.125, 0.13, dark, -0.02, cx, cz, 28);
+      disk(0.085, 0.16, copper, 0, cx, cz, 18);
+      slab(0.76, 0.022, 0.075, steel, cx, 0.08, cz, cx * cz > 0 ? 0.42 : -0.42);
+      hoop(0.41, 0.014, dark, 0.075, cx, cz);
+    }
+    slab(0.32, 0.04, 0.32, graphite, 0, -0.04, 0);
+  } else if (isSpraySystem && lowDetailCustom) {
+    // Translucent-tone agricultural spray tank + pump block + horizontal boom + 4 conical atomizing nozzles
+    slab(0.76, 0.34, 0.62, dark, 0, 0.07, 0);
+    disk(0.13, 0.06, steel, 0.26, 0, 0.12, 24);
+    slab(0.28, 0.12, 0.26, copper, 0, -0.14, 0);
+    slab(1.96, 0.055, 0.06, steel, 0, -0.22, 0.2);
+    for (const nx of [-0.82, -0.32, 0.32, 0.82]) {
+      disk(0.04, 0.08, copper, -0.27, nx, 0.2, 16);
+      place(
+        new THREE.ConeGeometry(0.085, 0.14, 20).rotateX(Math.PI),
+        steel,
+        nx,
+        -0.37,
+        0.2,
+      );
+    }
+  } else if (simpleLink) {
     for(const sign of [-1,1]){
       slab(1.56,.125,.39,steel,0,.099*sign);
       slab(1.16,.04,.19,graphite,0,.166*sign);

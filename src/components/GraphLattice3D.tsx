@@ -90,7 +90,7 @@ export function GraphLattice3D({
         label: h.name,
         kind: "hub",
         originId: h.jurisdictionId,
-        detail: `Score ${h.overallScore}/100, ~${h.estimatedTariffPct}% tariff, ~${h.transitDaysToUs}d transit`,
+        detail: `Score ${h.overallScore}/100, ~${h.estimatedTariffPct}% tariff, ~${h.transitDaysToDestination ?? h.transitDaysToUs}d to ${h.destinationName ?? "market"}`,
         pos: hPos,
         color: "#34D399",
       });
