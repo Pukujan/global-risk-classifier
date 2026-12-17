@@ -129,8 +129,10 @@ function productsKey(list: ProductSpec[]): string {
 }
 
 function nextRole(role: RouteStopRole): RouteStopRole {
-  if (role === "origin") return "transit";
-  if (role === "transit") return "sell";
+  if (role === "origin") return "assemble";
+  if (role === "assemble") return "transit";
+  if (role === "transit") return "use";
+  if (role === "use") return "sell";
   return "origin";
 }
 
@@ -739,11 +741,12 @@ export const appMachine = setup({
         const next = [...context.routeStops];
         if (event.role === "origin") {
           next.unshift({ id: event.id, role: "origin" });
-        } else if (event.role === "transit") {
-          const insertAt = Math.max(1, next.length - 1);
-          next.splice(insertAt, 0, { id: event.id, role: "transit" });
+        } else if (event.role === "assemble" || event.role === "transit") {
+          const firstTerminal = next.findIndex((s) => s.role === "use" || s.role === "sell");
+          const insertAt = firstTerminal >= 0 ? firstTerminal : Math.max(1, next.length);
+          next.splice(insertAt, 0, { id: event.id, role: event.role });
         } else {
-          next.push({ id: event.id, role: "sell" });
+          next.push({ id: event.id, role: event.role });
         }
         return { routeStops: dedupeStops(next), previewStops: null };
       }),

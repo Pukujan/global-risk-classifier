@@ -72,9 +72,17 @@ const ROLE_SLAB_META: Record<
     label: "Made",
     cls: "bg-[#DBE9F5] text-[#103252] border-[#103252]/25",
   },
+  assemble: {
+    label: "Assemble",
+    cls: "bg-[#E0E7FF] text-[#312E81] border-[#312E81]/25",
+  },
   transit: {
     label: "Transit",
     cls: "bg-[#F6E4C4] text-[#4F3205] border-[#4F3205]/25",
+  },
+  use: {
+    label: "Use here",
+    cls: "bg-[#D1FAE5] text-[#065F46] border-[#065F46]/25",
   },
   sell: {
     label: "Sell",

@@ -22,7 +22,7 @@ export interface FivePillarScorecardItem {
 const US_OR_NA_ID = new Set(["us", "nyc", "ny", "ca", "tx", "nj", "mx", "ca_prov", "toronto", "canada"]);
 
 const BATTERY_CONSUMER_RE =
-  /\b(battery|ebike|e-bike|lithium|charger|heated|speaker|chair|reclin|coin battery|power bank|scooter)\b/i;
+  /\b(battery|ebike|e-bike|micromobility|lithium|charger|heated|speaker|chair|reclin|coin battery|power bank|scooter)\b/i;
 
 function dedupeByTitleAndJurisdiction<T extends { title: string; jurisdictionName: string }>(
   items: T[]
@@ -406,4 +406,100 @@ export function buildFivePillarScorecard(params: {
         "US Consolidated Screening List, UK FCDO, EU FSF, DHS UFLPA, and GLEIF parent ownership checks.",
     },
   ];
+}
+
+export function filterLocationMetricsForResearch<
+  T extends {
+    totalRules: number;
+    incidentsCount: number;
+    upcomingCount: number;
+    rules?: Array<{
+      id: string;
+      code: string;
+      title: string;
+      summary: string;
+      effectiveDate: string;
+      productTypes: string[];
+      domains?: Array<"safety" | "trade" | "export" | "env">;
+      sourceTitle: string;
+      sourceUrl: string;
+    }>;
+    incidents: Array<{
+      title: string;
+      date: string;
+      summary?: string;
+      sourceTitle?: string;
+      sourceUrl: string;
+    }>;
+    upcoming: Array<{
+      title: string;
+      timeline: string;
+      summary?: string;
+      sourceTitle?: string;
+      sourceUrl: string;
+    }>;
+  }
+>(
+  metrics: T | null,
+  activeProducts: ProductSpec[]
+): {
+  rules: NonNullable<T["rules"]>;
+  incidents: T["incidents"];
+  upcoming: T["upcoming"];
+  rawTotals: { rules: number; incidents: number; upcoming: number };
+  isFiltered: boolean;
+} {
+  if (!metrics) {
+    return {
+      rules: [],
+      incidents: [],
+      upcoming: [],
+      rawTotals: { rules: 0, incidents: 0, upcoming: 0 },
+      isFiltered: false,
+    };
+  }
+
+  const rawRules = metrics.rules ?? [];
+  const rawIncidents = metrics.incidents ?? [];
+  const rawUpcoming = metrics.upcoming ?? [];
+  const rawTotals = {
+    rules: rawRules.length,
+    incidents: rawIncidents.length,
+    upcoming: rawUpcoming.length,
+  };
+
+  if (activeProducts.length === 0 || isProductBatteryFocused(activeProducts)) {
+    return {
+      rules: rawRules,
+      incidents: rawIncidents,
+      upcoming: rawUpcoming,
+      rawTotals,
+      isFiltered: false,
+    };
+  }
+
+  const rules = rawRules.filter((r) => {
+    const types = (r.productTypes ?? []).map((t) => t.toLowerCase());
+    const onlyMobilityType =
+      types.length > 0 &&
+      types.every((t) => t === "ebike" || t === "replacement_battery" || t === "charger");
+    if (onlyMobilityType) return false;
+    return !BATTERY_CONSUMER_RE.test(`${r.title} ${r.summary}`);
+  });
+
+  const incidents = rawIncidents.filter(
+    (inc) => !BATTERY_CONSUMER_RE.test(`${inc.title} ${inc.summary ?? ""}`)
+  );
+
+  const upcoming = rawUpcoming.filter(
+    (u) => !BATTERY_CONSUMER_RE.test(`${u.title} ${u.summary ?? ""}`)
+  );
+
+  return {
+    rules,
+    incidents,
+    upcoming,
+    rawTotals,
+    isFiltered: true,
+  };
 }

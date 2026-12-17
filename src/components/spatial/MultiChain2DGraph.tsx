@@ -263,25 +263,32 @@ export function MultiChain2DGraph({
       }
     }
 
-    // Column 3: Transit Hubs (or Direct Corridor node if none)
-    const transits = routeStops.filter((s) => s.role === "transit");
+    // Column 3: Assembly / Transit Hubs (or Direct Corridor node if none)
+    const transits = routeStops.filter(
+      (s) => s.role === "assemble" || s.role === "transit"
+    );
     const transitIds: string[] = [];
     if (transits.length > 0) {
       for (const st of transits) {
-        const tId = `transit-${st.id}`;
+        const isAssemble = st.role === "assemble";
+        const tId = `${st.role}-${st.id}`;
         transitIds.push(tId);
         const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
         const m = metricsById?.get(st.id);
         colItems[3].push({
           id: tId,
           col: 3,
-          label: `${name} (Transit)`,
-          sub: m
+          label: `${name} (${isAssemble ? "Assemble" : "Transit"})`,
+          sub: isAssemble
+            ? "Sub-assembly & commissioning"
+            : m
             ? `${m.totalRules} rules · Bonded hub`
             : "Bonded customs transit",
           tone: "warn",
           originId: st.id,
-          question: `Explain transit and customs screening rules passing through ${name}`,
+          question: isAssemble
+            ? `Explain component import duties and assembly requirements for ${prodName} in ${name}`
+            : `Explain transit and customs screening rules passing through ${name}`,
         });
       }
     } else {
@@ -308,24 +315,29 @@ export function MultiChain2DGraph({
       }
     }
 
-    // Column 4: Target Sell Markets & Active Rules
-    const sells = routeStops.filter((s) => s.role === "sell");
+    // Column 4: Target Operating / Sell Destinations & Active Rules
+    const sells = routeStops.filter((s) => s.role === "use" || s.role === "sell");
     const targetSells = sells;
     for (const st of targetSells) {
-      const sId = `sell-${st.id}`;
+      const isUse = st.role === "use";
+      const sId = `${st.role}-${st.id}`;
       const name = byId.get(st.id)?.name.split(",")[0] ?? st.id.toUpperCase();
       const m = metricsById?.get(st.id);
       const topRule = m?.rules?.[0];
       colItems[4].push({
         id: sId,
         col: 4,
-        label: `${name} (Sell)`,
-        sub: m
+        label: `${name} (${isUse ? "Use here" : "Sell"})`,
+        sub: isUse
+          ? "Capital import & operating permits"
+          : m
           ? `${m.totalRules} active rules · ${m.incidentsCount} alerts`
           : "Destination retail market",
         tone: "accent",
         originId: st.id,
-        question: `Explain local import and selling rules for ${prodName} in ${name}`,
+        question: isUse
+          ? `Explain capital equipment import duties and operating permits for ${prodName} in ${name}`
+          : `Explain local import and selling rules for ${prodName} in ${name}`,
       });
       for (const tId of transitIds) {
         links.push({

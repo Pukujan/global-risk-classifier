@@ -39,7 +39,9 @@ type ViewMode = "3d" | "2d";
 
 const ROLE_PIN_COLOR: Record<RouteStop["role"], string> = {
   origin: "#7DD3FC",
+  assemble: "#A5B4FC",
   transit: "#F6C473",
+  use: "#34D399",
   sell: "#50E3AD",
 };
 
@@ -106,8 +108,12 @@ function computeRouteLegs(
   color: [string, string];
 }> {
   const origins = stops.filter((s) => s.stop.role === "origin");
-  const transits = stops.filter((s) => s.stop.role === "transit");
-  const sells = stops.filter((s) => s.stop.role === "sell");
+  const transits = stops.filter(
+    (s) => s.stop.role === "assemble" || s.stop.role === "transit"
+  );
+  const sells = stops.filter(
+    (s) => s.stop.role === "use" || s.stop.role === "sell"
+  );
   const legs: Array<{
     from: JurisdictionSummary;
     to: JurisdictionSummary;
@@ -119,7 +125,7 @@ function computeRouteLegs(
       legs.push({
         from: origins[0].loc,
         to: sell.loc,
-        color: [ROLE_PIN_COLOR.origin, ROLE_PIN_COLOR.sell],
+        color: [ROLE_PIN_COLOR[origins[0].stop.role], ROLE_PIN_COLOR[sell.stop.role]],
       });
     }
     return legs;
@@ -129,21 +135,21 @@ function computeRouteLegs(
     legs.push({
       from: origins[0].loc,
       to: transits[0].loc,
-      color: [ROLE_PIN_COLOR.origin, ROLE_PIN_COLOR.transit],
+      color: [ROLE_PIN_COLOR[origins[0].stop.role], ROLE_PIN_COLOR[transits[0].stop.role]],
     });
     for (let i = 0; i < transits.length - 1; i++) {
       legs.push({
         from: transits[i].loc,
         to: transits[i + 1].loc,
-        color: [ROLE_PIN_COLOR.transit, ROLE_PIN_COLOR.transit],
+        color: [ROLE_PIN_COLOR[transits[i].stop.role], ROLE_PIN_COLOR[transits[i + 1].stop.role]],
       });
     }
-    const lastTransit = transits[transits.length - 1].loc;
+    const lastTransit = transits[transits.length - 1];
     for (const sell of sells) {
       legs.push({
-        from: lastTransit,
+        from: lastTransit.loc,
         to: sell.loc,
-        color: [ROLE_PIN_COLOR.transit, ROLE_PIN_COLOR.sell],
+        color: [ROLE_PIN_COLOR[lastTransit.stop.role], ROLE_PIN_COLOR[sell.stop.role]],
       });
     }
     return legs;
@@ -977,8 +983,12 @@ export function GlobeCanvas({
         const roleText =
           item.role === "origin"
             ? "MADE"
+            : item.role === "assemble"
+            ? "ASSEMBLE"
             : item.role === "transit"
             ? "TRANSIT"
+            : item.role === "use"
+            ? "USE HERE"
             : "SELL";
 
         const wrap = document.createElement("div");
@@ -1436,9 +1446,13 @@ export function GlobeCanvas({
             </div>
             <div className="font-mono-code text-[10px] text-[#7DD3FC]">
               {stopRoleById.get(hoveredLoc.id) === "origin"
-                ? "Made here"
+                ? "Source / Made here"
+                : stopRoleById.get(hoveredLoc.id) === "assemble"
+                ? "Assemble here"
                 : stopRoleById.get(hoveredLoc.id) === "transit"
                 ? "Transit hub"
+                : stopRoleById.get(hoveredLoc.id) === "use"
+                ? "Use / Operate here"
                 : stopRoleById.get(hoveredLoc.id) === "sell"
                 ? "Sell market"
                 : hoveredLoc.code}
@@ -1457,7 +1471,7 @@ export function GlobeCanvas({
 
       {/* Live Drag-and-Drop Role Zones (Appear ONLY while dragging a country hub) */}
       {activeDragHub && onDropHubWithRole && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 grid grid-cols-3 gap-2 w-[min(92vw,460px)] fade-slide-in">
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 grid grid-cols-5 gap-1.5 w-[min(96vw,640px)] fade-slide-in">
           {(
             [
               {
@@ -1466,9 +1480,19 @@ export function GlobeCanvas({
                 cls: "border-[#38BDF8]/65 bg-[#0C2A3E]/90 text-[#BAE6FD]",
               },
               {
+                role: "assemble" as const,
+                label: "Assemble",
+                cls: "border-[#818CF8]/65 bg-[#1B2240]/90 text-[#C7D2FE]",
+              },
+              {
                 role: "transit" as const,
                 label: "Transit",
                 cls: "border-[#F59E0B]/65 bg-[#3B2609]/90 text-[#FDE68A]",
+              },
+              {
+                role: "use" as const,
+                label: "Use here",
+                cls: "border-[#34D399]/65 bg-[#0B3328]/90 text-[#A7F3D0]",
               },
               {
                 role: "sell" as const,

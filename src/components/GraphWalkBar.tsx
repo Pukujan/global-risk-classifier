@@ -19,6 +19,8 @@ export interface GraphWalkStopItem {
   headline: string;
   spokenScript: string;
   fullMarkdown: string;
+  highlights?: string[];
+  corridorNote?: string;
   coverage: "reviewed" | "unreviewed";
   sources: Array<{ title: string; url: string }>;
 }
@@ -45,9 +47,17 @@ const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
     label: "Made",
     cls: "bg-[#0C2A3E] text-[#BAE6FD] border-[#38BDF8]/40",
   },
+  assemble: {
+    label: "Assemble",
+    cls: "bg-[#1B2240] text-[#C7D2FE] border-[#818CF8]/40",
+  },
   transit: {
     label: "Transit",
     cls: "bg-[#3B2609] text-[#FDE68A] border-[#F59E0B]/40",
+  },
+  use: {
+    label: "Use here",
+    cls: "bg-[#0B3328] text-[#A7F3D0] border-[#34D399]/40",
   },
   sell: {
     label: "Sell",
@@ -413,6 +423,22 @@ export function GraphWalkBar({
           >
             {streamedLine}
           </div>
+
+          {activeStop.highlights && activeStop.highlights.length > 0 && (
+            <ul className="m-0 pl-4 grid gap-1 text-[11.5px] leading-snug text-[#BAE6FD]">
+              {activeStop.highlights.slice(0, 3).map((item, i) => (
+                <li key={i} className="marker:text-[#00F59B]">
+                  {item}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {activeStop.corridorNote && (
+            <div className="rounded-[6px] border border-[#38BDF8]/25 bg-[#0C2A3E]/55 px-2.5 py-1 text-[11px] text-[#7DD3FC]">
+              {activeStop.corridorNote}
+            </div>
+          )}
         </div>
       )}
 

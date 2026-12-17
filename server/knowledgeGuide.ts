@@ -144,17 +144,37 @@ const PURE_KNOWLEDGE_BY_CODE: Record<string, { title: string; whatItIs: string }
 };
 
 export function roleLabelFor(role: RouteStopRole): string {
-  if (role === "origin") return "Made here";
+  if (role === "origin") return "Source / Made here";
+  if (role === "assemble") return "Assemble here";
   if (role === "transit") return "Transit";
+  if (role === "use") return "Use / Operate here";
   return "Sell here";
 }
 
 export function inferProductsFromQuestion(
   question: string,
   fallbackProducts: ProductSpec[],
-  salesChannel: ClarifyingFacts["salesChannel"] = "online"
+  salesChannel: ClarifyingFacts["salesChannel"] = "online",
+  options?: { explainOnly?: boolean }
 ): { products: ProductSpec[]; inferred: boolean } {
+  const trimmedQ = question.trim();
+  if (options?.explainOnly || /^explain\s+["“]/i.test(trimmedQ)) {
+    return { products: fallbackProducts, inferred: false };
+  }
+
   const q = question.toLowerCase();
+  const hasNonEbikeActiveProduct =
+    fallbackProducts.length > 0 &&
+    fallbackProducts.every(
+      (p) =>
+        p.type !== "ebike" &&
+        p.type !== "replacement_battery" &&
+        p.type !== "charger"
+    );
+  const explicitMobilitySwitch =
+    /\b(switch\s+to|change\s+to|research(?:ing)?|build(?:ing)?|import(?:ing)?|sell(?:ing)?|make|making|source|sourcing|evaluate|evaluating|assess(?:ing)?)\b[^.?!]{0,40}\b(e-?bike|e-?bikes|electric\s+bikes?|micromobility|scooter|battery\s+packs?|chargers?)\b/.test(
+      q
+    );
 
   const mentionsChip =
     /\b(silicon|chip|chips|semiconductor|semiconductors|gpu|gpus|processor|processors|asic|fpga|wafer|ai compute|compute chip)\b/.test(
@@ -163,10 +183,13 @@ export function inferProductsFromQuestion(
   const mentionsEbike =
     /\b(e-?bike|e-?bikes|electric bike|electric bikes|micromobility|scooter)\b/.test(
       q
-    );
+    ) && (!hasNonEbikeActiveProduct || explicitMobilitySwitch);
   const mentionsBattery =
-    /\b(battery|batteries|lithium|li-ion|battery pack|cells)\b/.test(q);
-  const mentionsCharger = /\b(charger|chargers|charging adapter)\b/.test(q);
+    /\b(battery|batteries|lithium|li-ion|battery pack|cells)\b/.test(q) &&
+    (!hasNonEbikeActiveProduct || explicitMobilitySwitch);
+  const mentionsCharger =
+    /\b(charger|chargers|charging adapter)\b/.test(q) &&
+    (!hasNonEbikeActiveProduct || explicitMobilitySwitch);
 
   const inferred: ProductSpec[] = [];
   if (mentionsChip) {
@@ -214,6 +237,29 @@ export function inferProductsFromQuestion(
 
   if (inferred.length > 0) {
     return { products: inferred, inferred: true };
+  }
+
+  if (
+    /\b(plastic\s+recycl\w*|recycl(?:ing|er)\s+(?:plant|line|machinery|system|facility)|solar[- ]powered\s+plastic)\b/.test(
+      q
+    ) ||
+    (/\brecycl\w*\b/.test(q) && /\bsolar\b/.test(q))
+  ) {
+    const label = /\bsolar\b/.test(q)
+      ? "Solar-Powered Plastic Recycling Plant"
+      : "Plastic Recycling Machinery";
+    return {
+      products: [
+        {
+          id: `prod-custom-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          name: label,
+          type: "custom",
+          isStandalone: true,
+          salesChannel,
+        },
+      ],
+      inferred: true,
+    };
   }
 
   // Catch custom unseen products & industrial equipment cleanly so any user query works end-to-end
@@ -415,13 +461,20 @@ export function inferStopsFromQuestion(
     }
   }
 
+  const selfUseIntent =
+    /\b(not\s+(?:trying\s+to\s+)?sell|don'?t\s+(?:want|wanna)\s+to\s+sell|not\s+selling|for\s+my\s+own|own\s+company|self-?use|use\s+it|operate\s+it|run\s+it|internal\s+use|use\s+for\s+my)\b/.test(
+      q
+    );
+  const assembleIntent = /\b(assemble|assembly|assembled)\b/.test(q);
+  const destRole: RouteStopRole = selfUseIntent ? "use" : "sell";
+
   found.sort((a, b) => a.pos - b.pos);
 
   if (found.length >= 2) {
     const isCompare = /\b(compare|vs|versus)\b/.test(q);
     if (isCompare) {
       return {
-        stops: found.map((f) => ({ id: f.id, role: "sell" as RouteStopRole })),
+        stops: found.map((f) => ({ id: f.id, role: destRole })),
         inferred: true,
       };
     }
@@ -436,10 +489,12 @@ export function inferStopsFromQuestion(
           idx === 0
             ? "origin"
             : idx === found.length - 1
-            ? "sell"
+            ? destRole
+            : assembleIntent && !/\b(through|via|transit)\b/.test(q)
+            ? "assemble"
             : hasSupplyChainWords
             ? "transit"
-            : "sell",
+            : destRole,
       })),
       inferred: true,
     };
@@ -449,36 +504,65 @@ export function inferStopsFromQuestion(
     const targetId = found[0].id;
     const alreadyInFallback = fallbackStops.some((s) => s.id === targetId);
     const looksLikeNewRouteIntent =
-      /\b(start|launch|import|export|ship|bring|sell|supply chain|business|machinery|build|manufacture|source|to|into|in|gaps?|boost|recommend|market|agricultur\w*|farm\w*|lab|biotech|tech\w*|product|opportunit\w*|innovat\w*|strategy)\b/.test(
+      /\b(start|launch|import|export|ship|bring|sell|use|operate|run|assemble|buy|supply chain|business|machinery|build|manufacture|source|to|into|in|near|gaps?|boost|recommend|market|agricultur\w*|farm\w*|lab|biotech|tech\w*|product|opportunit\w*|innovat\w*|strategy)\b/.test(
         q
       );
+    if (alreadyInFallback && selfUseIntent) {
+      const updated = fallbackStops.map((s) =>
+        s.id === targetId && s.role === "sell"
+          ? { ...s, role: "use" as RouteStopRole }
+          : s
+      );
+      const changed = updated.some((s, i) => s.role !== fallbackStops[i]?.role);
+      if (changed) {
+        return { stops: updated, inferred: true };
+      }
+    }
     if (!alreadyInFallback && looksLikeNewRouteIntent) {
       const originCue = new RegExp(
-        `\\b(from|made in|manufactured in|sourced from|export(?:ing)? from)\\s+[a-z\\s]{0,18}${q.slice(found[0].pos, found[0].pos + 4)}`
+        `\\b(from|made in|manufactured in|sourced from|export(?:ing)? from|buy(?:ing)? from)\\s+[a-z\\s]{0,18}${q.slice(found[0].pos, found[0].pos + 4)}`
       ).test(q);
       if (originCue) {
-        const existingSells = fallbackStops.filter(
-          (s) => s.role === "sell" && s.id !== targetId
+        const existingDest = fallbackStops.filter(
+          (s) => (s.role === "sell" || s.role === "use") && s.id !== targetId
         );
         return {
           stops: [
             { id: targetId, role: "origin" },
-            ...(existingSells.length > 0
-              ? existingSells
-              : [{ id: targetId === "nyc" ? "de" : "nyc", role: "sell" as const }]),
+            ...(existingDest.length > 0
+              ? existingDest.map((s) => ({
+                  ...s,
+                  role: selfUseIntent ? ("use" as RouteStopRole) : s.role,
+                }))
+              : [{ id: targetId === "nyc" ? "de" : "nyc", role: destRole }]),
           ],
           inferred: true,
         };
       }
-      const defaultOrigin = targetId === "cn" ? "jp" : "cn";
+      const existingOrigin = fallbackStops.find((s) => s.role === "origin")?.id;
+      const defaultOrigin =
+        existingOrigin && existingOrigin !== targetId
+          ? existingOrigin
+          : targetId === "cn"
+          ? "jp"
+          : "cn";
       return {
         stops: [
           { id: defaultOrigin, role: "origin" },
-          { id: targetId, role: "sell" },
+          { id: targetId, role: destRole },
         ],
         inferred: true,
       };
     }
+  }
+
+  if (found.length === 0 && selfUseIntent && fallbackStops.some((s) => s.role === "sell")) {
+    return {
+      stops: fallbackStops.map((s) =>
+        s.role === "sell" ? { ...s, role: "use" as RouteStopRole } : s
+      ),
+      inferred: true,
+    };
   }
 
   return { stops: fallbackStops, inferred: false };
@@ -511,7 +595,11 @@ export function normalizeRouteStops(
       const id = String((entry as { id: unknown }).id ?? "").trim();
       const rawRole = String((entry as { role?: unknown }).role ?? "sell");
       const role: RouteStopRole =
-        rawRole === "origin" || rawRole === "transit" || rawRole === "sell"
+        rawRole === "origin" ||
+        rawRole === "assemble" ||
+        rawRole === "transit" ||
+        rawRole === "use" ||
+        rawRole === "sell"
           ? rawRole
           : idx === 0
           ? "origin"
@@ -631,6 +719,33 @@ export function buildRoleAwareStops(params: {
         summary: transitSummary,
         coverage: "reviewed",
         rules: transitRules,
+      };
+    }
+
+    if (stop.role === "assemble") {
+      return {
+        jurisdictionId: stop.id,
+        name,
+        role: stop.role,
+        roleLabel,
+        summary: `Using ${shortName} as an assembly hub centers on component import duties, regional-content rules, and local workshop commissioning rather than domestic consumer retail listings.`,
+        coverage: "reviewed",
+        rules: [],
+      };
+    }
+
+    if (stop.role === "use") {
+      const isCustom = params.products.some((p) => p.type === "custom");
+      return {
+        jurisdictionId: stop.id,
+        name,
+        role: stop.role,
+        roleLabel,
+        summary: isCustom
+          ? `Operating for internal company use in ${shortName} centers on commercial capital-equipment customs clearance, tariffs, and local industrial/environmental permits — consumer store-shelf retail rules do not apply.`
+          : `Operating in ${shortName} for internal company use centers on commercial import clearance, tariffs, and local workplace safety/operating permits rather than consumer retail listings.`,
+        coverage: "unreviewed",
+        rules: [],
       };
     }
 
@@ -811,7 +926,7 @@ export function buildVisualKnowledgeResponse(params: {
 
   // 3. Side-by-side comparison
   if (q.includes("compare") || /\bvs\b/.test(q)) {
-    const compareStops = roleStops.filter((s) => s.role === "sell");
+    const compareStops = roleStops.filter((s) => s.role === "sell" || s.role === "use");
     const target = compareStops.length >= 2 ? compareStops : roleStops;
     const proseParts = [
       `### Comparing your stops side by side`,
@@ -846,15 +961,15 @@ export function buildVisualKnowledgeResponse(params: {
   const edges: VisualWhiteboardEdge[] = [];
 
   const origins = roleStops.filter((s) => s.role === "origin");
-  const transits = roleStops.filter((s) => s.role === "transit");
-  const sells = roleStops.filter((s) => s.role === "sell");
+  const midStops = roleStops.filter((s) => s.role === "assemble" || s.role === "transit");
+  const destinations = roleStops.filter((s) => s.role === "use" || s.role === "sell");
 
   const colOrigin = 0;
-  const colTransit = origins.length > 0 ? 1 : 0;
-  const colSell =
-    origins.length > 0 && transits.length > 0
+  const colMid = origins.length > 0 ? 1 : 0;
+  const colDest =
+    origins.length > 0 && midStops.length > 0
       ? 2
-      : origins.length > 0 || transits.length > 0
+      : origins.length > 0 || midStops.length > 0
       ? 1
       : 0;
 
@@ -864,7 +979,7 @@ export function buildVisualKnowledgeResponse(params: {
       id: `stop-${s.jurisdictionId}-origin`,
       column: colOrigin,
       title: s.name.split(",")[0],
-      subtitle: primaryCode ? `Made · ${primaryCode}` : "Made here",
+      subtitle: primaryCode ? `Made · ${primaryCode}` : "Source / Made here",
       tone: "origin",
       details: s.summary,
       sourceTitle: s.rules[0]?.sourceTitle,
@@ -872,33 +987,41 @@ export function buildVisualKnowledgeResponse(params: {
     });
   });
 
-  transits.forEach((s) => {
+  midStops.forEach((s) => {
     const primaryCode = s.rules[0]?.code;
+    const isAssemble = s.role === "assemble";
     nodes.push({
-      id: `stop-${s.jurisdictionId}-transit`,
-      column: colTransit,
+      id: `stop-${s.jurisdictionId}-${s.role}`,
+      column: colMid,
       title: s.name.split(",")[0],
-      subtitle: primaryCode ? `Transit · ${primaryCode}` : "Transit",
-      tone: "transit",
+      subtitle: primaryCode
+        ? `${isAssemble ? "Assemble" : "Transit"} · ${primaryCode}`
+        : isAssemble
+        ? "Assemble here"
+        : "Transit",
+      tone: s.role,
       details: s.summary,
       sourceTitle: s.rules[0]?.sourceTitle,
       sourceUrl: s.rules[0]?.sourceUrl,
     });
   });
 
-  sells.forEach((s) => {
+  destinations.forEach((s) => {
     const primaryCode = s.rules[0]?.code;
+    const isUse = s.role === "use";
     nodes.push({
-      id: `stop-${s.jurisdictionId}-sell`,
-      column: colSell,
+      id: `stop-${s.jurisdictionId}-${s.role}`,
+      column: colDest,
       title: s.name.split(",")[0],
       subtitle:
-        s.coverage === "unreviewed"
+        isUse
+          ? "Use / Operate here"
+          : s.coverage === "unreviewed"
           ? "Not reviewed yet"
           : primaryCode
           ? `Sell · ${primaryCode}`
           : "Sell here",
-      tone: s.coverage === "unreviewed" ? "unreviewed" : "sell",
+      tone: s.coverage === "unreviewed" ? "unreviewed" : s.role,
       details:
         s.rules.length > 0
           ? `${s.summary} ${s.rules.map((r) => `${r.code}: ${r.whatItIs}`).join(" ")}`
@@ -909,25 +1032,25 @@ export function buildVisualKnowledgeResponse(params: {
   });
 
   // Connect spine or fan-out cleanly
-  if (origins.length > 0 && transits.length > 0) {
+  if (origins.length > 0 && midStops.length > 0) {
     edges.push({
       from: `stop-${origins[0].jurisdictionId}-origin`,
-      to: `stop-${transits[0].jurisdictionId}-transit`,
+      to: `stop-${midStops[0].jurisdictionId}-${midStops[0].role}`,
     });
-    for (let i = 0; i < transits.length - 1; i++) {
+    for (let i = 0; i < midStops.length - 1; i++) {
       edges.push({
-        from: `stop-${transits[i].jurisdictionId}-transit`,
-        to: `stop-${transits[i + 1].jurisdictionId}-transit`,
+        from: `stop-${midStops[i].jurisdictionId}-${midStops[i].role}`,
+        to: `stop-${midStops[i + 1].jurisdictionId}-${midStops[i + 1].role}`,
       });
     }
-    const lastTransitId = `stop-${transits[transits.length - 1].jurisdictionId}-transit`;
-    sells.forEach((s) => {
-      edges.push({ from: lastTransitId, to: `stop-${s.jurisdictionId}-sell` });
+    const lastMidId = `stop-${midStops[midStops.length - 1].jurisdictionId}-${midStops[midStops.length - 1].role}`;
+    destinations.forEach((s) => {
+      edges.push({ from: lastMidId, to: `stop-${s.jurisdictionId}-${s.role}` });
     });
-  } else if (origins.length > 0 && sells.length > 0) {
+  } else if (origins.length > 0 && destinations.length > 0) {
     const originId = `stop-${origins[0].jurisdictionId}-origin`;
-    sells.forEach((s) => {
-      edges.push({ from: originId, to: `stop-${s.jurisdictionId}-sell` });
+    destinations.forEach((s) => {
+      edges.push({ from: originId, to: `stop-${s.jurisdictionId}-${s.role}` });
     });
   } else {
     for (let i = 0; i < nodes.length - 1; i++) {
@@ -1594,8 +1717,10 @@ export async function retrieveRerankedRagChunks(params: {
 
 const ROLE_ORDER: Record<RouteStopRole, number> = {
   origin: 0,
-  transit: 1,
-  sell: 2,
+  assemble: 1,
+  transit: 2,
+  use: 3,
+  sell: 4,
 };
 
 export function orderStopsForGraphWalk(stops: RouteStop[]): RouteStop[] {
@@ -1678,6 +1803,14 @@ function buildSpokenStopScript(params: {
     return `${opener}, your shipment moves through ${shortName} on its way to market. Bonded cargo passing through without entering local shops does not need local retail certification and only requires standard transit manifests and carrier acceptance.`;
   }
 
+  if (params.stop.role === "assemble") {
+    return `${opener}, ${shortName} handles component assembly for your ${params.productList}. Focus on sub-assembly import tariffs, country-of-origin content rules, and local workshop safety rather than consumer store-shelf rules.`;
+  }
+
+  if (params.stop.role === "use") {
+    return `${opener}, you bring ${params.productList} to ${shortName} for your company's own operational use — not consumer retail sale. Expect commercial capital-equipment customs clearance, tariffs, and local facility or environmental permits rather than retail certification.`;
+  }
+
   if (params.stop.coverage === "unreviewed") {
     return `${opener}, we reach ${shortName} as a destination market. We have not finished reviewing product-specific retail rules for ${shortName} yet, so you will want to confirm local consumer safety and import standards before shipping stock there.`;
   }
@@ -1722,9 +1855,13 @@ export function buildBaselineGraphWalkStops(params: {
 
     const headline =
       stop.role === "origin"
-        ? `Made in ${shortName} · Export & shipping rules`
+        ? `Source from ${shortName} · Export & shipping`
+        : stop.role === "assemble"
+        ? `Assemble in ${shortName} · Parts & commissioning`
         : stop.role === "transit"
-        ? `Transit via ${shortName} · Customs & hub screening`
+        ? `Transit via ${shortName} · Customs screening`
+        : stop.role === "use"
+        ? `Operate in ${shortName} · Capital import & permits`
         : stop.coverage === "unreviewed"
         ? `Selling in ${shortName} · Needs market review`
         : `Selling in ${shortName} · Local market rules`;
@@ -1743,9 +1880,41 @@ export function buildBaselineGraphWalkStops(params: {
         ? stop.rules
             .map((r) => `- **${r.title}:** ${r.whatItIs}`)
             .join("\n")
+        : stop.role === "use"
+        ? `- Commercial machinery / capital-equipment import clearance and local operating permits for ${shortName} (not consumer store-shelf rules).`
+        : stop.role === "assemble"
+        ? `- Component import classification and regional-content rules for assembly in ${shortName}.`
         : stop.coverage === "unreviewed"
         ? `- Product-specific retail checklists have not been verified in our database for ${shortName} yet.`
         : `- No extra domestic retail rules triggered for this ${stop.roleLabel.toLowerCase()} stop.`;
+
+    const highlights =
+      stop.rules.length > 0
+        ? stop.rules.slice(0, 3).map((r) => `${r.code}: ${r.title}`)
+        : stop.role === "origin"
+        ? [
+            `${shortName} export customs paperwork & commercial invoice`,
+            "Carrier safety classification & HS tariff check",
+          ]
+        : stop.role === "assemble"
+        ? [
+            `Import sub-assemblies into ${shortName} under parts HTS schedule`,
+            "Check local assembly & commissioning permit needs",
+          ]
+        : stop.role === "use"
+        ? [
+            `Capital-equipment customs clearance into ${shortName} (non-retail)`,
+            "Check local facility, electrical & environmental operating permits",
+          ]
+        : stop.role === "transit"
+        ? [
+            `Bonded transit manifest through ${shortName}`,
+            "No local consumer store-shelf rules required",
+          ]
+        : [
+            `Verify ${shortName} import conformity before retail listing`,
+            sources.length === 0 ? "No verified local database rules matched yet" : `${sources.length} tracked reference source(s)`,
+          ];
 
     const fullMarkdown = [
       `### ${stop.name} (${stop.roleLabel})`,
@@ -1764,6 +1933,7 @@ export function buildBaselineGraphWalkStops(params: {
       headline,
       spokenScript,
       fullMarkdown,
+      highlights,
       coverage: stop.coverage,
       sources: sources.slice(0, 4),
     };

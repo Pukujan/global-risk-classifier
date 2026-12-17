@@ -628,7 +628,9 @@ export function buildSupplyChainPromptContext(params: {
   primaryName: string;
   stops: RouteStop[];
 }): SupplyChainPromptContext {
-  const sellStop = params.stops.find((s) => s.role === "sell") ?? params.stops[params.stops.length - 1];
+  const sellStop =
+    params.stops.find((s) => s.role === "sell" || s.role === "use") ??
+    params.stops[params.stops.length - 1];
   const destinationId = (sellStop?.id ?? "us").trim().toLowerCase();
   const atlasNameFor = (id: string) =>
     JURISDICTION_ATLAS.find((j) => j.id.toLowerCase() === id.toLowerCase())?.name ?? id.toUpperCase();
@@ -643,7 +645,18 @@ export function buildSupplyChainPromptContext(params: {
       : `dest:${destinationId}`;
 
   const routeLabels = params.stops.map(
-    (s) => `${atlasNameFor(s.id)} (${s.role === "origin" ? "made here" : s.role === "transit" ? "transit" : "sell here"})`
+    (s) =>
+      `${atlasNameFor(s.id)} (${
+        s.role === "origin"
+          ? "made here"
+          : s.role === "assemble"
+          ? "assemble here"
+          : s.role === "transit"
+          ? "transit"
+          : s.role === "use"
+          ? "use / operate here"
+          : "sell here"
+      })`
   );
 
   const relevantRules = SEED_REGULATORY_RECORDS.filter(

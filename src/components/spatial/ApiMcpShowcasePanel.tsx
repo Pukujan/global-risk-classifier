@@ -368,7 +368,7 @@ export function ApiMcpShowcasePanel({
     domainMeta?.defaultQuery ||
     (hasWorkspaceContext ? activeProducts[0].name : "certification tariff");
   const effectiveJurisdiction =
-    routeStops.find((s) => s.role === "sell")?.id ?? "";
+    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "";
 
   const openApiQuery = useQuery<{
     openapi: string;

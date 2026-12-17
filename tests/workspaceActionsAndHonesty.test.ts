@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildBaselineGraphWalkStops,
+  buildRoleAwareStops,
+  inferProductsFromQuestion,
+  inferStopsFromQuestion,
+  normalizeRouteStops,
+  roleLabelFor,
+} from "../server/knowledgeGuide.js";
+import {
+  detectNavigationIntent,
+  extractDirectivesAndChoices,
+} from "../server/tanstackAiStream.js";
+import { filterLocationMetricsForResearch } from "../src/lib/analyticsPivot.js";
+import type { ProductSpec, RouteStop } from "../server/types.js";
+
+describe("Structured AI actions, 5-role stops, anti-hijack & location drawer filtering", () => {
+  it("routes natural map navigation including 'show in map' and retry phrasing", () => {
+    expect(detectNavigationIntent("show in map")).toEqual({ switchWorkspace: "globe" });
+    expect(detectNavigationIntent("open map please")).toEqual({ switchWorkspace: "globe" });
+    expect(detectNavigationIntent("put it on the map")).toEqual({ switchWorkspace: "globe" });
+    expect(
+      detectNavigationIntent("it did not open", [
+        { role: "user", content: "show in map" },
+        { role: "assistant", content: "Opening globe" },
+      ])
+    ).toEqual({ switchWorkspace: "globe" });
+    expect(
+      detectNavigationIntent("it didn't open", [
+        { role: "user", content: "show blueprint" },
+        { role: "assistant", content: "Opening blueprint" },
+      ])
+    ).toEqual({ switchWorkspace: "blueprint" });
+    expect(detectNavigationIntent("start guided walk")).toEqual({
+      switchWorkspace: "globe",
+      startWalk: true,
+    });
+  });
+
+  it("parses structured [[WORKSPACE_ACTION:...]] with 5 stop roles and strips raw tags", () => {
+    const valid = new Set(["cn", "tw", "nj", "mx", "de"]);
+    const parsed = extractDirectivesAndChoices(
+      [
+        "### Self-Operated Plan",
+        "Buying equipment from China and operating in New Jersey.",
+        '[[WORKSPACE_ACTION: {"product":"Solar-Powered Plastic Recycling Plant","stops":[{"id":"cn","role":"origin"},{"id":"tw","role":"assemble"},{"id":"nj","role":"use"}],"switchWorkspace":"globe","startWalk":true}]]',
+      ].join("\n\n"),
+      valid
+    );
+
+    expect(parsed.cleanText).not.toContain("WORKSPACE_ACTION");
+    expect(parsed.directive.product).toBe("Solar-Powered Plastic Recycling Plant");
+    expect(parsed.directive.stops).toEqual([
+      { id: "cn", role: "origin" },
+      { id: "tw", role: "assemble" },
+      { id: "nj", role: "use" },
+    ]);
+    expect(parsed.directive.switchWorkspace).toBe("globe");
+    expect(parsed.directive.startWalk).toBe(true);
+  });
+
+  it("never lets explain-only rule clicks hijack an active custom product to Complete E-bike", () => {
+    const recycling: ProductSpec[] = [
+      {
+        id: "prod-custom-solar-recycling",
+        name: "Solar-Powered Plastic Recycling Plant",
+        type: "custom",
+        isStandalone: true,
+        salesChannel: "b2b",
+      },
+    ];
+
+    const explained = inferProductsFromQuestion(
+      'Explain "Safety Standard for Lithium-Ion Batteries Used in Micromobility Products and Electrical Systems" in New Jersey (Published 2026-06-24) in plain English',
+      recycling,
+      "b2b",
+      { explainOnly: true }
+    );
+    expect(explained.inferred).toBe(false);
+    expect(explained.products).toEqual(recycling);
+
+    const noExplicitFlag = inferProductsFromQuestion(
+      'Explain "Safety Standard for Lithium-Ion Batteries Used in Micromobility Products" in New Jersey in plain English',
+      recycling,
+      "b2b"
+    );
+    expect(noExplicitFlag.inferred).toBe(false);
+    expect(noExplicitFlag.products[0].name).toBe("Solar-Powered Plastic Recycling Plant");
+
+    const fromScratch = inferProductsFromQuestion(
+      "im thinking of a green technology for plastic recycling but also utilizing a solar farm to power it",
+      [],
+      "b2b"
+    );
+    expect(fromScratch.inferred).toBe(true);
+    expect(fromScratch.products[0].name).toBe("Solar-Powered Plastic Recycling Plant");
+  });
+
+  it("assigns 'use' instead of 'sell' when buying and assembling equipment for own company near New Jersey", () => {
+    const base: RouteStop[] = [
+      { id: "cn", role: "origin" },
+      { id: "nj", role: "sell" },
+    ];
+    const clarifyOnly = inferStopsFromQuestion(
+      "im not trying to sell it, i just need somewhere to buy, assemble and then use it for my own company",
+      base
+    );
+    expect(clarifyOnly.inferred).toBe(true);
+    expect(clarifyOnly.stops.find((s) => s.id === "nj")?.role).toBe("use");
+
+    const njLocation = inferStopsFromQuestion(
+      "i only wanna use it where i need it aka near new jersey, i just need a place to buy and assemble",
+      [{ id: "cn", role: "origin" }]
+    );
+    expect(njLocation.inferred).toBe(true);
+    expect(njLocation.stops).toEqual([
+      { id: "cn", role: "origin" },
+      { id: "nj", role: "use" },
+    ]);
+
+    expect(roleLabelFor("use")).toBe("Use / Operate here");
+    expect(roleLabelFor("assemble")).toBe("Assemble here");
+    expect(
+      normalizeRouteStops([
+        { id: "cn", role: "origin" },
+        { id: "tw", role: "assemble" },
+        { id: "nj", role: "use" },
+      ])
+    ).toEqual([
+      { id: "cn", role: "origin" },
+      { id: "tw", role: "assemble" },
+      { id: "nj", role: "use" },
+    ]);
+  });
+
+  it("filters New Jersey e-bike micromobility notices out for non-mobility research while keeping them for e-bikes", () => {
+    const sampleMetrics = {
+      totalRules: 2,
+      incidentsCount: 1,
+      upcomingCount: 1,
+      rules: [
+        {
+          id: "r-nj-ebike",
+          code: "NJ-CLASS-COMPLIANT",
+          title: "New Jersey E-bike Sales Standard",
+          summary: "E-bike and micromobility retail limits in New Jersey",
+          effectiveDate: "2025-01-01",
+          productTypes: ["ebike"],
+          sourceTitle: "NJ",
+          sourceUrl: "https://example.com/1",
+        },
+        {
+          id: "r-nj-customs",
+          code: "HTS-GENERAL",
+          title: "Commercial Industrial Equipment Customs Entry",
+          summary: "Commercial customs broker entry rules for machinery",
+          effectiveDate: "2025-01-01",
+          productTypes: ["custom"],
+          sourceTitle: "CBP",
+          sourceUrl: "https://example.com/2",
+        },
+      ],
+      incidents: [
+        {
+          title: "Lithium-Ion Battery Pack Fire Recall in E-bike Fleet",
+          date: "2026-03-01",
+          summary: "Micromobility battery pack recall",
+          sourceUrl: "https://example.com/3",
+        },
+      ],
+      upcoming: [
+        {
+          title: "Safety Standard for Lithium-Ion Batteries Used in Micromobility Products",
+          timeline: "Published 2026-06-24",
+          summary: "CPSC proposed rule for e-bike and scooter batteries",
+          sourceUrl: "https://example.com/4",
+        },
+      ],
+    };
+
+    const recycling: ProductSpec[] = [
+      {
+        id: "prod-custom-recycling",
+        name: "Solar-Powered Plastic Recycling Plant",
+        type: "custom",
+      },
+    ];
+    const filtered = filterLocationMetricsForResearch(sampleMetrics, recycling);
+    expect(filtered.isFiltered).toBe(true);
+    expect(filtered.rules.map((r) => r.id)).toEqual(["r-nj-customs"]);
+    expect(filtered.incidents).toHaveLength(0);
+    expect(filtered.upcoming).toHaveLength(0);
+    expect(filtered.rawTotals).toEqual({ rules: 2, incidents: 1, upcoming: 1 });
+
+    const ebike: ProductSpec[] = [{ id: "prod-ebike", name: "Complete E-bike", type: "ebike" }];
+    const unfilteredForEbike = filterLocationMetricsForResearch(sampleMetrics, ebike);
+    expect(unfilteredForEbike.isFiltered).toBe(false);
+    expect(unfilteredForEbike.upcoming).toHaveLength(1);
+  });
+
+  it("builds concrete non-boilerplate Guided Walk fallback stops for Assemble and Use roles", () => {
+    const products: ProductSpec[] = [
+      {
+        id: "prod-custom-solar-recycling",
+        name: "Solar-Powered Plastic Recycling Plant",
+        type: "custom",
+        salesChannel: "b2b",
+      },
+    ];
+    const stops: RouteStop[] = [
+      { id: "cn", role: "origin" },
+      { id: "nj", role: "use" },
+    ];
+    const facts = {
+      salesChannel: "b2b" as const,
+      asOfDate: "2026-12-17",
+      knownDestination: true,
+    };
+    const roleStops = buildRoleAwareStops({ products, stops, reports: [], facts });
+    const walk = buildBaselineGraphWalkStops({
+      products,
+      stops,
+      reports: [],
+      roleStops,
+    });
+
+    expect(walk).toHaveLength(2);
+    expect(walk[1].role).toBe("use");
+    expect(walk[1].headline).toContain("Operate in New Jersey");
+    expect(walk[1].spokenScript).not.toMatch(/selling to buyers/i);
+    expect(walk[1].highlights && walk[1].highlights.length).toBeGreaterThanOrEqual(2);
+  });
+});

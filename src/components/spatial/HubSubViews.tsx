@@ -416,7 +416,7 @@ export function TariffsView({
     supplyChain?.components?.[0]?.primaryOriginId ??
     "cn";
   const defaultDest =
-    routeStops.find((s) => s.role === "sell")?.id ?? "us";
+    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "us";
 
   const [origin, setOrigin] = useState(defaultOrigin);
   const [destination, setDestination] = useState(defaultDest);

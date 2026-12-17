@@ -979,43 +979,6 @@ export function BlueprintWorkspace({
 
         {components.length > 0 && (
           <div className="absolute bottom-[74px] md:bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 max-w-[96vw] pointer-events-none">
-            {hubsMenuOpen && (
-              <div
-                data-spatial-dock="true"
-                className={`pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full rounded-xl border px-2.5 py-1.5 backdrop-blur-md fade-slide-in ${
-                  isPaper
-                    ? "border-[#DCE3EE] bg-[#FFFFFF]/96 shadow-lg"
-                    : "border-[#1E2936] bg-[#0B1017]/95 shadow-2xl"
-                }`}
-              >
-                {DRAGGABLE_HUBS.map((hub) => (
-                  <button
-                    key={hub.id}
-                    type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(SPATIAL_HUB_MIME, hub.id);
-                      e.dataTransfer.setData("text/plain", hub.id);
-                      e.dataTransfer.effectAllowed = "copyMove";
-                    }}
-                    onClick={() => {
-                      const targetId = activeComp?.id ?? components[0]?.id;
-                      if (targetId) applyDroppedHub(targetId, hub.id);
-                      setHubsMenuOpen(false);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                      isPaper
-                        ? "border-[#DCE3EE] bg-[#F8FAFC] text-[#0F172A] hover:border-[#15368A] hover:text-[#15368A]"
-                        : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3]/55 hover:text-[#78D5E3]"
-                    }`}
-                  >
-                    <span>{hub.name}</span>
-                    <span className={`font-mono-code text-[10px] ${isPaper ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>~{hub.tariffPct}%</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
             <div
               role="group"
               aria-label="Blueprint controls"
@@ -1100,20 +1063,6 @@ export function BlueprintWorkspace({
                 >
                   <RotateCcw size={13} />
                   <span className="hidden @2xl:inline">Reset</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Switch sourcing hub"
-                  aria-pressed={hubsMenuOpen}
-                  onClick={() => setHubsMenuOpen((v) => !v)}
-                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
-                    isPaper
-                      ? "text-[#475569] hover:bg-[#EEF2F7] hover:text-[#0F172A] aria-pressed:bg-[#EEF2F7] aria-pressed:text-[#15368A]"
-                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
-                  }`}
-                >
-                  <Layers size={13} />
-                  <span className="hidden @2xl:inline">Hubs</span>
                 </button>
                 <button
                   type="button"
