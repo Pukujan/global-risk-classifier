@@ -103,7 +103,9 @@ function getWorldOutlinePaths(): WorldRing[] {
 
 const ROLE_COLOR: Record<RouteStopRole, string> = {
   origin: ORBIT_CYAN,
+  assemble: "#818CF8",
   transit: ORBIT_WARN,
+  use: "#34D399",
   sell: ORBIT_ACCENT,
 };
 

@@ -2,6 +2,7 @@ import {fleetBase} from "./fleetModels.js";
 import { chat } from "@tanstack/ai";
 import { openaiCompatibleText } from "@tanstack/ai-openai/compatible";
 import { getOctoConfig, octoClient } from "./octoClient.js";
+import type { RouteStopRole } from "./types.js";
 
 export interface A2UIChoiceCard {
   id: string;
@@ -24,12 +25,14 @@ export type HubTabId =
 
 export interface StreamedSpatialDirective {
   product?: string;
-  stops?: Array<{ id: string; role: "origin" | "transit" | "sell" }>;
+  stops?: Array<{ id: string; role: RouteStopRole }>;
+  focusLocationId?: string;
   switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
   hubTab?: HubTabId;
   surfaceMode?: "friendly" | "technical";
   openVrRoom?: boolean;
   openReportExport?: boolean;
+  startWalk?: boolean;
 }
 
 /**
@@ -209,20 +212,46 @@ const VALID_HUB_TABS = new Set<HubTabId>([
  * and printable PDF briefing export commands so chat can steer any screen reliably.
  */
 export function detectNavigationIntent(
-  question: string
+  question: string,
+  history?: Array<{ role: "user" | "assistant"; content: string }>
 ): Pick<
   StreamedSpatialDirective,
-  "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode"
+  "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode" | "startWalk"
 > {
   const q = question.trim().toLowerCase();
   if (!q) return {};
 
+  // Handle user retry phrasing ("it didn't open", "still didn't show") by re-applying previous user nav command
+  if (
+    /\b(didn'?t\s+open|didnt\s+open|not\s+open(?:ing)?|didn'?t\s+switch|still\s+didn'?t|nothing\s+opened|try\s+again|re-?open)\b/i.test(
+      q
+    ) &&
+    Array.isArray(history) &&
+    history.length > 0
+  ) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === "user") {
+        const prior = detectNavigationIntent(history[i].content);
+        if (
+          prior.switchWorkspace ||
+          prior.openVrRoom ||
+          prior.hubTab ||
+          prior.openReportExport ||
+          prior.surfaceMode ||
+          prior.startWalk
+        ) {
+          return prior;
+        }
+      }
+    }
+  }
+
   const hasVerb =
-    /\b(show|open|go\s+to|switch\s+to|take\s+me\s+to|view|load|pull\s+up|bring\s+up|display|export|print|download|generate|jump\s+to|navigate\s+to|use|enable)\b/i.test(
+    /\b(show|open|go\s+to|switch\s+to|take\s+me\s+to|view|load|pull\s+up|bring\s+up|display|export|print|download|generate|jump\s+to|navigate\s+to|use|enable|put|start|walk|tour)\b/i.test(
       q
     );
   const isBareShortcut =
-    /^(?:the\s+)?(?:3d\s+)?(?:blueprint|globe|world\s+map|3d\s+graph|supply\s+graph|analytics|overview|intelligence\s+hub|vr|vr\s+lab|360\s+vr|suppliers|duties|rulings|logistics|uploads|benchmarks|pdf|print|briefing|report|friendly\s+mode|technical\s+mode|light\s+mode|dark\s+mode|paper\s+blueprint)(?:\s+please)?$/i.test(
+    /^(?:the\s+)?(?:3d\s+)?(?:blueprint|globe|map|world\s+map|route\s+map|3d\s+graph|supply\s+graph|analytics|overview|intelligence\s+hub|vr|vr\s+lab|360\s+vr|guided\s+walk|route\s+tour|suppliers|duties|rulings|logistics|uploads|benchmarks|pdf|print|briefing|report|friendly\s+mode|technical\s+mode|light\s+mode|dark\s+mode|paper\s+blueprint)(?:\s+please)?$/i.test(
       q
     );
 
@@ -230,7 +259,7 @@ export function detectNavigationIntent(
 
   const out: Pick<
     StreamedSpatialDirective,
-    "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode"
+    "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode" | "startWalk"
   > = {};
 
   if (/\b(friendly\s+mode|clarity\s+mode|paper\s+mode|paper\s+blueprint|light\s+mode|white\s+blueprint)\b/i.test(q)) {
@@ -251,6 +280,12 @@ export function detectNavigationIntent(
     out.openReportExport = true;
   }
 
+  if (/\b(guided\s+walk|route\s+tour|route\s+briefing\s+tour|walk\s+me\s+through)\b/i.test(q)) {
+    out.switchWorkspace = "globe";
+    out.startWalk = true;
+    return out;
+  }
+
   if (/\b(360|vr\s*lab|vr\s*room|virtual\s+reality|showroom)\b/i.test(q) || q === "vr") {
     out.openVrRoom = true;
     return out;
@@ -266,7 +301,7 @@ export function detectNavigationIntent(
     return out;
   }
 
-  if (/\b(globe|world\s*map|route\s*map)\b/i.test(q)) {
+  if (/\b(globe|world\s*map|route\s*map|map)\b/i.test(q)) {
     out.switchWorkspace = "globe";
     return out;
   }
@@ -310,6 +345,19 @@ export function detectNavigationIntent(
   return out;
 }
 
+const VALID_STOP_ROLES = new Set<RouteStopRole>([
+  "origin",
+  "assemble",
+  "transit",
+  "use",
+  "sell",
+]);
+
+function normalizeStopRole(rawRole: string | undefined, fallback: RouteStopRole): RouteStopRole {
+  const cleaned = (rawRole ?? "").trim().toLowerCase() as RouteStopRole;
+  return VALID_STOP_ROLES.has(cleaned) ? cleaned : fallback;
+}
+
 export function extractDirectivesAndChoices(
   raw: string,
   validAtlasIds?: Set<string>
@@ -322,7 +370,60 @@ export function extractDirectivesAndChoices(
   const directive: StreamedSpatialDirective = {};
   const choices: A2UIChoiceCard[] = [];
 
-  // 1. Parse [[UI_CONTEXT: product=... | stops=... | view=...]]
+  // 1a. Parse structured JSON [[WORKSPACE_ACTION: {...}]]
+  const actionMatch = cleanText.match(/\[\[WORKSPACE_ACTION:\s*(\{[\s\S]*?\})\s*\]\]/i);
+  if (actionMatch) {
+    cleanText = cleanText.replace(actionMatch[0], "").trim();
+    try {
+      const obj = JSON.parse(actionMatch[1]) as Record<string, unknown>;
+      if (obj && typeof obj === "object") {
+        const prod = typeof obj.product === "string" ? obj.product.trim() : "";
+        if (prod && prod.length >= 2 && prod.length <= 64) {
+          directive.product = prod;
+        }
+        if (Array.isArray(obj.stops)) {
+          const parsedStops: Array<{ id: string; role: RouteStopRole }> = [];
+          for (const entry of obj.stops) {
+            if (!entry || typeof entry !== "object") continue;
+            const e = entry as Record<string, unknown>;
+            const id = String(e.id ?? "").trim().toLowerCase();
+            if (!id || (validAtlasIds && !validAtlasIds.has(id))) continue;
+            if (parsedStops.some((s) => s.id === id)) continue;
+            const fallbackRole: RouteStopRole = parsedStops.length === 0 ? "origin" : "sell";
+            const role = normalizeStopRole(String(e.role ?? ""), fallbackRole);
+            parsedStops.push({ id, role });
+          }
+          if (parsedStops.length >= 1) directive.stops = parsedStops;
+        }
+        const sw = String(obj.switchWorkspace ?? "").trim().toLowerCase();
+        if (sw === "globe" || sw === "blueprint" || sw === "graph" || sw === "analytics") {
+          directive.switchWorkspace = sw;
+        } else if (sw === "vr" || sw === "360" || sw === "room") {
+          directive.openVrRoom = true;
+        }
+        const tab = String(obj.hubTab ?? "").trim().toLowerCase();
+        if (tab && VALID_HUB_TABS.has(tab as HubTabId)) {
+          directive.hubTab = tab as HubTabId;
+          directive.switchWorkspace = directive.switchWorkspace ?? "analytics";
+        }
+        const sm = String(obj.surfaceMode ?? "").trim().toLowerCase();
+        if (sm === "friendly" || sm === "technical") {
+          directive.surfaceMode = sm;
+        }
+        const focusId = typeof obj.focusLocationId === "string" ? obj.focusLocationId.trim().toLowerCase() : "";
+        if (focusId && (!validAtlasIds || validAtlasIds.has(focusId))) {
+          directive.focusLocationId = focusId;
+        }
+        if (obj.openVrRoom === true) directive.openVrRoom = true;
+        if (obj.openReportExport === true) directive.openReportExport = true;
+        if (obj.startWalk === true) directive.startWalk = true;
+      }
+    } catch {
+      // Ignore malformed JSON directive safely
+    }
+  }
+
+  // 1b. Parse legacy [[UI_CONTEXT: product=... | stops=... | view=...]]
   const ctxMatch = cleanText.match(/\[\[UI_CONTEXT:\s*([^\]]+)\]\]/i);
   if (ctxMatch) {
     cleanText = cleanText.replace(ctxMatch[0], "").trim();
@@ -333,37 +434,36 @@ export function extractDirectivesAndChoices(
     const tabPart = body.match(/tab\s*=\s*([^|\]]+)/i)?.[1]?.trim()?.toLowerCase();
     const actionPart = body.match(/action\s*=\s*([^|\]]+)/i)?.[1]?.trim()?.toLowerCase();
 
-    if (prodPart && prodPart.length >= 2 && prodPart.length <= 64) {
+    if (!directive.product && prodPart && prodPart.length >= 2 && prodPart.length <= 64) {
       directive.product = prodPart.replace(/^["']|["']$/g, "").trim();
     }
-    if (stopsPart) {
-      const parsedStops: Array<{ id: string; role: "origin" | "transit" | "sell" }> = [];
+    if (!directive.stops && stopsPart) {
+      const parsedStops: Array<{ id: string; role: RouteStopRole }> = [];
       for (const token of stopsPart.split(",")) {
         const [rawId, rawRole] = token.trim().split(":");
         const id = (rawId ?? "").trim().toLowerCase();
         if (!id || (validAtlasIds && !validAtlasIds.has(id))) continue;
         if (parsedStops.some((s) => s.id === id)) continue;
-        const role: "origin" | "transit" | "sell" =
-          rawRole === "origin" || rawRole === "transit" || rawRole === "sell"
-            ? rawRole
-            : parsedStops.length === 0
-            ? "origin"
-            : "sell";
+        const role = normalizeStopRole(
+          rawRole,
+          parsedStops.length === 0 ? "origin" : "sell"
+        );
         parsedStops.push({ id, role });
       }
       if (parsedStops.length >= 1) directive.stops = parsedStops;
     }
     if (
-      viewPart === "globe" ||
-      viewPart === "blueprint" ||
-      viewPart === "graph" ||
-      viewPart === "analytics"
+      !directive.switchWorkspace &&
+      (viewPart === "globe" ||
+        viewPart === "blueprint" ||
+        viewPart === "graph" ||
+        viewPart === "analytics")
     ) {
       directive.switchWorkspace = viewPart;
     } else if (viewPart === "vr" || viewPart === "360" || viewPart === "room") {
       directive.openVrRoom = true;
     }
-    if (tabPart && VALID_HUB_TABS.has(tabPart as HubTabId)) {
+    if (!directive.hubTab && tabPart && VALID_HUB_TABS.has(tabPart as HubTabId)) {
       directive.hubTab = tabPart as HubTabId;
       directive.switchWorkspace = directive.switchWorkspace ?? "analytics";
     }
@@ -401,7 +501,9 @@ export function extractDirectivesAndChoices(
   }
 
   // Strip any incomplete trailing [[ block if truncated at token limit
-  cleanText = cleanText.replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES)[\s\S]*$/i, "").trim();
+  cleanText = cleanText
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES)[\s\S]*$/i, "")
+    .trim();
 
   return { cleanText, choices, directive };
 }

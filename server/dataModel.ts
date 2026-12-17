@@ -749,7 +749,7 @@ export const V1_MCP_TOOL_DEFINITIONS: readonly McpToolSpec[] = [
             type: "object",
             properties: {
               id: { type: "string" },
-              role: { type: "string", enum: ["origin", "transit", "sell"] },
+              role: { type: "string", enum: ["origin", "assemble", "transit", "use", "sell"] },
             },
             required: ["id", "role"],
           },

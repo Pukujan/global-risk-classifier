@@ -624,7 +624,7 @@ export function buildVerifiedLiveSearchQuery(params: {
   const stopNames = Array.from(
     new Set(
       params.stops
-        .filter((s) => s.role === "sell" || params.stops.length === 1)
+        .filter((s) => s.role === "sell" || s.role === "use" || params.stops.length === 1)
         .map((s) => getVerifiedPortalForJurisdiction(s.id)?.name.split(",")[0] ?? s.id)
     )
   ).slice(0, 2);

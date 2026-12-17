@@ -1594,8 +1594,11 @@ app.post("/api/chat/ask", async (req, res) => {
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
   const baseStops = normalizeRouteStops(req.body?.routeStops);
-  const { stops: normalizedStops, inferred: stopsInferred } =
-    inferStopsFromQuestion(question, baseStops);
+  const explainOnly =
+    Boolean(req.body?.explainOnly) || /^explain\s+["“]/i.test(question);
+  const { stops: normalizedStops, inferred: stopsInferred } = explainOnly
+    ? { stops: baseStops, inferred: false }
+    : inferStopsFromQuestion(question, baseStops);
   const facts = normalizeFactsInput(req.body?.facts);
   const history =
     (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
@@ -1609,7 +1612,9 @@ app.post("/api/chat/ask", async (req, res) => {
 
   const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
   const { products: effectiveProducts, inferred: productsInferred } =
-    inferProductsFromQuestion(question, baseProducts, facts.salesChannel);
+    inferProductsFromQuestion(question, baseProducts, facts.salesChannel, {
+      explainOnly,
+    });
   const reports = await ensureAssessedReports({
     sessionId,
     products: effectiveProducts,
@@ -1730,13 +1735,17 @@ app.post("/api/chat/ask", async (req, res) => {
     "1. Answer ONLY what the user asked, in warm, calm, well-explained human prose (short readable paragraphs, easy to scan, low cognitive load).",
     "2. Never drop cryptic shorthand or unexplained acronyms (like CCC, LMT, FEFTA, UL 2849, EAR). Whenever you mention a standard or law, explain plainly what it actually regulates in everyday words.",
     "3. Pure knowledge only: NEVER check or ask whether the user already has certificates or licenses, NEVER say 'No verified certificate attached', '0 of X checks verified', or 'Blocking item', and NEVER add unsolicited 'Next steps' or action advice unless the user explicitly asks what to do next.",
-    "4. Respect each stop's role strictly: 'Made here' only involves export controls and international shipping safety (not domestic store-shelf laws like China CCC unless they sell locally); 'Transit' only involves bonded transit or strategic-goods transshipment (not local retail rules); 'Sell here' involves local import and retail rules (and if a place isn't reviewed in our database yet, say so honestly while sharing helpful general context).",
+    "4. Respect all 5 stop roles strictly: 'Source / Made here' = export/shipping only; 'Assemble here' = sub-assembly imports & workshop commissioning; 'Transit' = bonded transit only; 'Use / Operate here' = capital equipment import duties & industrial operating permits (NOT retail sales); 'Sell here' = local import and retail rules.",
     "5. Use conversation history faithfully so follow-up questions go genuinely deeper instead of repeating earlier sentences.",
     "6. If the user asks where to assemble, manufacture, or optimize cost/tariffs, compare concrete, realistic manufacturing hubs (such as Vietnam, Mexico, Malaysia, Taiwan, India, Japan, or China) and explain the tariff, export-control, and logistics trade-offs plainly.",
     "7. Start with one short natural heading (### ...) followed by 2–4 clear, well-paced paragraphs. Keep it human and unhurried.",
     "8. Strict source & estimate honesty: Whenever you mention prices, profit margins, market sizes, company revenues, or unverified rules/tariffs not explicitly shown above, label them UP FRONT as rough background estimates from general knowledge. NEVER claim suppliers or certificates were 'screened' or 'verified' unless uploaded supplier/certificate data was checked. NEVER output raw ```mermaid blocks or ASCII flowcharts.",
-    "9. CRITICAL: Always answer the user's ACTUAL question first. If the user is asking about a new product, industry, or destination country (such as agricultural machinery to India, robotics, solar equipment, etc.) rather than the previously selected product or route, focus 100% on their actual question — NEVER talk about e-bikes or old stops they did not ask about.",
-    "10. If the user's question introduces a different product or country than the active setup, or asks to open/export a screen/tab/PDF, append ONE final metadata line at the very bottom (never mentioned in prose) using ONLY valid IDs (cn, tw, kr, jp, vn, mx, my, in, sg, de, fr, nl, ca, tx, nj, nyc, london, toronto, ae, sa): [[UI_CONTEXT: product=<Short Product Name> | stops=<id:role,id:role> | view=<optional screen> | tab=<optional hub tab> | action=<optional export_pdf>]]",
+    explainOnly
+      ? `9. EXPLAIN-ONLY MODE: The user clicked a database notice to understand what it says. Explain it in plain English and clearly note whether it applies to their active setup (${effectiveProducts.map((p) => p.name).join(", ") || "no product selected yet"}). Do NOT switch their product or stops.`
+      : "9. CRITICAL: Always answer the user's ACTUAL question first. NEVER hijack an unrelated product (such as solar or plastic recycling) to e-bikes.",
+    explainOnly
+      ? ""
+      : '10. If updating workspace state/navigation/route roles ("origin"|"assemble"|"transit"|"use"|"sell"), append ONE single-line JSON block at the very bottom: [[WORKSPACE_ACTION: {"product":"optional","stops":[{"id":"cn","role":"origin"},{"id":"nj","role":"use"}],"switchWorkspace":"optional globe|blueprint|graph|analytics|vr","hubTab":"optional overview|suppliers|tariffs|rulings|logistics|uploads|benchmarks","surfaceMode":"optional friendly|technical","openReportExport":false,"startWalk":false}]]. Omit unchanged fields.',
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -1767,7 +1776,7 @@ app.post("/api/chat/ask", async (req, res) => {
   let rawAnswer = parsedMeta.cleanText;
   const a2uiChoices: A2UIChoiceCard[] = parsedMeta.choices;
 
-  if (parsedMeta.directive.product && !finalProductsInferred) {
+  if (!explainOnly && parsedMeta.directive.product && !finalProductsInferred) {
     const cleanName = parsedMeta.directive.product;
     if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
       finalProducts = [
@@ -1782,7 +1791,7 @@ app.post("/api/chat/ask", async (req, res) => {
       finalProductsInferred = true;
     }
   }
-  if (parsedMeta.directive.stops && parsedMeta.directive.stops.length >= 1 && !finalStopsInferred) {
+  if (!explainOnly && parsedMeta.directive.stops && parsedMeta.directive.stops.length >= 1 && !finalStopsInferred) {
     finalNormalizedStops = parsedMeta.directive.stops;
     finalStopsInferred = true;
   }
@@ -1897,7 +1906,7 @@ app.post("/api/chat/ask", async (req, res) => {
     }
   }
 
-  const explicitNav = detectNavigationIntent(question);
+  const explicitNav = detectNavigationIntent(question, history);
   const uiActions: {
     setStops?: RouteStop[];
     setProducts?: ProductSpec[];
@@ -1907,15 +1916,16 @@ app.post("/api/chat/ask", async (req, res) => {
     surfaceMode?: "friendly" | "technical";
     openVrRoom?: boolean;
     openReportExport?: boolean;
+    startWalk?: boolean;
   } = {};
-  if (finalStopsInferred) {
+  if (!explainOnly && finalStopsInferred) {
     uiActions.setStops = finalNormalizedStops;
   }
-  if (finalProductsInferred) {
+  if (!explainOnly && finalProductsInferred) {
     uiActions.setProducts = finalProducts;
   }
-  if (focusLocationId !== undefined) {
-    uiActions.focusLocationId = focusLocationId;
+  if (!explainOnly && (parsedMeta.directive.focusLocationId !== undefined || focusLocationId !== undefined)) {
+    uiActions.focusLocationId = parsedMeta.directive.focusLocationId ?? focusLocationId;
   }
   const targetWorkspace = explicitNav.switchWorkspace ?? parsedMeta.directive.switchWorkspace;
   const targetHubTab =
@@ -1925,11 +1935,13 @@ app.post("/api/chat/ask", async (req, res) => {
   const targetSurface = explicitNav.surfaceMode ?? parsedMeta.directive.surfaceMode;
   const targetVr = explicitNav.openVrRoom ?? parsedMeta.directive.openVrRoom;
   const targetPdf = explicitNav.openReportExport ?? parsedMeta.directive.openReportExport;
+  const targetWalk = explicitNav.startWalk ?? parsedMeta.directive.startWalk;
   if (targetWorkspace) uiActions.switchWorkspace = targetWorkspace;
   if (targetHubTab) uiActions.hubTab = targetHubTab;
   if (targetSurface) uiActions.surfaceMode = targetSurface;
   if (targetVr) uiActions.openVrRoom = true;
   if (targetPdf) uiActions.openReportExport = true;
+  if (targetWalk) uiActions.startWalk = true;
 
   res.json({
     answer,
@@ -1961,9 +1973,12 @@ app.post("/api/chat/stream", async (req, res) => {
   const traceStartMs = Date.now();
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
+  const explainOnly =
+    Boolean(req.body?.explainOnly) || /^explain\s+["“]/i.test(question);
   const baseStops = normalizeRouteStops(req.body?.routeStops, { allowEmpty: true });
-  const { stops: normalizedStops, inferred: stopsInferred } =
-    inferStopsFromQuestion(question, baseStops);
+  const { stops: normalizedStops, inferred: stopsInferred } = explainOnly
+    ? { stops: baseStops, inferred: false }
+    : inferStopsFromQuestion(question, baseStops);
   const facts = normalizeFactsInput(req.body?.facts);
   const history =
     (req.body?.history as Array<{ role: "user" | "assistant"; content: string }> | undefined) ?? [];
@@ -1983,6 +1998,7 @@ app.post("/api/chat/stream", async (req, res) => {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
 
   const sendEvent = (event: string, data: unknown) => {
@@ -1993,7 +2009,9 @@ app.post("/api/chat/stream", async (req, res) => {
     allowEmpty: true,
   });
   const { products: effectiveProducts, inferred: productsInferred } =
-    inferProductsFromQuestion(question, baseProducts, facts.salesChannel);
+    inferProductsFromQuestion(question, baseProducts, facts.salesChannel, {
+      explainOnly,
+    });
 
   const reports = await ensureAssessedReports({
     sessionId,
@@ -2113,6 +2131,9 @@ app.post("/api/chat/stream", async (req, res) => {
       ? `Live web snippets:\n${liveSnippets.map((s, i) => `${i + 1}. ${s.title} (${s.url}) — ${s.snippet}`).join("\n")}`
       : "",
     "",
+    explainOnly
+      ? `[Explain Notice Only — DO NOT change workspace product or stops] The user clicked a local notice to ask what it means in plain English. Explain clearly what it regulates AND state honestly whether or not it applies to their active setup (${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "their general project"}). NEVER emit "product" or "stops" in [[WORKSPACE_ACTION:...]].`
+      : "",
     ...spatialInstructions,
   ]
     .filter(Boolean)
@@ -2145,11 +2166,11 @@ app.post("/api/chat/stream", async (req, res) => {
   let finalProducts = effectiveProducts;
   let finalProductsInferred = productsInferred;
 
-  // Always promote LLM-extracted product or first A2UI concept when user asked about a non-ebike topic
+  // Always promote LLM-extracted product or first A2UI concept when user asked about a non-ebike topic (never during explainOnly)
   const questionMentionsEbike = /\b(e-?bike|ebike|bicycle|micromobility|scooter)\b/i.test(
     question
   );
-  if (parsedDirectives.directive.product) {
+  if (!explainOnly && parsedDirectives.directive.product) {
     const cleanName = parsedDirectives.directive.product;
     if (
       !finalProductsInferred ||
@@ -2169,6 +2190,7 @@ app.post("/api/chat/stream", async (req, res) => {
       }
     }
   } else if (
+    !explainOnly &&
     !finalProductsInferred &&
     !questionMentionsEbike &&
     (finalProducts.length === 0 || finalProducts[0]?.type === "ebike") &&
@@ -2189,9 +2211,10 @@ app.post("/api/chat/stream", async (req, res) => {
   }
 
   if (
+    !explainOnly &&
     parsedDirectives.directive.stops &&
     parsedDirectives.directive.stops.length >= 1 &&
-    !finalStopsInferred
+    (!finalStopsInferred || parsedDirectives.directive.stops.some((s) => s.role === "use" || s.role === "assemble"))
   ) {
     finalNormalizedStops = parsedDirectives.directive.stops;
     finalStopsInferred = true;
@@ -2220,7 +2243,7 @@ app.post("/api/chat/stream", async (req, res) => {
         : supplyChain
       : null;
 
-  const explicitNav = detectNavigationIntent(question);
+  const explicitNav = detectNavigationIntent(question, history);
   const uiActions: {
     setStops?: RouteStop[];
     setProducts?: ProductSpec[];
@@ -2230,9 +2253,13 @@ app.post("/api/chat/stream", async (req, res) => {
     surfaceMode?: "friendly" | "technical";
     openVrRoom?: boolean;
     openReportExport?: boolean;
+    startWalk?: boolean;
   } = {};
-  if (finalStopsInferred) uiActions.setStops = finalNormalizedStops;
-  if (finalProductsInferred) uiActions.setProducts = finalProducts;
+  if (!explainOnly && finalStopsInferred) uiActions.setStops = finalNormalizedStops;
+  if (!explainOnly && finalProductsInferred) uiActions.setProducts = finalProducts;
+  if (!explainOnly && parsedDirectives.directive.focusLocationId !== undefined) {
+    uiActions.focusLocationId = parsedDirectives.directive.focusLocationId;
+  }
   const targetWorkspace = explicitNav.switchWorkspace ?? parsedDirectives.directive.switchWorkspace;
   const targetHubTab =
     targetWorkspace && targetWorkspace !== "analytics"
@@ -2241,11 +2268,13 @@ app.post("/api/chat/stream", async (req, res) => {
   const targetSurface = explicitNav.surfaceMode ?? parsedDirectives.directive.surfaceMode;
   const targetVr = explicitNav.openVrRoom ?? parsedDirectives.directive.openVrRoom;
   const targetPdf = explicitNav.openReportExport ?? parsedDirectives.directive.openReportExport;
+  const targetWalk = explicitNav.startWalk ?? parsedDirectives.directive.startWalk;
   if (targetWorkspace) uiActions.switchWorkspace = targetWorkspace;
   if (targetHubTab) uiActions.hubTab = targetHubTab;
   if (targetSurface) uiActions.surfaceMode = targetSurface;
   if (targetVr) uiActions.openVrRoom = true;
   if (targetPdf) uiActions.openReportExport = true;
+  if (targetWalk) uiActions.startWalk = true;
 
   void octoClient.recordOtelSpan({
     name: "chat.stream",
@@ -2314,7 +2343,7 @@ app.post("/api/chat/stream", async (req, res) => {
           createdAt: new Date().toISOString(),
         });
         const existingSession = await storage.getSession(sessionId);
-        if (existingSession) {
+        if (existingSession && !explainOnly) {
           const genericTitle = /^(new guide|complete e-bike|untitled session)$/i.test(
             existingSession.title.trim()
           );
@@ -2700,7 +2729,11 @@ app.post("/api/chat/alternatives", async (req, res) => {
               seenIds.add(id);
               const roleRaw = String(sObj.role ?? "sell").trim();
               let role: RouteStopRole =
-                roleRaw === "origin" || roleRaw === "transit" || roleRaw === "sell"
+                roleRaw === "origin" ||
+                roleRaw === "assemble" ||
+                roleRaw === "transit" ||
+                roleRaw === "use" ||
+                roleRaw === "sell"
                   ? roleRaw
                   : "sell";
               // Never mark a consumer destination city like NYC as the manufacturing origin
@@ -2763,6 +2796,12 @@ app.post("/api/graph-walk/script", async (req, res) => {
   const facts = normalizeFactsInput(req.body?.facts);
   const normalizedStops = orderStopsForGraphWalk(normalizeRouteStops(req.body?.routeStops));
   const effectiveProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const history = Array.isArray(req.body?.history)
+    ? (req.body.history as Array<{ role?: string; content?: string }>)
+        .slice(-6)
+        .filter((m) => m && typeof m.content === "string" && m.content.trim())
+        .map((m) => `${m.role === "user" ? "User" : "Guide"}: ${String(m.content).trim().slice(0, 340)}`)
+    : [];
 
   const assessed = await runMarketAssessment({
     sessionId: `walk_${Date.now()}`,
@@ -2785,40 +2824,72 @@ app.post("/api/graph-walk/script", async (req, res) => {
     roleStops,
   });
 
-  const routeContext = buildRouteRoleContext(roleStops, { omitInternalCodes: true });
+  const asOfDate = new Date().toISOString().slice(0, 10);
+  const corridorSummaryLines = CORE_CHOKEPOINT_IDS.map((cid) => {
+    const f = computeCorridorForecastBundle(cid, asOfDate).forecast;
+    const driver = f.drivers?.[0] ?? "";
+    return `- ${f.corridorId}: ~${Math.round(f.disruptionProb30d * 100)}% 30d disruption risk${driver ? ` (${driver})` : ""}`;
+  });
+
+  const routeContext = buildRouteRoleContext(roleStops, { omitInternalCodes: false });
   const systemPrompt = [
-    "You write calm, natural voiceover narration and clear summary notes for an interactive globe walkthrough.",
-    "For each stop in order, provide:",
-    "- `headline`: short 4-8 word stop title",
-    "- `spokenScript`: 2-3 warm, natural spoken sentences written for text-to-speech. ZERO cryptic acronyms or standard numbers (never write UL 2849, UL 2271, UN 38.3, CCC, FEFTA, EAR, LMT, ECCN, KC, PSE, ECAS, SASO, EPR — always explain them in smooth, everyday spoken English).",
-    "- `fullMarkdown`: concise readable markdown with a short heading and clear bullet points.",
-    "",
-    "Respect each stop's role strictly ('Made here' is export/shipping only; 'Transit' is transshipment only; 'Sell here' is local retail & import rules).",
-    'Return ONLY valid JSON: { "stops": [{ "id": "...", "role": "origin|transit|sell", "headline": "...", "spokenScript": "...", "fullMarkdown": "..." }] }',
+    "You build a high-signal interactive Route Briefing Tour for a global trade & supply-chain workspace.",
+    "Use the user's ACTUAL conversation goal, product, stop roles ('Source / Made here', 'Assemble here', 'Transit', 'Use / Operate here', 'Sell here'), live corridor risks, and tariff/permit realities.",
+    "NEVER write generic boilerplate like 'where it is made and sold' or ignore self-operated / assembly use cases.",
+    "Distinguish database-verified obligations from rough background estimates honestly (and state clearly if supplier screening has not run yet).",
+    "For each stop in exact order, return:",
+    "- `headline`: crisp 5-9 word title naming concrete stop role & focus",
+    "- `spokenScript`: 2-3 substantive, natural spoken sentences explaining exact customs/duty/permit/corridor tradeoffs for this stop",
+    "- `highlights`: 2-3 short concrete bullets (duties, permits, shipping bottleneck, or action step — max 75 chars each)",
+    "- `corridorNote`: optional short 1-line freight corridor note referencing real live chokepoint risk %",
+    "- `fullMarkdown`: crisp markdown brief with `###` heading and 3-4 actionable bullets",
+    'Return ONLY valid JSON: { "stops": [{ "id": "...", "role": "origin|assemble|transit|use|sell", "headline": "...", "spokenScript": "...", "highlights": ["...", "..."], "corridorNote": "...", "fullMarkdown": "..." }] }',
   ].join("\n");
 
   const userPrompt = [
     `Products: ${effectiveProducts.map((p) => p.name).join(", ")}`,
     `Sales channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}`,
+    history.length > 0 ? `Recent user conversation:\n${history.join("\n")}` : "",
+    `Live maritime corridor risk signals:\n${corridorSummaryLines.join("\n")}`,
     `Ordered stops:\n${routeContext}`,
-    `Expected stop order keys: ${baselineStops.map((s) => `${s.id}:${s.role}`).join(", ")}`,
-  ].join("\n\n");
+    `Expected stop keys in exact order: ${baselineStops.map((s) => `${s.id}:${s.role}`).join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
-  const llmRes = await callChatModelChain({
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt },
-    ],
-    temperature: 0.3,
-    maxTokens: 1300,
-    inferhubTimeoutMs: 6000,
-  });
+  const llmMessages = [
+    { role: "system" as const, content: systemPrompt },
+    { role: "user" as const, content: userPrompt },
+  ];
+
+  let rawContent = "";
+  let modelUsed = chatRoute || "vibe/glm-5.3";
+  let provider = "litellm";
+
+  if (chatRoute) {
+    try {
+      rawContent = await fleetBlueprint(chatRoute, llmMessages);
+    } catch {
+      rawContent = "";
+    }
+  }
+
+  let parsed = rawContent ? extractJsonObject(rawContent) : null;
+  if (!parsed || !Array.isArray(parsed.stops)) {
+    const llmRes = await callChatModelChain({
+      messages: llmMessages,
+      temperature: 0.25,
+      maxTokens: 1600,
+      inferhubTimeoutMs: 6000,
+    });
+    rawContent = llmRes.content;
+    modelUsed = llmRes.modelUsed;
+    provider = llmRes.provider;
+    parsed = rawContent ? extractJsonObject(rawContent) : null;
+  }
 
   let finalStops: GraphWalkStop[] = baselineStops;
-  let modelUsed = llmRes.modelUsed;
-  let provider = llmRes.provider;
 
-  const parsed = llmRes.content ? extractJsonObject(llmRes.content) : null;
   if (parsed && Array.isArray(parsed.stops)) {
     const llmStops = parsed.stops as Array<Record<string, unknown>>;
     finalStops = baselineStops.map((base, idx) => {
@@ -2832,10 +2903,16 @@ app.post("/api/graph-walk/script", async (req, res) => {
       const headline = String(matched.headline ?? "").trim();
       const spokenScript = String(matched.spokenScript ?? "").trim();
       const fullMarkdown = String(matched.fullMarkdown ?? "").trim();
+      const highlights = Array.isArray(matched.highlights)
+        ? matched.highlights.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 4)
+        : base.highlights;
+      const corridorNote = String(matched.corridorNote ?? "").trim() || undefined;
       return {
         ...base,
         headline: headline || base.headline,
         spokenScript: spokenScript ? sanitizeSpokenText(spokenScript) : base.spokenScript,
+        highlights: highlights && highlights.length > 0 ? highlights : base.highlights,
+        corridorNote,
         fullMarkdown: fullMarkdown || base.fullMarkdown,
       };
     });
@@ -3698,7 +3775,9 @@ async function executeV1RouteEvaluate(
 
   const reports = await ensureAssessedReports({ products: [product], stops, facts });
   const originStops = stops.filter((s) => s.role === "origin");
-  const sellStops = stops.filter((s) => s.role === "sell");
+  const sellStops = stops.filter(
+    (s) => s.role === "sell" || s.role === "use" || s.role === "assemble"
+  );
   const tariffs: EffectiveLaneTariff[] = [];
   for (const orig of originStops) {
     for (const dest of sellStops) {

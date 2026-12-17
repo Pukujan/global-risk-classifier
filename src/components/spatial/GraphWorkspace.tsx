@@ -237,20 +237,28 @@ export function GraphWorkspace({
         const angle = (idx / Math.max(1, activeSet.length)) * Math.PI * 2 + 0.55;
         const roleLabel =
           stop.role === "origin"
-            ? "Made here"
+            ? "Source / Made here"
+            : stop.role === "assemble"
+            ? "Assemble here"
             : stop.role === "transit"
             ? "Transit hub"
+            : stop.role === "use"
+            ? "Use / Operate here"
             : "Sell market";
+        const shortRole =
+          stop.role === "origin"
+            ? "Made"
+            : stop.role === "assemble"
+            ? "Assemble"
+            : stop.role === "transit"
+            ? "Transit"
+            : stop.role === "use"
+            ? "Use"
+            : "Sell";
         const nodeId = `route-${stop.id}-${idx}`;
         list.push({
           id: nodeId,
-          label: `${shortName} (${
-            stop.role === "origin"
-              ? "Made"
-              : stop.role === "transit"
-              ? "Transit"
-              : "Sell"
-          })`,
+          label: `${shortName} (${shortRole})`,
           kind: isPreviewMode ? "preview" : "route",
           originId: stop.id,
           originName: loc?.name ?? shortName,
@@ -273,8 +281,12 @@ export function GraphWorkspace({
             ? "#F59E0B"
             : stop.role === "origin"
             ? "#38BDF8"
+            : stop.role === "assemble"
+            ? "#818CF8"
             : stop.role === "transit"
             ? "#F59E0B"
+            : stop.role === "use"
+            ? "#34D399"
             : "#78D5E3",
         });
         links.push(["node-core", nodeId]);

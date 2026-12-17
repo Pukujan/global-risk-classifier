@@ -117,9 +117,17 @@ const ROLE_PILL: Record<RouteStopRole, { label: string; cls: string }> = {
     label: "Made",
     cls: "border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD]",
   },
+  assemble: {
+    label: "Assemble",
+    cls: "border-[#818CF8]/45 bg-[#1B2240] text-[#C7D2FE]",
+  },
   transit: {
     label: "Transit",
     cls: "border-[#F59E0B]/45 bg-[#3B2609] text-[#FDE68A]",
+  },
+  use: {
+    label: "Use here",
+    cls: "border-[#34D399]/45 bg-[#0B3328] text-[#A7F3D0]",
   },
   sell: {
     label: "Sell",

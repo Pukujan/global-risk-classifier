@@ -178,7 +178,7 @@ export interface BiEvent {
   createdAt: string;
 }
 
-export type RouteStopRole = "origin" | "transit" | "sell";
+export type RouteStopRole = "origin" | "assemble" | "transit" | "use" | "sell";
 
 export interface RouteStop {
   id: string;
@@ -191,7 +191,7 @@ export interface VisualWhiteboardNode {
   title: string;
   subtitle: string;
   badge?: string;
-  tone: "origin" | "transit" | "sell" | "rule" | "unreviewed";
+  tone: "origin" | "assemble" | "transit" | "use" | "sell" | "rule" | "unreviewed";
   details: string;
   sourceTitle?: string;
   sourceUrl?: string;
@@ -286,6 +286,8 @@ export interface GraphWalkStop {
   headline: string;
   spokenScript: string;
   fullMarkdown: string;
+  highlights?: string[];
+  corridorNote?: string;
   coverage: "reviewed" | "unreviewed";
   sources: Array<{ title: string; url: string }>;
 }

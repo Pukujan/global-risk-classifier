@@ -668,7 +668,11 @@ export async function ingestUploadedFiles(params: {
           if (!VALID_JURISDICTION_IDS.has(id) || seenStopIds.has(id)) continue;
           seenStopIds.add(id);
           const role: RouteStopRole =
-            roleRaw === "origin" || roleRaw === "transit" || roleRaw === "sell"
+            roleRaw === "origin" ||
+            roleRaw === "assemble" ||
+            roleRaw === "transit" ||
+            roleRaw === "use" ||
+            roleRaw === "sell"
               ? roleRaw
               : "sell";
           validatedStops.push({ id, role });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ExternalLink, GitBranch } from "lucide-react";
 
 function renderInline(text: string): React.ReactNode[] {
@@ -87,8 +87,8 @@ function splitTableCells(line: string): string[] {
 
 function sanitizeDirectives(raw: string): string {
   return raw
-    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
-    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
     .trim();
 }
 
@@ -158,13 +158,16 @@ export function RichAnswerText({
   streaming?: boolean;
 }) {
   const cleanedFull = sanitizeDirectives(text);
+  const startedStreamingRef = useRef(streaming);
+  if (streaming) startedStreamingRef.current = true;
+
   const [visibleLen, setVisibleLen] = useState<number>(() =>
-    streaming ? Math.min(cleanedFull.length, 18) : cleanedFull.length
+    streaming ? Math.min(cleanedFull.length, 16) : cleanedFull.length
   );
 
-  // Calm, comfortable reading pace during live streaming (~2 chars every 26ms)
+  // Smooth gliding reveal both during SSE arrival and as the tail finishes — never snap-dumping on completion
   useEffect(() => {
-    if (!streaming) {
+    if (!streaming && !startedStreamingRef.current) {
       setVisibleLen(cleanedFull.length);
       return;
     }
@@ -177,12 +180,21 @@ export function RichAnswerText({
     let raf = 0;
     let lastTick = performance.now();
     const step = (now: number) => {
-      if (now - lastTick >= 26) {
+      if (now - lastTick >= 22) {
         lastTick = now;
         setVisibleLen((prev) => {
           const remaining = cleanedFull.length - prev;
           if (remaining <= 0) return prev;
-          const stride = remaining > 900 ? 4 : remaining > 350 ? 3 : 2;
+          const stride =
+            remaining > 1200
+              ? 8
+              : remaining > 600
+              ? 6
+              : remaining > 220
+              ? 4
+              : remaining > 60
+              ? 3
+              : 2;
           return Math.min(cleanedFull.length, prev + stride);
         });
       }
@@ -192,7 +204,10 @@ export function RichAnswerText({
     return () => cancelAnimationFrame(raf);
   }, [cleanedFull, streaming, visibleLen]);
 
-  const cleaned = streaming ? cleanedFull.slice(0, visibleLen) : cleanedFull;
+  const cleaned =
+    streaming || (startedStreamingRef.current && visibleLen < cleanedFull.length)
+      ? cleanedFull.slice(0, visibleLen)
+      : cleanedFull;
   const lines = cleaned.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let listItems: Array<{ text: string; nested: boolean }> = [];

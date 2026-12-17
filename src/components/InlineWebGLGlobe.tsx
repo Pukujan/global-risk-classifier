@@ -38,7 +38,9 @@ interface InlineWebGLGlobeProps {
 
 const ROLE_PIN_COLOR: Record<RouteStop["role"], string> = {
   origin: "#4D8AC0",
+  assemble: "#818CF8",
   transit: "#D9A45B",
+  use: "#34D399",
   sell: "#3FA37A",
 };
 
@@ -46,8 +48,12 @@ function computeRouteLegs(
   stops: Array<{ stop: RouteStop; loc: JurisdictionSummary }>
 ): Array<{ from: JurisdictionSummary; to: JurisdictionSummary; color: [string, string] }> {
   const origins = stops.filter((s) => s.stop.role === "origin");
-  const transits = stops.filter((s) => s.stop.role === "transit");
-  const sells = stops.filter((s) => s.stop.role === "sell");
+  const transits = stops.filter(
+    (s) => s.stop.role === "assemble" || s.stop.role === "transit"
+  );
+  const sells = stops.filter(
+    (s) => s.stop.role === "use" || s.stop.role === "sell"
+  );
   const legs: Array<{
     from: JurisdictionSummary;
     to: JurisdictionSummary;
@@ -55,12 +61,12 @@ function computeRouteLegs(
   }> = [];
 
   if (origins.length > 0 && transits.length === 0 && sells.length >= 2) {
-    // Fan out from origin to each selling market
+    // Fan out from origin to each destination market
     for (const sell of sells) {
       legs.push({
         from: origins[0].loc,
         to: sell.loc,
-        color: ["#4D8AC0", "#3FA37A"],
+        color: [ROLE_PIN_COLOR[origins[0].stop.role], ROLE_PIN_COLOR[sell.stop.role]],
       });
     }
     return legs;
@@ -70,21 +76,21 @@ function computeRouteLegs(
     legs.push({
       from: origins[0].loc,
       to: transits[0].loc,
-      color: ["#4D8AC0", "#D9A45B"],
+      color: [ROLE_PIN_COLOR[origins[0].stop.role], ROLE_PIN_COLOR[transits[0].stop.role]],
     });
     for (let i = 0; i < transits.length - 1; i++) {
       legs.push({
         from: transits[i].loc,
         to: transits[i + 1].loc,
-        color: ["#D9A45B", "#D9A45B"],
+        color: [ROLE_PIN_COLOR[transits[i].stop.role], ROLE_PIN_COLOR[transits[i + 1].stop.role]],
       });
     }
-    const lastT = transits[transits.length - 1].loc;
+    const lastT = transits[transits.length - 1];
     for (const sell of sells) {
       legs.push({
-        from: lastT,
+        from: lastT.loc,
         to: sell.loc,
-        color: ["#D9A45B", "#3FA37A"],
+        color: [ROLE_PIN_COLOR[lastT.stop.role], ROLE_PIN_COLOR[sell.stop.role]],
       });
     }
     return legs;

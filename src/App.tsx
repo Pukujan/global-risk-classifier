@@ -79,6 +79,7 @@ import type {
   ScoreDomain,
 } from "../server/dataModel.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
+import { filterLocationMetricsForResearch } from "./lib/analyticsPivot.js";
 import type { StationId } from "./components/spatial/VRRoom360.js";
 import type {
   VRLiveDashboardCallbacks,
@@ -246,9 +247,17 @@ const ROLE_TAG: Record<RouteStopRole, { label: string; cls: string }> = {
     label: "Made",
     cls: "bg-[#0C2A3E] text-[#BAE6FD] border-[#38BDF8]/40",
   },
+  assemble: {
+    label: "Assemble",
+    cls: "bg-[#1B2240] text-[#C7D2FE] border-[#818CF8]/40",
+  },
   transit: {
     label: "Transit",
     cls: "bg-[#3B2609] text-[#FDE68A] border-[#F59E0B]/40",
+  },
+  use: {
+    label: "Use here",
+    cls: "bg-[#0B3328] text-[#A7F3D0] border-[#34D399]/40",
   },
   sell: {
     label: "Sell",
@@ -304,7 +313,11 @@ function normalizeRawStopList(raw: unknown): RouteStop[] {
       const id = String((entry as { id?: unknown }).id ?? "").trim();
       const rawRole = String((entry as { role?: unknown }).role ?? "");
       const role: RouteStopRole =
-        rawRole === "origin" || rawRole === "transit" || rawRole === "sell"
+        rawRole === "origin" ||
+        rawRole === "assemble" ||
+        rawRole === "transit" ||
+        rawRole === "use" ||
+        rawRole === "sell"
           ? rawRole
           : idx === 0
           ? "origin"
@@ -507,6 +520,7 @@ export default function App() {
   const [expandedLocRuleId, setExpandedLocRuleId] = useState<string | null>(
     null
   );
+  const [showAllLocationNotices, setShowAllLocationNotices] = useState(false);
   const [activeDragHub, setActiveDragHub] = useState<SpatialHubPreset | null>(
     null
   );
@@ -861,6 +875,32 @@ export default function App() {
     ? metricsById.get(selectedLocationId) ?? null
     : null;
 
+  const scopedLocMetrics = useMemo(
+    () => filterLocationMetricsForResearch(selectedMetrics, effectiveProducts),
+    [selectedMetrics, effectiveProducts]
+  );
+
+  const visibleLocRules = useMemo(() => {
+    if (!selectedMetrics) return [];
+    return showAllLocationNotices
+      ? selectedMetrics.rules ?? []
+      : scopedLocMetrics.rules;
+  }, [selectedMetrics, scopedLocMetrics.rules, showAllLocationNotices]);
+
+  const visibleLocIncidents = useMemo(() => {
+    if (!selectedMetrics) return [];
+    return showAllLocationNotices
+      ? selectedMetrics.incidents ?? []
+      : scopedLocMetrics.incidents;
+  }, [selectedMetrics, scopedLocMetrics.incidents, showAllLocationNotices]);
+
+  const visibleLocUpcoming = useMemo(() => {
+    if (!selectedMetrics) return [];
+    return showAllLocationNotices
+      ? selectedMetrics.upcoming ?? []
+      : scopedLocMetrics.upcoming;
+  }, [selectedMetrics, scopedLocMetrics.upcoming, showAllLocationNotices]);
+
   const locationChartData = useMemo(() => {
     if (!selectedMetrics) return [];
     const dom = selectedMetrics.domains ?? {
@@ -877,19 +917,20 @@ export default function App() {
     ];
   }, [selectedMetrics]);
 
+  const activeProductsKey = effectiveProducts.map((p) => p.name).join("|");
   useEffect(() => {
     setLocDrill("rules");
     setLocCategoryFilter("all");
     setExpandedLocRuleId(null);
-  }, [selectedLocationId]);
+    setShowAllLocationNotices(false);
+  }, [selectedLocationId, activeProductsKey]);
 
   const filteredLocationRules = useMemo(() => {
-    const all = selectedMetrics?.rules ?? [];
-    if (locCategoryFilter === "all") return all;
-    return all.filter((r) =>
+    if (locCategoryFilter === "all") return visibleLocRules;
+    return visibleLocRules.filter((r) =>
       Array.isArray(r.domains) ? r.domains.includes(locCategoryFilter) : true
     );
-  }, [selectedMetrics, locCategoryFilter]);
+  }, [visibleLocRules, locCategoryFilter]);
 
   const isChatNearBottom = () => {
     const el = chatScrollRef.current;
@@ -1129,7 +1170,8 @@ export default function App() {
     kind: FollowUpKind,
     userText: string,
     overrideStops?: RouteStop[],
-    overrideProducts?: ProductSpec[]
+    overrideProducts?: ProductSpec[],
+    askOptions?: { explainOnly?: boolean }
   ) => {
     if (busyQuery) return;
     activeStreamAbortRef.current?.abort();
@@ -1206,6 +1248,7 @@ export default function App() {
           facts,
           history: historyPayload,
           cachedReports,
+          explainOnly: Boolean(askOptions?.explainOnly),
           documentContext: uploadedDocContext || undefined,
           spatialState: {
             workspace,
@@ -1244,25 +1287,30 @@ export default function App() {
           surfaceMode?: "friendly" | "technical";
           openVrRoom?: boolean;
           openReportExport?: boolean;
+          startWalk?: boolean;
         };
       }) => {
         if (controller.signal.aborted) return;
-        const nextStops =
-          json.uiActions?.setStops ??
-          (json.stopsInferred && json.normalizedStops
-            ? json.normalizedStops
-            : undefined);
-        const nextProducts =
-          json.uiActions?.setProducts ??
-          (json.productsInferred && json.effectiveProducts
-            ? json.effectiveProducts
-            : undefined);
+        const explainOnlyMode = Boolean(askOptions?.explainOnly);
+        const nextStops = explainOnlyMode
+          ? undefined
+          : json.uiActions?.setStops ??
+            (json.stopsInferred && json.normalizedStops
+              ? json.normalizedStops
+              : undefined);
+        const nextProducts = explainOnlyMode
+          ? undefined
+          : json.uiActions?.setProducts ??
+            (json.productsInferred && json.effectiveProducts
+              ? json.effectiveProducts
+              : undefined);
         const nextFocus = json.uiActions?.focusLocationId;
         const nextWorkspace = json.uiActions?.switchWorkspace;
         const nextHubTab = json.uiActions?.hubTab;
         const nextSurfaceMode = json.uiActions?.surfaceMode;
         const nextVrRoom = json.uiActions?.openVrRoom;
         const nextOpenReport = json.uiActions?.openReportExport;
+        const nextStartWalk = json.uiActions?.startWalk;
 
         if (nextSurfaceMode) {
           setSurfaceMode(nextSurfaceMode);
@@ -1288,23 +1336,41 @@ export default function App() {
             switchWorkspace: nextWorkspace,
             openVrRoom: nextVrRoom,
           });
-          if (overviewOpen) {
-            // Keep chat suggestions in the active lab.
-          } else if (nextVrRoom === true) {
+          if (nextVrRoom === true) {
             void navigate({ to: "/vr", search: (prev) => prev });
           } else if (nextWorkspace && nextWorkspace !== "analytics") {
+            if (overviewOpen) send({ type: "SET_OVERVIEW", open: false });
             void navigate({
               to: spatialViewToPath(nextWorkspace, false),
               search: (prev) => prev,
             });
+            if (isCompact) {
+              send({ type: "CLOSE_PANEL" });
+            } else {
+              const viewLabel =
+                nextWorkspace === "globe"
+                  ? "Globe"
+                  : nextWorkspace === "blueprint"
+                  ? "Blueprint"
+                  : "3D Graph";
+              setGestureCue(`Opened ${viewLabel}`);
+              window.setTimeout(() => setGestureCue((cur) => (cur === `Opened ${viewLabel}` ? null : cur)), 2400);
+            }
           } else if (nextHubTab) {
+            if (overviewOpen) send({ type: "SET_OVERVIEW", open: false });
             selectHubTab(nextHubTab);
+            if (isCompact) send({ type: "CLOSE_PANEL" });
           } else if (nextWorkspace) {
+            if (overviewOpen) send({ type: "SET_OVERVIEW", open: false });
             void navigate({
               to: spatialViewToPath(nextWorkspace, false),
               search: (prev) => prev,
             });
+            if (isCompact) send({ type: "CLOSE_PANEL" });
           }
+        }
+        if (nextStartWalk) {
+          void handleStartWalk();
         }
         send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
         queryClient.invalidateQueries({ queryKey: ["sessions"] });
@@ -1699,6 +1765,13 @@ export default function App() {
     send({ type: "CLOSE_PANEL" });
     send({ type: "FOCUS_LOCATION", locationId: routeStops[0]?.id ?? null });
     try {
+      const recentHistory = followUps.slice(-4).flatMap((t) => {
+        const items: Array<{ role: "user" | "assistant"; content: string }> = [
+          { role: "user", content: t.userText },
+        ];
+        if (t.answer) items.push({ role: "assistant", content: t.answer.slice(0, 420) });
+        return items;
+      });
       const res = await fetch("/api/graph-walk/script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1706,6 +1779,7 @@ export default function App() {
           products: effectiveProducts,
           routeStops,
           facts,
+          history: recentHistory,
         }),
       });
       const json = (await res.json()) as
@@ -2932,8 +3006,8 @@ export default function App() {
                     }`}
                   >
                     <MetricGauge
-                      value={selectedMetrics.totalRules}
-                      max={Math.max(8, selectedMetrics.totalRules)}
+                      value={visibleLocRules.length}
+                      max={Math.max(8, visibleLocRules.length)}
                       label="Active rules"
                       tone="accent"
                       size={80}
@@ -2950,8 +3024,8 @@ export default function App() {
                     }`}
                   >
                     <MetricGauge
-                      value={selectedMetrics.incidentsCount}
-                      max={Math.max(5, selectedMetrics.incidentsCount)}
+                      value={visibleLocIncidents.length}
+                      max={Math.max(5, visibleLocIncidents.length)}
                       label="Incidents"
                       tone="danger"
                       size={80}
@@ -2968,14 +3042,37 @@ export default function App() {
                     }`}
                   >
                     <MetricGauge
-                      value={selectedMetrics.upcomingCount}
-                      max={Math.max(5, selectedMetrics.upcomingCount)}
+                      value={visibleLocUpcoming.length}
+                      max={Math.max(5, visibleLocUpcoming.length)}
                       label="Upcoming"
                       tone="warn"
                       size={80}
                     />
                   </button>
                 </div>
+
+                {scopedLocMetrics.isFiltered && (
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#1E2936] bg-[#0B1017]/90 px-2.5 py-1.5 text-[11px]">
+                    <span className="text-[#94A3B8] truncate">
+                      {showAllLocationNotices
+                        ? `Showing all ${selectedLoc.name.split(",")[0]} notices`
+                        : `Filtered for ${effectiveProducts[0]?.name ?? "active product"}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllLocationNotices((v) => !v)}
+                      className="text-[#78D5E3] hover:underline font-medium shrink-0 cursor-pointer"
+                    >
+                      {showAllLocationNotices
+                        ? `Filter to ${effectiveProducts[0]?.name.split(" ")[0] ?? "product"}`
+                        : `Show all (${
+                            scopedLocMetrics.rawTotals.rules +
+                            scopedLocMetrics.rawTotals.incidents +
+                            scopedLocMetrics.rawTotals.upcoming
+                          })`}
+                    </button>
+                  </div>
+                )}
 
                 {/* Interactive Risk Domain Bar Chart & Live Product Scan */}
                 <div className="grid gap-2">
@@ -3134,25 +3231,36 @@ export default function App() {
                                 ?.label.toLowerCase()}{" "}
                           rules tracked for {selectedLoc.name.split(",")[0]} yet.
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAsk(
-                              "llm",
-                              `What rules or permits apply to ${
-                                locCategoryFilter === "all"
-                                  ? effectiveProducts[0]?.name ?? "my product"
-                                  : locationChartData.find(
-                                      (c) => c.key === locCategoryFilter
-                                    )?.label
-                              } in ${selectedLoc.name.split(",")[0]}?`
-                            )
-                          }
-                          className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <MessageSquare size={12} />
-                          <span>Check live in Chat</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAsk(
+                                "llm",
+                                `What rules or permits apply to ${
+                                  locCategoryFilter === "all"
+                                    ? effectiveProducts[0]?.name ?? "my product"
+                                    : locationChartData.find(
+                                        (c) => c.key === locCategoryFilter
+                                      )?.label
+                                } in ${selectedLoc.name.split(",")[0]}?`
+                              )
+                            }
+                            className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <MessageSquare size={12} />
+                            <span>Check live in Chat</span>
+                          </button>
+                          {scopedLocMetrics.isFiltered && scopedLocMetrics.rawTotals.rules > 0 && !showAllLocationNotices && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllLocationNotices(true)}
+                              className="w-fit px-2.5 py-1.5 rounded-[7px] border border-[#94C5E8]/25 bg-[#081118]/85 text-[#90A8BC] hover:text-[#EBF4FA] text-[11px] font-semibold cursor-pointer"
+                            >
+                              Show all ({scopedLocMetrics.rawTotals.rules})
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <div className="grid gap-2">
@@ -3213,7 +3321,10 @@ export default function App() {
                                       onClick={() =>
                                         handleAsk(
                                           "llm",
-                                          `Explain ${rule.title} (${rule.code}) in ${selectedLoc.name.split(",")[0]} in plain English`
+                                          `Explain ${rule.title} (${rule.code}) in ${selectedLoc.name.split(",")[0]} in plain English`,
+                                          undefined,
+                                          undefined,
+                                          { explainOnly: true }
                                         )
                                       }
                                       className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
@@ -3246,14 +3357,27 @@ export default function App() {
                 {locDrill === "incidents" && (
                   <div className="grid gap-2">
                     <span className="text-xs font-semibold text-[#FECACA]">
-                      Safety incidents ({selectedMetrics.incidents.length})
+                      Safety incidents ({visibleLocIncidents.length})
                     </span>
-                    {selectedMetrics.incidents.length === 0 ? (
-                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 text-xs text-[#90A8BC]">
-                        None active
+                    {visibleLocIncidents.length === 0 ? (
+                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 grid gap-2 text-xs text-[#90A8BC]">
+                        <span>
+                          {scopedLocMetrics.isFiltered && scopedLocMetrics.rawTotals.incidents > 0 && !showAllLocationNotices
+                            ? `No ${selectedLoc.name.split(",")[0]} incidents matched to ${effectiveProducts[0]?.name ?? "this product"} yet.`
+                            : "None active"}
+                        </span>
+                        {scopedLocMetrics.isFiltered && scopedLocMetrics.rawTotals.incidents > 0 && !showAllLocationNotices && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLocationNotices(true)}
+                            className="w-fit text-[11px] font-semibold text-[#78D5E3] hover:underline cursor-pointer"
+                          >
+                            Show all {scopedLocMetrics.rawTotals.incidents} {selectedLoc.name.split(",")[0]} incidents
+                          </button>
+                        )}
                       </div>
                     ) : (
-                      selectedMetrics.incidents.map((inc, idx) => {
+                      visibleLocIncidents.map((inc, idx) => {
                         const itemId = `loc-inc-${idx}`;
                         const isOpen = expandedLocRuleId === itemId;
                         return (
@@ -3304,7 +3428,10 @@ export default function App() {
                                     onClick={() =>
                                       handleAsk(
                                         "llm",
-                                        `Explain the safety incident "${inc.title}" in ${selectedLoc.name.split(",")[0]} in plain English`
+                                        `Explain the safety incident "${inc.title}" in ${selectedLoc.name.split(",")[0]} in plain English`,
+                                        undefined,
+                                        undefined,
+                                        { explainOnly: true }
                                       )
                                     }
                                     className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
@@ -3336,14 +3463,27 @@ export default function App() {
                 {locDrill === "upcoming" && (
                   <div className="grid gap-2">
                     <span className="text-xs font-semibold text-[#FDE68A]">
-                      Upcoming bills ({selectedMetrics.upcoming.length})
+                      Upcoming bills ({visibleLocUpcoming.length})
                     </span>
-                    {selectedMetrics.upcoming.length === 0 ? (
-                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 text-xs text-[#90A8BC]">
-                        None tracked
+                    {visibleLocUpcoming.length === 0 ? (
+                      <div className="rounded-[8px] border border-[#94C5E8]/16 bg-[#0D1924]/65 p-3 grid gap-2 text-xs text-[#90A8BC]">
+                        <span>
+                          {scopedLocMetrics.isFiltered && scopedLocMetrics.rawTotals.upcoming > 0 && !showAllLocationNotices
+                            ? `No ${selectedLoc.name.split(",")[0]} upcoming notices matched to ${effectiveProducts[0]?.name ?? "this product"} in our local database yet.`
+                            : "None tracked"}
+                        </span>
+                        {scopedLocMetrics.isFiltered && scopedLocMetrics.rawTotals.upcoming > 0 && !showAllLocationNotices && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLocationNotices(true)}
+                            className="w-fit text-[11px] font-semibold text-[#78D5E3] hover:underline cursor-pointer"
+                          >
+                            Show all {scopedLocMetrics.rawTotals.upcoming} {selectedLoc.name.split(",")[0]} notices
+                          </button>
+                        )}
                       </div>
                     ) : (
-                      selectedMetrics.upcoming.map((u, idx) => {
+                      visibleLocUpcoming.map((u, idx) => {
                         const itemId = `loc-up-${idx}`;
                         const isOpen = expandedLocRuleId === itemId;
                         return (
@@ -3394,7 +3534,10 @@ export default function App() {
                                     onClick={() =>
                                       handleAsk(
                                         "llm",
-                                        `Explain "${u.title}" in ${selectedLoc.name.split(",")[0]} (${u.timeline}) in plain English`
+                                        `Explain "${u.title}" in ${selectedLoc.name.split(",")[0]} (${u.timeline}) in plain English`,
+                                        undefined,
+                                        undefined,
+                                        { explainOnly: true }
                                       )
                                     }
                                     className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/50 bg-[#78D5E3]/15 text-[#78D5E3] hover:bg-[#78D5E3]/25 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"

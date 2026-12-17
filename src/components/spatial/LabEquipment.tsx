@@ -300,9 +300,19 @@ function FloatingGlassPanel({
       } else {
         stops.forEach((s, i) => {
           const name = data.byId.get(s.id)?.name.split(",")[0] ?? s.id.toUpperCase();
+          const roleText =
+            s.role === "origin"
+              ? "Source / Made"
+              : s.role === "assemble"
+              ? "Assemble"
+              : s.role === "transit"
+              ? "Transit"
+              : s.role === "use"
+              ? "Use / Operate"
+              : "Sell";
           c.fillStyle = "#F1F5F9";
-          c.font = "600 26px system-ui, sans-serif";
-          c.fillText(`${name} (${s.role.toUpperCase()})`, 520, 225 + i * 56);
+          c.font = "600 25px system-ui, sans-serif";
+          c.fillText(`${name} · ${roleText}`, 520, 225 + i * 56);
         });
       }
     } else if (id === "graph") {
@@ -349,33 +359,73 @@ function FloatingGlassPanel({
         });
       }
     } else {
-      // 5-Pillar horizontal summary bars with crisp #E53935 SANCTIONS ALERT bar
+      // Live session summary bars derived from real route/part state (zero hardcoded percentages)
       const prof = materialProfile(data);
       const highCount = prof.find((p) => p.level === "high")?.count ?? 0;
-      const pillars = [
-        ["Legal & Rules", 68, false],
-        ["Ethics & Labor", 74, false],
-        ["Tariff Load", 61, false],
-        ["SANCTIONS ALERT", highCount > 0 || parts.length > 0 ? 82 : 34, true],
-        ["Chokepoints", 49, false],
-      ] as const;
+      const avgTariff =
+        parts.length > 0
+          ? Math.round(
+              parts.reduce((acc, p) => {
+                const ov = data.hubOverrides[p.id];
+                const rawNote = Number(p.tariffNote?.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? 10);
+                return acc + (ov?.tariffPct ?? rawNote);
+              }, 0) / parts.length
+            )
+          : 0;
+      const hasFiles = Boolean(data.supplyChain?.recommendedSummary && parts.length > 0);
+      const stopCount = data.routeStops.length;
+      const routeCoveragePct =
+        stopCount > 0 ? Math.min(100, Math.round((Math.min(stopCount, 4) / 4) * 100)) : 0;
 
-      pillars.forEach(([label, pct, alert], idx) => {
-        const yPos = 155 + idx * 72;
-        c.fillStyle = alert ? "#E53935" : "#CBD5E1";
-        c.font = alert ? "700 22px monospace" : "500 22px system-ui, sans-serif";
+      const rows: Array<[string, number, string, boolean]> = [
+        [
+          "Hardware Parts Tracked",
+          parts.length > 0 ? Math.min(100, parts.length * 18) : 0,
+          parts.length > 0 ? `${parts.length} parts` : "None yet",
+          false,
+        ],
+        [
+          "Estimated Average Tariff",
+          Math.min(100, avgTariff * 2),
+          parts.length > 0 ? `~${avgTariff}% est.` : "No route",
+          avgTariff >= 25,
+        ],
+        [
+          "High-Risk Raw Materials",
+          highCount > 0 ? Math.min(100, highCount * 28) : 0,
+          highCount > 0 ? `${highCount} flagged` : "0 flagged",
+          highCount > 0,
+        ],
+        [
+          "Active Route Coverage",
+          routeCoveragePct,
+          stopCount > 0 ? `${stopCount} stop(s)` : "No stops",
+          false,
+        ],
+        [
+          "Supplier Screening Status",
+          hasFiles ? 15 : 0,
+          "Unscreened — upload files",
+          false,
+        ],
+      ];
+
+      rows.forEach(([label, barPct, valueLabel, alert], idx) => {
+        const yPos = 152 + idx * 72;
+        c.fillStyle = alert ? "#FCA5A5" : "#CBD5E1";
+        c.font = alert ? "700 22px system-ui, sans-serif" : "500 22px system-ui, sans-serif";
         c.fillText(label, 42, yPos);
 
-        c.fillStyle = alert ? "#E53935" : "#78D5E3";
+        c.fillStyle = alert ? "#F87171" : "#78D5E3";
         c.textAlign = "right";
-        c.font = "600 22px monospace";
-        c.fillText(`${pct}%`, 875, yPos);
+        c.font = "600 20px monospace";
+        c.fillText(valueLabel, 875, yPos);
         c.textAlign = "left";
 
         c.fillStyle = "rgba(30, 41, 54, 0.9)";
         c.fillRect(42, yPos + 14, 832, 10);
-        c.fillStyle = alert ? "#E53935" : "#3B82F6";
-        c.fillRect(42, yPos + 14, Math.round((832 * pct) / 100), 10);
+        c.fillStyle = alert ? "#EF4444" : "#3B82F6";
+        c.fillRect(42, yPos + 14, Math.round((832 * Math.max(0, Math.min(100, barPct))) / 100), 10);
       });
     }
 
@@ -403,7 +453,19 @@ function FloatingGlassPanel({
         }}
       >
         <planeGeometry args={[2.55, 1.55]} />
-        <meshBasicMaterial map={map} transparent opacity={0.95} toneMapped={false} side={T.DoubleSide} />
+        <meshBasicMaterial map={map} transparent opacity={0.95} toneMapped={false} side={T.FrontSide} />
+      </mesh>
+      {/* Sleek matte dark glass backplate so orbiting behind never reveals mirrored text */}
+      <mesh position={[0, 0, -0.018]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[2.55, 1.55]} />
+        <meshStandardMaterial
+          color="#0B111B"
+          metalness={0.55}
+          roughness={0.35}
+          transparent
+          opacity={0.92}
+          side={T.FrontSide}
+        />
       </mesh>
     </group>
   );

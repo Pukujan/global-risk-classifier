@@ -80,7 +80,9 @@ const countriesGeo = feature(
 
 const ROLE_PIN: Record<RouteStop["role"], string> = {
   origin: "#4D8AC0",
+  assemble: "#818CF8",
   transit: "#D9A45B",
+  use: "#34D399",
   sell: "#3FA37A",
 };
 

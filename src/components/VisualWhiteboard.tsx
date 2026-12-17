@@ -16,7 +16,9 @@ const TONE_STYLE: Record<
   { fill: string; ink: string }
 > = {
   origin: { fill: "#DBE9F5", ink: "#103252" },
+  assemble: { fill: "#E0E7FF", ink: "#312E81" },
   transit: { fill: "#F6E4C4", ink: "#4F3205" },
+  use: { fill: "#D1FAE5", ink: "#065F46" },
   sell: { fill: "#D7ECE2", ink: "#083D2C" },
   rule: { fill: "#FFFFFF", ink: "#111110" },
   unreviewed: { fill: "#EFECE4", ink: "#3D3C38" },

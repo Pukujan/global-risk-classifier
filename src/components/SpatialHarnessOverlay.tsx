@@ -43,10 +43,20 @@ const ROLE_HOLO: Record<
     cls: "border-[#38BDF8]/50 bg-[#0C2A3E]/85 text-[#BAE6FD]",
     bar: "#38BDF8",
   },
+  assemble: {
+    label: "Assemble",
+    cls: "border-[#818CF8]/50 bg-[#1B2240]/85 text-[#C7D2FE]",
+    bar: "#818CF8",
+  },
   transit: {
     label: "Transit",
     cls: "border-[#F59E0B]/50 bg-[#3B2609]/85 text-[#FDE68A]",
     bar: "#F59E0B",
+  },
+  use: {
+    label: "Use here",
+    cls: "border-[#34D399]/50 bg-[#0B3328]/85 text-[#A7F3D0]",
+    bar: "#34D399",
   },
   sell: {
     label: "Sell",
