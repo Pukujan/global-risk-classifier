@@ -1,15 +1,27 @@
 import {useNavigate, useRouterState} from "@tanstack/react-router";
 import {SupplyDisplay} from "./SupplyDisplay.js";
-import {Workshop} from "./Workshop.js";
+import {
+  LabDock,
+  ShowroomWall,
+  Workshop,
+  labAction,
+  labButton,
+  labDrawer,
+  labHeader,
+  labSheetPadding,
+  labTitle,
+  type LabMenu,
+} from "./Workshop.js";
 import {finishes, type Finish} from "./machinery.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Float, Grid, Html, Line, OrbitControls, Stars } from "@react-three/drei";
+import { Float, Grid, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
   Activity,
   Box,
+  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -21,10 +33,8 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
-  MoreHorizontal,
   Navigation,
   Network,
-  Orbit,
   Pin,
   PinOff,
   RotateCcw,
@@ -86,7 +96,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: -4,
     restRadius: 10.6,
     expandedRadius: 9.6,
-    accent: "#00F59B",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[515px]",
   },
   {
@@ -97,7 +107,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 0,
     restRadius: 12.2,
     expandedRadius: 10.8,
-    accent: "#38BDF8",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[530px]",
   },
   {
@@ -108,7 +118,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 0,
     restRadius: 13.6,
     expandedRadius: 11.4,
-    accent: "#00F59B",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[580px]",
   },
   {
@@ -119,7 +129,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 0,
     restRadius: 14.2,
     expandedRadius: 11.8,
-    accent: "#38BDF8",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[470px]",
   },
   {
@@ -130,7 +140,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 4,
     restRadius: 13.4,
     expandedRadius: 11.2,
-    accent: "#7DD3FC",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[515px]",
   },
   {
@@ -141,7 +151,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 0,
     restRadius: 12.0,
     expandedRadius: 10.6,
-    accent: "#00F59B",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[500px]",
   },
   {
@@ -152,7 +162,7 @@ const STATIONS: StationSpec[] = [
     pitchDeg: 56,
     restRadius: 12.6,
     expandedRadius: 11.0,
-    accent: "#F59E0B",
+    accent: "#78D5E3",
     expandedWidthClass: "w-[530px]",
   },
 ];
@@ -212,7 +222,7 @@ function MiniHologramProp({
           </mesh>
           <mesh rotation={[Math.PI / 2.4, 0.2, 0]}>
             <torusGeometry args={[0.7, 0.015, 8, 48]} />
-            <meshBasicMaterial color="#38BDF8" transparent opacity={0.65} />
+            <meshBasicMaterial color="#78D5E3" transparent opacity={0.65} />
           </mesh>
         </group>
       </Float>
@@ -229,7 +239,7 @@ function MiniHologramProp({
           </mesh>
           <mesh position={[0, -0.18, 0]}>
             <cylinderGeometry args={[0.3, 0.3, 0.16, 14]} />
-            <meshBasicMaterial color="#00F59B" wireframe transparent opacity={0.66} />
+            <meshBasicMaterial color="#78D5E3" wireframe transparent opacity={0.66} />
           </mesh>
         </group>
       </Float>
@@ -242,7 +252,7 @@ function MiniHologramProp({
         <group ref={ref} position={[0, yPos, 0.25]}>
           <mesh>
             <octahedronGeometry args={[0.25, 0]} />
-            <meshBasicMaterial color="#EBF4FA" wireframe />
+            <meshBasicMaterial color="#F1F5F9" wireframe />
           </mesh>
           {[
             [0.54, 0.14, 0],
@@ -252,7 +262,7 @@ function MiniHologramProp({
             <mesh key={idx} position={p as [number, number, number]}>
               <icosahedronGeometry args={[0.1, 1]} />
               <meshBasicMaterial
-                color={idx === 0 ? "#00F59B" : idx === 1 ? "#F59E0B" : "#38BDF8"}
+                color={idx === 1 ? "#94A3B8" : "#78D5E3"}
               />
             </mesh>
           ))}
@@ -265,98 +275,28 @@ function MiniHologramProp({
 }
 
 function DomeEnvironment({ still }: { still: boolean }) {
-  const horizonRing = useMemo(() => {
-    const pts: Array<[number, number, number]> = [];
-    for (let deg = 0; deg <= 360; deg += 5) {
-      pts.push(sphericalToCartesian(deg, -18, 14.2));
-    }
-    return pts;
-  }, []);
-
-  const upperRing = useMemo(() => {
-    const pts: Array<[number, number, number]> = [];
-    for (let deg = 0; deg <= 360; deg += 6) {
-      pts.push(sphericalToCartesian(deg, 52, 14.0));
-    }
-    return pts;
-  }, []);
-
+  // Keep the wall beyond the 22 m flight limit.
   return (
     <group>
-      {/* A distant sky with a narrow light band at the floor's vanishing point. */}
-      <mesh renderOrder={-1}>
-        <sphereGeometry args={[110, 48, 32]} />
-        <shaderMaterial
-          side={THREE.BackSide}
-          depthWrite={false}
-          vertexShader={`
-            varying vec3 direction;
-            void main() {
-              direction = position;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-            }
-          `}
-          fragmentShader={`
-            varying vec3 direction;
-            void main() {
-              vec3 ray = normalize(direction);
-              float h = abs(ray.y + .15);
-              float mist = exp(-5. * h);
-              float rim = exp(-42. * h);
-              vec3 blue = vec3(.009, .042, .098);
-              vec3 teal = vec3(.003, .062, .075);
-              vec3 sky = vec3(.0012, .003, .009) +
-                mix(blue, teal, .5 + .5 * ray.x) * mist +
-                vec3(.024, .064, .1) * rim;
-              gl_FragColor = vec4(sky, 1.);
-              #include <colorspace_fragment>
-            }
-          `}
-        />
-      </mesh>
-      <Stars radius={42} depth={32} count={840} factor={1.7} saturation={0.12} fade speed={still ? 0 : 0.18} />
-      <Line
-        points={horizonRing}
-        color="#00F59B"
-        transparent
-        opacity={0.24}
-        lineWidth={1.2}
-      />
-      <Line
-        points={upperRing}
-        color="#8ECFFF"
-        transparent
-        opacity={0.12}
-        lineWidth={1}
-      />
-
-      {/* Bigger Holographic VR Floor Grid */}
+      <ShowroomWall freeFlight radius={26} floor={-4.4} height={16} />
       <Grid
-        position={[0, -4.4, 0]}
-        args={[44, 44]}
-        cellSize={1.3}
-        cellThickness={0.55}
-        cellColor="#264661"
+        position={[0, -4.39, 0]}
+        args={[52, 52]}
+        cellSize={2.6}
+        cellThickness={0.45}
+        cellColor="#29384A"
         sectionSize={5.2}
-        sectionThickness={1.0}
-        sectionColor="#487599"
-        fadeDistance={24}
+        sectionThickness={0.75}
+        sectionColor="#445469"
+        fadeDistance={26}
         fadeStrength={1.5}
-        infiniteGrid
       />
-
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
-        <ringGeometry args={[2.2, 2.27, 64]} />
-        <meshBasicMaterial color="#00F59B" transparent opacity={0.42} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
-        <ringGeometry args={[4.6, 4.66, 64]} />
-        <meshBasicMaterial color="#38BDF8" transparent opacity={0.26} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
-        <ringGeometry args={[8.8, 8.85, 96]} />
-        <meshBasicMaterial color="#38BDF8" transparent opacity={0.16} side={THREE.DoubleSide} />
-      </mesh>
+      {[2.2, 4.6, 8.8].map((radius) => (
+        <mesh key={radius} rotation={[-Math.PI / 2, 0, 0]} position={[0, -4.38, 0]}>
+          <ringGeometry args={[radius, radius + 0.025, 128]} />
+          <meshBasicMaterial color="#78D5E3" transparent opacity={still ? 0.12 : 0.23} side={THREE.DoubleSide} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -438,7 +378,7 @@ function AnimatedStationGroup({
       <mesh position={[0, 0, -0.19]}>
         <planeGeometry args={expanded ? [6.2, 5.0] : [3.6, 2.3]} />
         <meshBasicMaterial
-          color="#061622"
+          color="#090D13"
           side={THREE.BackSide}
           transparent
           opacity={0.78}
@@ -888,8 +828,7 @@ function Panorama({
   >({});
   const [zoomedIn, setZoomedIn] = useState(false);
   const [traveledAway, setTraveledAway] = useState(false);
-  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
-  const [stationMenuOpen, setStationMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<LabMenu>(null);
   const [stageRailPinned, setStageRailPinned] = useState(false);
   const [stageRailHovered, setStageRailHovered] = useState(false);
   const [hoveredStageId, setHoveredStageId] = useState<StationId | null>(null);
@@ -939,7 +878,7 @@ function Panorama({
   const reading = expandedStations.size > 0 || Boolean(focusSheet);
   // Drei scales transformed HTML with canvas height. Bound its width at
   // the standard focus distance so portrait displays can still see the edges.
-  const canvasHeight = Math.max(1, screen.height - 54);
+  const canvasHeight = Math.max(1, screen.height);
   const focusScale = Math.min(5.2, (screen.width - 48) * 3800 / (580 * canvasHeight));
   const previewScale = Math.min(6.8, (screen.width - 32) * 4100 / (342 * canvasHeight));
   const hasCustomLayout = Object.keys(stationOffsets).length > 0;
@@ -971,8 +910,7 @@ function Panorama({
 
   const focusAndOpenStation = (id: StationId, openDashboard = true) => {
     setInspecting(false);
-    setStationMenuOpen(false);
-    setToolsMenuOpen(false);
+    setMenu(null);
     const st = STATIONS.find((s) => s.id === id);
     if (!st) return;
     const off = stationOffsets[id];
@@ -1006,6 +944,11 @@ function Panorama({
     }
   };
 
+  const stepStation = (direction: number) => {
+    const index = STATIONS.findIndex((s) => s.id === facingStation);
+    focusAndOpenStation(STATIONS[(index + direction + STATIONS.length) % STATIONS.length].id);
+  };
+
   const collapseStation = (id: StationId) => {
     if (focusSheet === id) setFocusSheet(null);
     setExpandedStations((prev) => {
@@ -1022,14 +965,13 @@ function Panorama({
   const collapseAllStations = () => {
     setFocusSheet(null);
     setExpandedStations(new Set());
-    setToolsMenuOpen(false);
+    setMenu(null);
     targetFovRef.current = 68;
     setZoomedIn(false);
   };
 
   const inspectProduct = () => {
     collapseAllStations();
-    setStationMenuOpen(false);
     setInspecting(true);
     // Look down at the assembly from outside its orbit. Allow extra distance
     // in portrait so both ends of the exploded assembly fit in the frame.
@@ -1063,15 +1005,14 @@ function Panorama({
 
   // Escape closes open VR dashboards cleanly first before exiting the 360° room
   useEffect(() => {
-    if (!inspecting && !reading && !stationMenuOpen && !toolsMenuOpen) return;
+    if (!inspecting && !reading && !menu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (document.querySelector('[aria-label="Node details"]')) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (toolsMenuOpen || stationMenuOpen) {
-          setToolsMenuOpen(false);
-          setStationMenuOpen(false);
+        if (menu) {
+          setMenu(null);
         } else if (inspecting) {
           flyBackToCenter();
         } else {
@@ -1081,7 +1022,7 @@ function Panorama({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [inspecting, facingStation, reading, stationMenuOpen, toolsMenuOpen]);
+  }, [inspecting, facingStation, reading, menu]);
 
   // Allow top bar or internal buttons to smoothly turn & open any station right inside the 360° room!
   useEffect(() => {
@@ -1099,17 +1040,8 @@ function Panorama({
   return (
     <div
       data-vr-overview="true"
-      className="fixed inset-0 z-30 bg-[#05080D] pt-0 overflow-hidden select-none fade-slide-in"
+      className="fixed inset-0 z-30 bg-[#05080D] text-[#F1F5F9] overflow-hidden select-none fade-slide-in"
     >
-      <button
-        type="button"
-        onClick={onExit}
-        aria-label="Exit VR Lab"
-        className="fixed top-3 left-3 z-[76] h-9 px-3.5 rounded-[8px] border border-[#1E2936] bg-[#090D13]/92 backdrop-blur-md text-xs font-semibold text-[#F1F5F9] hover:border-[#78D5E3]/55 inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
-      >
-        <ChevronLeft size={15} className="text-[#78D5E3]" />
-        <span>Exit VR Lab</span>
-      </button>
       <div
         className="relative z-0 h-full w-full isolate"
         onPointerDown={(e) => {
@@ -1125,9 +1057,8 @@ function Panorama({
           bgTapRef.current = null;
           if (!down) return;
           if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) {
-            if (stationMenuOpen || toolsMenuOpen) {
-              setStationMenuOpen(false);
-              setToolsMenuOpen(false);
+            if (menu) {
+              setMenu(null);
               return;
             }
             if (expandedStations.has(facingStation)) {
@@ -1141,8 +1072,8 @@ function Panorama({
           gl={{ antialias: true, powerPreference: "high-performance" }}
           camera={{ position: [0, 0, 0.08], fov: 68, near: 0.02, far: 180 }}
         >
-        <color attach="background" args={["#03070B"]} />
-        <fog attach="fog" args={["#03070B", 20, 52]} />
+        <color attach="background" args={["#070A0E"]} />
+        <fog attach="fog" args={["#070A0E", 20, 52]} />
 
         <DomeEnvironment still={reducedMotion || reading} />
         <CenterpieceHologram3D
@@ -1218,12 +1149,12 @@ function Panorama({
                     isExpanded ? st.expandedWidthClass : "w-[342px]"
                   } rounded-[20px] border bg-gradient-to-br from-white/[0.055] to-transparent backdrop-blur-xl p-4 transition-colors duration-300 motion-reduce:transition-none ${
                     isExpanded
-                      ? "border-[#BDE3FF]/40 bg-[#071421]/95 shadow-[0_0_52px_rgba(117,190,251,0.09),0_26px_72px_rgba(0,0,0,0.65)]"
+                      ? "border-[#78D5E3]/35 bg-[#090D13]/92 shadow-[0_26px_72px_rgba(0,0,0,0.65)]"
                       : isFacing
-                      ? "border-[#BDE3FF]/50 bg-[#0A1C2C]/90 shadow-[0_26px_72px_rgba(0,0,0,0.85)]"
+                      ? "border-[#78D5E3]/50 bg-[#0E141C]/90 shadow-[0_26px_72px_rgba(0,0,0,0.85)]"
                       : anyExpanded
-                      ? "border-[#94C5E8]/18 bg-[#07111A]/70 opacity-45 hover:opacity-100 hover:border-[#00F59B]/60 shadow-[0_18px_48px_rgba(0,0,0,0.75)]"
-                      : "border-[#94C5E8]/26 bg-[#07111A]/85 hover:border-[#00F59B]/60 shadow-[0_26px_72px_rgba(0,0,0,0.85)]"
+                      ? "border-[#1E2936] bg-[#090D13]/70 opacity-45 hover:opacity-100 hover:border-[#78D5E3]/60 shadow-[0_18px_48px_rgba(0,0,0,0.75)]"
+                      : "border-[#1E2936] bg-[#090D13]/85 hover:border-[#78D5E3]/60 shadow-[0_26px_72px_rgba(0,0,0,0.85)]"
                   }`}
                 >
                   {isExpanded ? (
@@ -1304,17 +1235,17 @@ function Panorama({
                           {st.id === "projects" && <FolderOpen size={14} />}
                           <span>{st.label}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-[#BAE6FD]/10 text-[#BAE6FD]">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-[#F1F5F9]/10 text-[#F1F5F9]">
                           Open <ChevronRight size={13} />
                         </span>
                       </div>
 
                       {st.id === "globe" && (
-                        <div className="rounded-[8px] border border-[#38BDF8]/24 bg-[#04080B]/75 px-3 py-2.5 text-center">
-                          <div className="font-mono-code text-sm font-semibold text-[#EBF4FA]">
+                        <div className="rounded-[8px] border border-[#1E2936] bg-[#070A0E]/75 px-3 py-2.5 text-center">
+                          <div className="font-mono-code text-sm font-semibold text-[#F1F5F9]">
                             {stats.routeLabel}
                           </div>
-                          <div className="text-[11px] text-[#ABC2D5] mt-0.5">
+                          <div className="text-[11px] text-[#94A3B8] mt-0.5">
                             {stats.stopCount} active stops · {stats.productName}
                           </div>
                         </div>
@@ -1322,38 +1253,38 @@ function Panorama({
 
                       {st.id === "blueprint" && (
                         <div className="grid grid-cols-2 gap-1.5">
-                          <div className="rounded-[7px] border border-[#38BDF8]/25 bg-[#04080B]/75 px-2.5 py-1.5">
-                            <div className="font-mono-code text-base font-semibold text-[#38BDF8]">
+                          <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E]/75 px-2.5 py-1.5">
+                            <div className="font-mono-code text-base font-semibold text-[#78D5E3]">
                               {stats.partCount}
                             </div>
-                            <div className="text-[10px] text-[#ABC2D5]">Parts</div>
+                            <div className="text-[10px] text-[#94A3B8]">Parts</div>
                           </div>
-                          <div className="rounded-[7px] border border-[#00F59B]/25 bg-[#04080B]/75 px-2.5 py-1.5">
-                            <div className="font-mono-code text-base font-semibold text-[#00F59B]">
+                          <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E]/75 px-2.5 py-1.5">
+                            <div className="font-mono-code text-base font-semibold text-[#78D5E3]">
                               {Object.keys(liveData.hubOverrides).length}
                             </div>
-                            <div className="text-[10px] text-[#ABC2D5]">Hub swaps</div>
+                            <div className="text-[10px] text-[#94A3B8]">Hub swaps</div>
                           </div>
                         </div>
                       )}
 
                       {st.id === "multichain" && (
-                        <div className="rounded-[8px] border border-[#00F59B]/24 bg-[#04080B]/75 px-3 py-2 flex items-center justify-between gap-2">
-                          <span className="text-xs text-[#C2D6E6]">
+                        <div className="rounded-[8px] border border-[#1E2936] bg-[#070A0E]/75 px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="text-xs text-[#F1F5F9]">
                             5-tier flow map
                           </span>
-                          <span className="font-mono-code text-[11px] text-[#00F59B]">
+                          <span className="font-mono-code text-[11px] text-[#78D5E3]">
                             2D Chain
                           </span>
                         </div>
                       )}
 
                       {st.id === "graph" && (
-                        <div className="rounded-[8px] border border-[#94C5E8]/20 bg-[#04080B]/75 px-3 py-2 flex items-baseline justify-between">
-                          <span className="font-mono-code text-lg font-semibold text-[#EBF4FA]">
+                        <div className="rounded-[8px] border border-[#1E2936] bg-[#070A0E]/75 px-3 py-2 flex items-baseline justify-between">
+                          <span className="font-mono-code text-lg font-semibold text-[#F1F5F9]">
                             {stats.nodeCount}
                           </span>
-                          <span className="text-[11px] text-[#ABC2D5]">
+                          <span className="text-[11px] text-[#94A3B8]">
                             orbital nodes
                           </span>
                         </div>
@@ -1361,44 +1292,44 @@ function Panorama({
 
                       {st.id === "analytics" && (
                         <div className="grid grid-cols-3 gap-1.5">
-                          <div className="rounded-[7px] border border-[#00F59B]/24 bg-[#04080B]/75 px-2 py-1.5">
-                            <div className="font-mono-code text-sm font-semibold text-[#00F59B]">
+                          <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E]/75 px-2 py-1.5">
+                            <div className="font-mono-code text-sm font-semibold text-[#78D5E3]">
                               {stats.activeRules}
                             </div>
-                            <div className="text-[10px] text-[#ABC2D5]">Rules</div>
+                            <div className="text-[10px] text-[#94A3B8]">Rules</div>
                           </div>
-                          <div className="rounded-[7px] border border-[#F87171]/24 bg-[#04080B]/75 px-2 py-1.5">
-                            <div className="font-mono-code text-sm font-semibold text-[#F87171]">
+                          <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E]/75 px-2 py-1.5">
+                            <div className={`font-mono-code text-sm font-semibold ${stats.liveRecalls > 0 ? "text-[#E53935]" : "text-[#F1F5F9]"}`}>
                               {stats.liveRecalls}
                             </div>
-                            <div className="text-[10px] text-[#ABC2D5]">Recalls</div>
+                            <div className="text-[10px] text-[#94A3B8]">Recalls</div>
                           </div>
-                          <div className="rounded-[7px] border border-[#F59E0B]/24 bg-[#04080B]/75 px-2 py-1.5">
-                            <div className="font-mono-code text-sm font-semibold text-[#F59E0B]">
+                          <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E]/75 px-2 py-1.5">
+                            <div className="font-mono-code text-sm font-semibold text-[#94A3B8]">
                               {stats.upcomingCount}
                             </div>
-                            <div className="text-[10px] text-[#ABC2D5]">Upcoming</div>
+                            <div className="text-[10px] text-[#94A3B8]">Upcoming</div>
                           </div>
                         </div>
                       )}
 
                       {st.id === "chat" && (
                         <div className="grid gap-1">
-                          <div className="text-xs font-semibold text-[#EBF4FA] truncate">
+                          <div className="text-xs font-semibold text-[#F1F5F9] truncate">
                             {stats.productName}
                           </div>
-                          <div className="text-[11px] text-[#ABC2D5] line-clamp-2 leading-relaxed">
+                          <div className="text-[11px] text-[#94A3B8] line-clamp-2 leading-relaxed">
                             {stats.latestChatLine}
                           </div>
                         </div>
                       )}
 
                       {st.id === "projects" && (
-                        <div className="rounded-[8px] border border-[#38BDF8]/24 bg-[#04080B]/75 px-3 py-2 flex items-center justify-between">
-                          <span className="text-xs text-[#C2D6E6]">
+                        <div className="rounded-[8px] border border-[#1E2936] bg-[#070A0E]/75 px-3 py-2 flex items-center justify-between">
+                          <span className="text-xs text-[#F1F5F9]">
                             Projects
                           </span>
-                          <span className="font-mono-code text-xs font-semibold text-[#7DD3FC]">
+                          <span className="font-mono-code text-xs font-semibold text-[#78D5E3]">
                             {liveData.sessions.length}
                           </span>
                         </div>
@@ -1421,24 +1352,37 @@ function Panorama({
         />
       </div>
 
-      <header data-vr-card="true" className="fixed inset-x-0 top-0 h-[54px] flex items-center gap-2 px-3 z-50 bg-[#06101a]/95 border-b border-white/10 text-slate-100">
-        <button type="button" onClick={onLab} className="flex items-center gap-1 rounded-full bg-cyan-200/10 px-3 py-2 text-sm text-cyan-100 shrink-0 hover:bg-cyan-200/20">
-          <ChevronLeft size={15}/> Lab
+      <header data-vr-card="true" className={labHeader + " items-center gap-2"}>
+        <button type="button" aria-label="Exit VR Lab" onClick={onExit} className={labButton}>
+          <ArrowLeft size={16} /> Exit VR Lab
         </button>
-        {liveData.hasProduct ? <div className="workshop-title min-w-0 flex-1 [&_button[aria-expanded]]:!text-base">
-          {liveData.productPicker}
-        </div> : <span className="text-sm flex-1">360° workshop</span>}
-        {!reading && (inspecting || Boolean(liveData.supplyChain?.components.length)) &&
-          <button type="button" aria-pressed={inspecting} onClick={inspecting ? flyBackToCenter : inspectProduct}
-            className="flex items-center gap-2 rounded-full px-3 py-2 text-sm text-sky-100 hover:bg-white/10 shrink-0">
-            {inspecting ? <RotateCcw size={16}/> : <Box size={16}/>}
-            {inspecting ? "Back to room" : "Inspect"}
-          </button>}
+        {liveData.hasProduct && !inspecting && !focusSheet && (
+          <div className={labTitle + " order-last w-full sm:order-none sm:w-auto sm:max-w-[42vw] sm:ml-3"}>
+            {liveData.productPicker}
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {!reading && (inspecting || Boolean(liveData.supplyChain?.components.length)) && (
+            <button type="button" aria-pressed={inspecting} onClick={inspecting ? flyBackToCenter : inspectProduct}
+              className={labButton + " max-sm:!px-3"}>
+              {inspecting ? <RotateCcw size={16} /> : <Box size={16} />}
+              {inspecting ? "Back to room" : "Inspect"}
+            </button>
+          )}
+          <button type="button" onClick={onLab} className={labButton + " max-sm:!px-3"}>
+            <ChevronLeft size={16} className="text-[#78D5E3]" /> Lab
+          </button>
+        </div>
       </header>
-      {inspecting && <div data-vr-card="true" className="fixed top-[66px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 rounded-xl border border-sky-200/25 bg-[#071523]/95 p-1">
-        {finishes.map(mode=><button key={mode} type="button" aria-pressed={finish===mode} onClick={()=>setFinish(mode)}
-          className="rounded-lg px-3 py-2 text-xs text-sky-100 hover:bg-sky-300/10 aria-pressed:bg-sky-300/20">{mode}</button>)}
-      </div>}
+      {inspecting && (
+        <div data-vr-card="true" className="fixed top-[calc(max(28px,env(safe-area-inset-top))+56px)] left-1/2 -translate-x-1/2 z-40 flex gap-1 rounded-xl border border-[#1E2936] bg-[#090D13]/92 p-1">
+          {finishes.map(mode => (
+            <button key={mode} type="button" aria-pressed={finish === mode} onClick={() => setFinish(mode)} className={labAction}>
+              {mode}
+            </button>
+          ))}
+        </div>
+      )}
       {focusSheet && (
         <div
           data-vr-compass="true"
@@ -1465,7 +1409,7 @@ function Panorama({
               }
             }
           }}
-          className="fixed inset-0 z-[85] [&_.lab-resize]:hidden border border-[#00F59B]/65 bg-[#06121C]/96 backdrop-blur-xl p-3.5 shadow-[0_24px_70px_rgba(0,0,0,0.92)] flex flex-col overflow-hidden fade-slide-in"
+          className={labSheetPadding + " fixed inset-0 z-[85] [&_.lab-resize]:hidden bg-[#070A0E] px-3.5 pb-3.5 flex flex-col overflow-hidden fade-slide-in"}
         >
           {focusSheet === "globe" && (
             <VRGlobeDashboard
@@ -1540,12 +1484,12 @@ function Panorama({
             setStageRailHovered(false);
             setHoveredStageId(null);
           }}
-          className="fixed left-2.5 top-[64px] bottom-[80px] z-[65] flex flex-col justify-center pointer-events-none"
+          className="fixed left-2.5 top-[88px] bottom-[80px] z-[65] flex flex-col justify-center pointer-events-none"
         >
           {stageRailExpanded ? (
             <div className="pointer-events-auto relative flex flex-col max-h-full">
               <div className="flex items-center justify-between pl-2.5 pr-2 pb-1.5 shrink-0">
-                <span className="text-[10px] font-semibold tracking-wide text-[#7DD3FC]/90">
+                <span className="text-[10px] font-semibold tracking-wide text-[#78D5E3]/90">
                   Screens
                 </span>
                 <div className="flex items-center gap-1">
@@ -1562,8 +1506,8 @@ function Panorama({
                     }}
                     className={`h-5 w-5 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors ${
                       stageRailPinned
-                        ? "border-[#00F59B]/55 bg-[#00F59B]/14 text-[#00F59B]"
-                        : "border-[#94C5E8]/22 bg-[#06121C]/88 text-[#ABC2D5] hover:text-[#EBF4FA]"
+                        ? "border-[#78D5E3]/55 bg-[#78D5E3]/14 text-[#78D5E3]"
+                        : "border-[#1E2936] bg-[#090D13]/92 text-[#94A3B8] hover:text-[#F1F5F9]"
                     }`}
                   >
                     {stageRailPinned ? <Pin size={10} /> : <PinOff size={10} />}
@@ -1575,7 +1519,7 @@ function Panorama({
                       setStageRailPinned(false);
                       setStageRailHovered(false);
                     }}
-                    className="h-5 w-5 rounded-[6px] border border-[#94C5E8]/22 bg-[#06121C]/88 text-[#ABC2D5] hover:text-[#EBF4FA] hover:border-[#00F59B]/50 flex items-center justify-center cursor-pointer transition-colors"
+                    className="h-5 w-5 rounded-[6px] border border-[#1E2936] bg-[#090D13]/92 text-[#94A3B8] hover:text-[#F1F5F9] hover:border-[#78D5E3]/50 flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <ChevronLeft size={12} />
                   </button>
@@ -1594,20 +1538,9 @@ function Panorama({
                     st.id === "graph" ||
                     st.id === "multichain" ||
                     (st.id === "projects" && liveData.sessions.length > 1);
-                  const badgeGrad =
-                    st.id === "globe"
-                      ? "from-[#00F59B]/35 to-[#0B4B3A] border-[#00F59B]/65 text-[#00F59B]"
-                      : st.id === "blueprint"
-                      ? "from-[#38BDF8]/35 to-[#0C3554] border-[#38BDF8]/65 text-[#7DD3FC]"
-                      : st.id === "multichain"
-                      ? "from-[#10B981]/35 to-[#083B33] border-[#00F59B]/60 text-[#34D399]"
-                      : st.id === "graph"
-                      ? "from-[#60A5FA]/35 to-[#162C54] border-[#7DD3FC]/65 text-[#BAE6FD]"
-                      : st.id === "analytics"
-                      ? "from-[#F59E0B]/35 to-[#4A2B07] border-[#F59E0B]/65 text-[#FCD34D]"
-                      : st.id === "chat"
-                      ? "from-[#00F59B]/35 to-[#0A3D36] border-[#00F59B]/65 text-[#6EE7B7]"
-                      : "from-[#38BDF8]/32 to-[#132944] border-[#38BDF8]/60 text-[#93C5FD]";
+                  const badgeColor = isFacing || isOpen
+                    ? "bg-[#0E141C] border-[#78D5E3]/50 text-[#78D5E3]"
+                    : "bg-[#090D13] border-[#1E2936] text-[#94A3B8]";
 
                   return (
                     <div
@@ -1630,7 +1563,7 @@ function Panorama({
                                 : "rotateY(22deg) translateX(8px) scale(0.92)",
                               transformOrigin: "left center",
                             }}
-                            className="pointer-events-none absolute left-2.5 top-0 w-[120px] h-[64px] rounded-[10px] border border-[#94C5E8]/16 bg-[#040D16]/70 transition-all duration-200"
+                            className="pointer-events-none absolute left-2.5 top-0 w-[120px] h-[64px] rounded-[10px] border border-[#1E2936] bg-[#070A0E]/70 transition-all duration-200"
                           />
                           <div
                             aria-hidden="true"
@@ -1640,7 +1573,7 @@ function Panorama({
                                 : "rotateY(22deg) translateX(4px) scale(0.96)",
                               transformOrigin: "left center",
                             }}
-                            className="pointer-events-none absolute left-2.5 top-0 w-[120px] h-[64px] rounded-[10px] border border-[#38BDF8]/22 bg-[#05101B]/80 transition-all duration-200"
+                            className="pointer-events-none absolute left-2.5 top-0 w-[120px] h-[64px] rounded-[10px] border border-[#1E2936] bg-[#070A0E]/80 transition-all duration-200"
                           />
                         </>
                       )}
@@ -1659,19 +1592,19 @@ function Panorama({
                         }}
                         className={`relative z-[2] w-[120px] h-[64px] rounded-[10px] border backdrop-blur-xl text-left flex flex-col overflow-hidden cursor-pointer transition-all duration-200 shadow-[0_14px_30px_rgba(0,0,0,0.72)] ${
                           isFacing
-                            ? "border-[#00F59B]/80 bg-[#071824]/95 shadow-[0_12px_28px_rgba(0,245,155,0.22)]"
+                            ? "border-[#78D5E3]/80 bg-[#0E141C]/95"
                             : isOpen
-                            ? "border-[#38BDF8]/60 bg-[#071420]/92"
-                            : "border-[#94C5E8]/26 bg-[#06111B]/86 hover:border-[#00F59B]/65"
+                            ? "border-[#78D5E3]/60 bg-[#0E141C]/92"
+                            : "border-[#1E2936] bg-[#090D13]/92 hover:border-[#78D5E3]/65"
                         }`}
                       >
                         {/* Mini Window Header Bar */}
-                        <div className="px-2 py-1 border-b border-white/10 bg-[#030A11]/85 flex items-center justify-between gap-1 shrink-0">
-                          <span className="text-[11px] font-semibold text-[#EBF4FA] truncate">
+                        <div className="px-2 py-1 border-b border-white/10 bg-[#070A0E]/85 flex items-center justify-between gap-1 shrink-0">
+                          <span className="text-[11px] font-semibold text-[#F1F5F9] truncate">
                             {st.shortLabel}
                           </span>
                           {isOpen && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#00F59B] shrink-0 shadow-[0_0_6px_#00F59B]" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#78D5E3] shrink-0" />
                           )}
                         </div>
 
@@ -1683,14 +1616,14 @@ function Panorama({
                                 <path
                                   d="M10,14 Q44,1 78,12"
                                   fill="none"
-                                  stroke="#00F59B"
+                                  stroke="#78D5E3"
                                   strokeWidth="1.4"
                                   strokeDasharray="3 2"
                                 />
-                                <circle cx="10" cy="14" r="2.3" fill="#38BDF8" />
-                                <circle cx="78" cy="12" r="2.5" fill="#00F59B" />
+                                <circle cx="10" cy="14" r="2.3" fill="#78D5E3" />
+                                <circle cx="78" cy="12" r="2.5" fill="#78D5E3" />
                               </svg>
-                              <div className="pl-4 font-mono-code text-[10px] font-semibold text-[#BAE6FD] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] font-semibold text-[#F1F5F9] truncate">
                                 {stats.stopCount > 0 ? stats.routeLabel : "No route yet"}
                               </div>
                             </>
@@ -1699,11 +1632,11 @@ function Panorama({
                           {st.id === "blueprint" && (
                             <>
                               <div className="flex items-center gap-1">
-                                <span className="h-2 w-6 rounded-[2px] border border-[#38BDF8]/70 bg-[#38BDF8]/20" />
-                                <span className="h-2.5 w-7 rounded-[2px] border border-[#00F59B]/75 bg-[#00F59B]/20" />
-                                <span className="h-2 w-5 rounded-[2px] border border-[#F59E0B]/65 bg-[#F59E0B]/20" />
+                                <span className="h-2 w-6 rounded-[2px] border border-[#78D5E3]/70 bg-[#78D5E3]/20" />
+                                <span className="h-2.5 w-7 rounded-[2px] border border-[#78D5E3]/75 bg-[#78D5E3]/20" />
+                                <span className="h-2 w-5 rounded-[2px] border border-[#94A3B8]/65 bg-[#94A3B8]/20" />
                               </div>
-                              <div className="pl-4 font-mono-code text-[10px] text-[#ABC2D5] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] text-[#94A3B8] truncate">
                                 {liveData.hasProduct
                                   ? `${stats.partCount} parts · ${stats.productName}`
                                   : "No product yet"}
@@ -1714,15 +1647,15 @@ function Panorama({
                           {st.id === "multichain" && (
                             <>
                               <svg viewBox="0 0 88 20" className="w-full h-4 block">
-                                <line x1="16" y1="6" x2="44" y2="10" stroke="#F87171" strokeWidth="1" opacity="0.7" />
-                                <line x1="16" y1="15" x2="44" y2="10" stroke="#F59E0B" strokeWidth="1" opacity="0.7" />
-                                <line x1="44" y1="10" x2="74" y2="10" stroke="#00F59B" strokeWidth="1.2" />
-                                <rect x="6" y="3" width="14" height="5" rx="1.5" fill="#7F1D1D" stroke="#F87171" strokeWidth="0.7" />
-                                <rect x="6" y="12" width="14" height="5" rx="1.5" fill="#78350F" stroke="#F59E0B" strokeWidth="0.7" />
-                                <rect x="36" y="7" width="16" height="6" rx="1.5" fill="#0C3554" stroke="#38BDF8" strokeWidth="0.8" />
-                                <rect x="68" y="7" width="14" height="6" rx="1.5" fill="#064E3B" stroke="#00F59B" strokeWidth="0.8" />
+                                <line x1="16" y1="6" x2="44" y2="10" stroke="#94A3B8" strokeWidth="1" opacity="0.7" />
+                                <line x1="16" y1="15" x2="44" y2="10" stroke="#94A3B8" strokeWidth="1" opacity="0.7" />
+                                <line x1="44" y1="10" x2="74" y2="10" stroke="#78D5E3" strokeWidth="1.2" />
+                                <rect x="6" y="3" width="14" height="5" rx="1.5" fill="#1E2936" stroke="#94A3B8" strokeWidth="0.7" />
+                                <rect x="6" y="12" width="14" height="5" rx="1.5" fill="#1E2936" stroke="#94A3B8" strokeWidth="0.7" />
+                                <rect x="36" y="7" width="16" height="6" rx="1.5" fill="#1E2936" stroke="#78D5E3" strokeWidth="0.8" />
+                                <rect x="68" y="7" width="14" height="6" rx="1.5" fill="#1E2936" stroke="#78D5E3" strokeWidth="0.8" />
                               </svg>
-                              <div className="pl-4 font-mono-code text-[10px] text-[#6EE7B7] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] text-[#78D5E3] truncate">
                                 5-tier chain
                               </div>
                             </>
@@ -1731,14 +1664,14 @@ function Panorama({
                           {st.id === "graph" && (
                             <>
                               <svg viewBox="0 0 88 20" className="w-full h-4 block">
-                                <ellipse cx="44" cy="10" rx="28" ry="7.5" fill="none" stroke="#38BDF8" strokeWidth="0.8" opacity="0.45" />
-                                <ellipse cx="44" cy="10" rx="16" ry="4.5" fill="none" stroke="#00F59B" strokeWidth="0.8" opacity="0.65" />
-                                <circle cx="44" cy="10" r="3" fill="#00F59B" />
-                                <circle cx="19" cy="9" r="1.8" fill="#F87171" />
-                                <circle cx="67" cy="12" r="1.8" fill="#38BDF8" />
-                                <circle cx="54" cy="5" r="1.6" fill="#F59E0B" />
+                                <ellipse cx="44" cy="10" rx="28" ry="7.5" fill="none" stroke="#78D5E3" strokeWidth="0.8" opacity="0.45" />
+                                <ellipse cx="44" cy="10" rx="16" ry="4.5" fill="none" stroke="#78D5E3" strokeWidth="0.8" opacity="0.65" />
+                                <circle cx="44" cy="10" r="3" fill="#78D5E3" />
+                                <circle cx="19" cy="9" r="1.8" fill="#94A3B8" />
+                                <circle cx="67" cy="12" r="1.8" fill="#78D5E3" />
+                                <circle cx="54" cy="5" r="1.6" fill="#94A3B8" />
                               </svg>
-                              <div className="pl-4 font-mono-code text-[10px] text-[#BAE6FD] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] text-[#F1F5F9] truncate">
                                 {stats.nodeCount} nodes
                               </div>
                             </>
@@ -1747,13 +1680,13 @@ function Panorama({
                           {st.id === "analytics" && (
                             <>
                               <div className="flex items-end gap-1 h-4 pl-4">
-                                <span className="w-2.5 h-2 rounded-t bg-[#38BDF8]/75" />
-                                <span className="w-2.5 h-3.5 rounded-t bg-[#00F59B]/85" />
-                                <span className="w-2.5 h-2.5 rounded-t bg-[#F59E0B]/80" />
-                                <span className="w-2.5 h-4 rounded-t bg-[#F87171]/80" />
-                                <span className="w-2.5 h-3 rounded-t bg-[#38BDF8]/75" />
+                                <span className="w-2.5 h-2 rounded-t bg-[#78D5E3]/75" />
+                                <span className="w-2.5 h-3.5 rounded-t bg-[#78D5E3]/85" />
+                                <span className="w-2.5 h-2.5 rounded-t bg-[#94A3B8]/80" />
+                                <span className="w-2.5 h-4 rounded-t bg-[#94A3B8]/80" />
+                                <span className="w-2.5 h-3 rounded-t bg-[#78D5E3]/75" />
                               </div>
-                              <div className="pl-4 font-mono-code text-[10px] text-[#FCD34D] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] text-[#F1F5F9] truncate">
                                 {stats.activeRules} rules · {stats.liveRecalls} alerts
                               </div>
                             </>
@@ -1762,10 +1695,10 @@ function Panorama({
                           {st.id === "chat" && (
                             <>
                               <div className="grid gap-1">
-                                <div className="h-1.5 w-14 rounded-full bg-[#00F59B]/40 ml-auto" />
-                                <div className="h-1.5 w-14 rounded-full bg-[#94C5E8]/35 ml-4" />
+                                <div className="h-1.5 w-14 rounded-full bg-[#78D5E3]/40 ml-auto" />
+                                <div className="h-1.5 w-14 rounded-full bg-[#94A3B8]/35 ml-4" />
                               </div>
-                              <div className="pl-4 text-[10px] font-medium text-[#C2D6E6] truncate">
+                              <div className="pl-4 text-[10px] font-medium text-[#F1F5F9] truncate">
                                 {stats.productName}
                               </div>
                             </>
@@ -1774,10 +1707,10 @@ function Panorama({
                           {st.id === "projects" && (
                             <>
                               <div className="grid gap-1 pl-4">
-                                <div className="h-1.5 w-16 rounded bg-[#38BDF8]/35" />
-                                <div className="h-1.5 w-12 rounded bg-[#94C5E8]/28" />
+                                <div className="h-1.5 w-16 rounded bg-[#78D5E3]/35" />
+                                <div className="h-1.5 w-12 rounded bg-[#94A3B8]/28" />
                               </div>
-                              <div className="pl-4 font-mono-code text-[10px] text-[#93C5FD] truncate">
+                              <div className="pl-4 font-mono-code text-[10px] text-[#F1F5F9] truncate">
                                 {liveData.sessions.length} saved
                               </div>
                             </>
@@ -1787,7 +1720,7 @@ function Panorama({
 
                       {/* Overlapping Bottom-Left App Icon Badge (macOS Stage Manager Style) */}
                       <div
-                        className={`pointer-events-none absolute left-0.5 bottom-0 z-10 h-6 w-6 rounded-[7px] border bg-gradient-to-br backdrop-blur-md shadow-[0_6px_14px_rgba(0,0,0,0.8)] flex items-center justify-center transition-transform duration-200 ${badgeGrad} ${
+                        className={`pointer-events-none absolute left-0.5 bottom-0 z-10 h-6 w-6 rounded-[7px] border shadow-md flex items-center justify-center transition-transform duration-200 ${badgeColor} ${
                           isHovered || isFacing ? "scale-110" : ""
                         }`}
                       >
@@ -1809,7 +1742,7 @@ function Panorama({
                             e.stopPropagation();
                             collapseStation(st.id);
                           }}
-                          className="opacity-0 group-hover:opacity-100 absolute right-0 -top-1 z-20 h-4 w-4 rounded-full border border-[#F87171]/60 bg-[#2B0C10]/95 text-[#FECACA] hover:bg-[#7F1D1D] flex items-center justify-center cursor-pointer transition-opacity shadow-md"
+                          className="opacity-0 group-hover:opacity-100 absolute right-0 -top-1 z-20 h-4 w-4 rounded-full border border-[#1E2936] bg-[#090D13] text-[#F1F5F9] hover:text-[#78D5E3] flex items-center justify-center cursor-pointer transition-opacity shadow-md"
                         >
                           <X size={9} />
                         </button>
@@ -1830,7 +1763,7 @@ function Panorama({
                       behavior: reducedMotion ? "instant" : "smooth",
                     });
                   }}
-                  className="mx-auto mt-0.5 px-2 py-0.5 rounded-full border border-[#38BDF8]/35 bg-[#06121C]/92 text-[9px] font-semibold text-[#7DD3FC] inline-flex items-center gap-0.5 cursor-pointer hover:border-[#00F59B] shadow-md"
+                  className="mx-auto mt-0.5 px-2 py-0.5 rounded-full border border-[#78D5E3]/35 bg-[#090D13]/92 text-[9px] font-semibold text-[#78D5E3] inline-flex items-center gap-0.5 cursor-pointer hover:border-[#78D5E3] shadow-md"
                 >
                   <ChevronDown size={10} />
                   <span>More</span>
@@ -1843,7 +1776,7 @@ function Panorama({
               title="Show station previews"
               aria-label="Show screen switcher"
               onClick={() => setStageRailPinned(true)}
-              className="pointer-events-auto rounded-xl p-2.5 border border-white/15 bg-[#0B1A2A]/85 backdrop-blur-xl text-sky-200 hover:bg-sky-950 cursor-pointer"
+              className="pointer-events-auto rounded-xl p-2.5 border border-[#1E2936] bg-[#090D13]/92 backdrop-blur-xl text-[#78D5E3] hover:bg-[#1E2936] cursor-pointer"
             >
               <Layers size={18} />
             </button>
@@ -1851,168 +1784,45 @@ function Panorama({
         </aside>
       )}
 
-      {/* Persistent station dock and contextual room tools */}
       <div
         data-vr-compass="true"
-        className="vr-tool-dock vr-station-dock fixed left-1/2 -translate-x-1/2 z-[72] w-max max-w-[96vw] rounded-[20px] border border-[#BAE6FD]/25 bg-[#081625]/90 backdrop-blur-xl p-2 flex items-center gap-1 sm:gap-2 shadow-[0_14px_42px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)]"
+        className="vr-tool-dock fixed left-1/2 -translate-x-1/2 z-[72] flex flex-col items-center gap-3"
       >
-        <div className="hidden sm:inline-flex items-center gap-1 pr-1.5 border-r border-[#94C5E8]/20 shrink-0">
-          <Compass size={13} className="text-[#00F59B]" />
-          <span
-            ref={headingElRef}
-            className="font-mono-code text-xs font-semibold text-[#EBF4FA] w-8 text-center"
-          >
-            0°
-          </span>
-          <span
-            ref={depthElRef}
-            className="font-mono-code text-xs text-[#7DD3FC] hidden lg:inline w-9 text-right"
-          >
-            0.0m
-          </span>
-        </div>
-
-        {screen.width < 1100 ? (
-          <div className="relative flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              aria-label="Previous screen"
-              onClick={() => {
-                const idx = STATIONS.findIndex((s) => s.id === facingStation);
-                const prev = STATIONS[(idx - 1 + STATIONS.length) % STATIONS.length];
-                setStationMenuOpen(false);
-                focusAndOpenStation(prev.id, true);
-              }}
-              className="h-10 w-9 rounded-xl border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#ABC2D5] hover:text-[#00F59B] flex items-center justify-center cursor-pointer"
-            >
-              <ChevronLeft size={15} />
-            </button>
-
-            <button
-              type="button"
-              aria-label="Choose screen"
-              aria-expanded={stationMenuOpen}
-              onClick={() => {
-                setStationMenuOpen((v) => !v);
-                setToolsMenuOpen(false);
-              }}
-              className="h-10 px-2.5 rounded-xl border border-[#00F59B]/55 bg-[#00F59B]/16 text-[#00F59B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <span>
-                {STATIONS.find((s) => s.id === facingStation)?.shortLabel ?? "Globe"}
-              </span>
-              <ChevronDown size={11} />
-            </button>
-
-            <button
-              type="button"
-              aria-label="Next screen"
-              onClick={() => {
-                const idx = STATIONS.findIndex((s) => s.id === facingStation);
-                const next = STATIONS[(idx + 1) % STATIONS.length];
-                setStationMenuOpen(false);
-                focusAndOpenStation(next.id, true);
-              }}
-              className="h-10 w-9 rounded-xl border border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#ABC2D5] hover:text-[#00F59B] flex items-center justify-center cursor-pointer"
-            >
-              <ChevronRight size={15} />
-            </button>
-
-            {stationMenuOpen && (
-              <div className="absolute bottom-12 max-h-[68vh] overflow-y-auto left-1/2 -translate-x-1/2 z-[72] w-48 rounded-[10px] border border-[#94C5E8]/28 bg-[#061018]/98 backdrop-blur-xl p-1.5 grid gap-1 shadow-[0_18px_48px_rgba(0,0,0,0.92)] fade-slide-in">
-                {STATIONS.map((st) => {
-                  const open =
-                    expandedStations.has(st.id) || focusSheet === st.id;
-                  const active = facingStation === st.id;
-                  return (
-                    <div
-                      key={st.id}
-                      className={`rounded-xl flex items-center justify-between gap-1 ${
-                        active
-                          ? "bg-[#00F59B]/16 text-[#00F59B]"
-                          : "text-[#EBF4FA] hover:bg-[#0D1924]"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStationMenuOpen(false);
-                          focusAndOpenStation(st.id, true);
-                        }}
-                        className="flex-1 px-2.5 py-2.5 text-left text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-                      >
-                        {st.id === "globe" && <Globe size={15} />}
-                        {st.id === "blueprint" && <Box size={15} />}
-                        {st.id === "multichain" && <GitBranch size={15} />}
-                        {st.id === "graph" && <Network size={15} />}
-                        {st.id === "analytics" && <Activity size={15} />}
-                        {st.id === "chat" && <MessageSquare size={15} />}
-                        {st.id === "projects" && <FolderOpen size={15} />}
-                        <span className="truncate">{st.shortLabel}</span>
-                      </button>
-                      {open && (
-                        <button
-                          type="button"
-                          aria-label={`Close ${st.shortLabel}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            collapseStation(st.id);
-                          }}
-                          className="pr-2 pl-1 py-2.5 text-[#ABC2D5] hover:text-[#FECACA] cursor-pointer"
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+        {menu === "stations" && (
+          <div className={labDrawer + " grid-cols-2"}>
+            <div className="col-span-2 flex items-center justify-between border-b border-[#1E2936] pb-1">
+              <button type="button" className={labAction} aria-label="Previous screen" onClick={() => stepStation(-1)}>
+                <ChevronLeft size={17} />
+              </button>
+              <div className="flex items-center gap-2 font-mono-code text-xs">
+                <Compass size={15} className="text-[#78D5E3]" />
+                <span ref={headingElRef} className="w-8 text-right">0°</span>
+                <span ref={depthElRef} className="w-10 text-right text-[#94A3B8]">0.0m</span>
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+              <button type="button" className={labAction} aria-label="Next screen" onClick={() => stepStation(1)}>
+                <ChevronRight size={17} />
+              </button>
+            </div>
             {STATIONS.map((st) => {
               const Icon = STATION_ICONS[st.id];
               const open = expandedStations.has(st.id);
-              const active = facingStation === st.id;
+              const facing = facingStation === st.id;
               return (
-                <div
-                  key={st.id}
-                  className={`rounded-xl text-xs font-medium whitespace-nowrap transition-colors inline-flex items-center shrink-0 ${
-                    active
-                      ? "bg-[#BAE6FD]/15 text-[#E0F2FE] border border-[#BAE6FD]/25"
-                      : open
-                      ? "bg-[#38BDF8]/12 text-[#BAE6FD] border border-[#38BDF8]/35"
-                      : "text-[#ABC2D5] hover:text-[#EBF4FA] border border-transparent"
-                  }`}
-                >
+                <div key={st.id} className={`flex items-center rounded-lg ${facing ? "bg-[#78D5E3]/10" : ""}`}>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (open && active) {
-                        collapseStation(st.id);
-                      } else {
-                        focusAndOpenStation(st.id, true);
-                      }
-                    }}
-                    aria-current={active ? "location" : undefined}
+                    className={labAction + " flex-1"}
+                    aria-current={facing ? "location" : undefined}
                     aria-expanded={open}
-                    className="px-2 xl:px-3 h-10 inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => open && facing ? collapseStation(st.id) : focusAndOpenStation(st.id)}
                   >
-                    <Icon size={16} className={open ? "text-emerald-300" : active ? "text-sky-200" : ""} />
-                    <span>{st.shortLabel}</span>
+                    <Icon size={16} className={open ? "text-[#78D5E3]" : ""} />
+                    {st.shortLabel}
                   </button>
                   {open && (
-                    <button
-                      type="button"
-                      aria-label={`Close ${st.shortLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        collapseStation(st.id);
-                      }}
-                      className="pr-2 pl-1 py-2.5 text-[#ABC2D5] hover:text-[#FECACA] cursor-pointer inline-flex items-center"
-                    >
-                      <X size={10} />
+                    <button type="button" aria-label={`Close ${st.shortLabel}`}
+                      onClick={() => collapseStation(st.id)} className={labAction}>
+                      <X size={14} />
                     </button>
                   )}
                 </div>
@@ -2020,114 +1830,33 @@ function Panorama({
             })}
           </div>
         )}
-
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            aria-label="Room tools"
-            aria-expanded={toolsMenuOpen}
-            onClick={() => {
-              setStationMenuOpen(false);
-              setToolsMenuOpen((v) => !v);
-            }}
-            className={`h-10 px-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-              toolsMenuOpen
-                ? "border-[#00F59B]/60 bg-[#00F59B]/16 text-[#00F59B]"
-                : "border-[#94C5E8]/22 bg-[#0D1924]/80 text-[#7DD3FC] hover:border-[#00F59B]/50"
-            }`}
-          >
-            <MoreHorizontal size={15} />
-            <span className="hidden sm:inline">Tools</span>
-          </button>
-          {toolsMenuOpen && (
-            <div className="absolute bottom-12 max-h-[68vh] overflow-y-auto right-0 z-[72] w-52 rounded-[10px] border border-[#94C5E8]/26 bg-[#061018]/98 backdrop-blur-xl p-1.5 grid gap-1 shadow-[0_18px_48px_rgba(0,0,0,0.92)] fade-slide-in">
-              <button
-                type="button"
-                onClick={() => {
-                  focusAndOpenStation("graph");
-                  setToolsMenuOpen(false);
-                }}
-                className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#7DD3FC] hover:bg-[#0D1924] flex items-center gap-2 cursor-pointer"
-              >
-                <Layers size={15} />
-                <span>Compare origins</span>
+        {menu === "tools" && (
+          <div className={labDrawer + " grid-cols-2"}>
+            <button type="button" className={labAction} onClick={() => focusAndOpenStation("graph")}>
+              <Layers size={16} /> Compare origins
+            </button>
+            <button type="button" className={labAction} onClick={() => { toggleOverviewZoom(); setMenu(null); }}>
+              {zoomedIn ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              {zoomedIn ? "Wide view" : "Zoom in"}
+            </button>
+            {hasCustomLayout && (
+              <button type="button" className={labAction} onClick={() => { setStationOffsets({}); setMenu(null); }}>
+                <RotateCcw size={16} /> Reset moved panels
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  toggleOverviewZoom();
-                  setToolsMenuOpen(false);
-                }}
-                className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#EBF4FA] hover:bg-[#0D1924] flex items-center gap-2 cursor-pointer"
-              >
-                {zoomedIn ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                <span>{zoomedIn ? "Wide view" : "Zoom in"}</span>
+            )}
+            {traveledAway && (
+              <button type="button" className={labAction} onClick={() => { flyBackToCenter(); setMenu(null); }}>
+                <Navigation size={16} /> Center room
               </button>
-              {hasCustomLayout && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStationOffsets({});
-                    setToolsMenuOpen(false);
-                  }}
-                  className="px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-sky-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw size={14} /> Reset moved panels
-                </button>
-              )}
-              {traveledAway && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    flyBackToCenter();
-                    setToolsMenuOpen(false);
-                  }}
-                  className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#BAE6FD] hover:bg-[#0D1924] flex items-center gap-2 cursor-pointer"
-                >
-                  <Navigation size={15} />
-                  <span>Center room</span>
-                </button>
-              )}
-              {onToggleGyro && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleGyro();
-                    setToolsMenuOpen(false);
-                  }}
-                  aria-pressed={gyroEnabled}
-                  className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#78D5E3] hover:bg-[#0D1924] flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Orbit size={15} />
-                    <span>Motion Sensor</span>
-                  </span>
-                  <span className="font-mono-code text-[10px]">
-                    {gyroEnabled ? "ON" : "OFF"}
-                  </span>
-                </button>
-              )}
-              {(expandedStations.size > 0 || focusSheet) && (
-                <button
-                  type="button"
-                  onClick={() => collapseAllStations()}
-                  className="px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold text-[#FECACA] hover:bg-[#3F1215]/70 flex items-center gap-2 cursor-pointer"
-                >
-                  <X size={15} />
-                  <span>Close all</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={onExit}
-          aria-label="Exit VR"
-          className="px-2.5 h-10 rounded-xl border border-[#1E2936] bg-[#0E141C]/90 text-[#F1F5F9] hover:border-[#78D5E3]/55 text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
-        >
-          Exit VR Lab
-        </button>
+            )}
+            {reading && (
+              <button type="button" className={labAction} onClick={collapseAllStations}>
+                <X size={16} /> Close all
+              </button>
+            )}
+          </div>
+        )}
+        <LabDock {...{ menu, setMenu, gyroEnabled, onToggleGyro }} />
       </div>
     </div>
   );

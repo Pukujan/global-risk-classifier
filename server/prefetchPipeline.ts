@@ -1267,19 +1267,20 @@ export async function syncCorridorPulse(observations?: Observation[]): Promise<{
   // Secondary media signal via GDELT 2.0 90-day timelinevol with circuit-breaker
   const nowIso = new Date().toISOString();
   const lanes: Array<{ corridorId: CorridorId; query: string }> = [
-    { corridorId: "red_sea_suez", query: "Red Sea shipping" },
+    { corridorId: "red_sea_suez", query: "Red Sea Suez shipping" },
     { corridorId: "taiwan_strait", query: "Taiwan Strait shipping" },
-    { corridorId: "red_sea_suez" as CorridorId, query: "Red Sea Suez shipping" },
-    { corridorId: "taiwan_strait" as CorridorId, query: "Taiwan Strait shipping" },
-    { corridorId: "panama_canal" as CorridorId, query: "Panama Canal shipping" },
-    { corridorId: "strait_of_hormuz" as CorridorId, query: "Strait of Hormuz shipping" },
-    { corridorId: "bab_el_mandeb" as CorridorId, query: "Bab el-Mandeb Red Sea shipping" },
-    { corridorId: "strait_of_malacca" as CorridorId, query: "Strait of Malacca shipping" },
+    { corridorId: "panama_canal", query: "Panama Canal shipping" },
+    { corridorId: "strait_of_hormuz", query: "Strait of Hormuz shipping" },
+    { corridorId: "bab_el_mandeb", query: "Bab el-Mandeb Red Sea shipping" },
+    { corridorId: "strait_of_malacca", query: "Strait of Malacca shipping" },
   ];
   const dailyGdeltBatch: SilverGeopoliticalEvent[] = [];
   for (const lane of lanes) {
     try {
       const gdeltRes = await fetchGdeltCorridorTimeline(lane.corridorId, lane.query);
+      if (gdeltRes.ok && gdeltRes.timelineVol.length > 0) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
       if (!gdeltRes.ok || gdeltRes.timelineVol.length === 0) continue;
 
       const toneByDay = new Map<string, number>();

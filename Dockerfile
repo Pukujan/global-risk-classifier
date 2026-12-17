@@ -14,6 +14,7 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/ontology ./ontology
 COPY --from=build --chown=node:node /app/public ./public
+COPY --from=build --chown=node:node /app/docs/BENCHMARK_REPORT.md ./docs/BENCHMARK_REPORT.md
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
