@@ -11,7 +11,11 @@ import {
   detectNavigationIntent,
   extractDirectivesAndChoices,
 } from "../server/tanstackAiStream.js";
-import { filterLocationMetricsForResearch } from "../src/lib/analyticsPivot.js";
+import {
+  filterAnalyticsForResearch,
+  filterLocationMetricsForResearch,
+} from "../src/lib/analyticsPivot.js";
+import type { ComplianceAnalyticsData } from "../src/components/AnalyticsDropdown.js";
 import type { ProductSpec, RouteStop } from "../server/types.js";
 
 describe("Structured AI actions, 5-role stops, anti-hijack & location drawer filtering", () => {
@@ -229,5 +233,76 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     expect(walk[1].headline).toContain("Operate in New Jersey");
     expect(walk[1].spokenScript).not.toMatch(/selling to buyers/i);
     expect(walk[1].highlights && walk[1].highlights.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("excludes Ororo heated apparel and CPSC micromobility proposals from Intelligence Hub alerts on industrial machinery", () => {
+    const raw: ComplianceAnalyticsData = {
+      totals: { activeRules: 1, incidents: 1, upcoming: 2, reviewedMarkets: 1 },
+      byRegion: [],
+      byCategory: [],
+      activeRulesList: [
+        {
+          id: "r1",
+          code: "CPSC-EBIKE",
+          title: "CPSC E-bike Micromobility Rule",
+          jurisdictionId: "us",
+          jurisdictionName: "United States",
+          region: "Americas",
+          effectiveDate: "2026-01-01",
+          productTypes: ["ebike"],
+          sourceTitle: "CPSC",
+          sourceUrl: "https://example.com/r1",
+        },
+      ],
+      incidents: [
+        {
+          id: "i1",
+          title: "Ororo Heated Apparel Lithium Battery Recall",
+          jurisdictionName: "United States",
+          date: "2026-02-01",
+          summary: "Consumer heated vest battery pack recall",
+          sourceTitle: "CPSC",
+          sourceUrl: "https://example.com/i1",
+        },
+      ],
+      futureOutlook: [
+        {
+          id: "u1",
+          title: "Safety Standard for Lithium-Ion Batteries Used in Micromobility Products",
+          jurisdictionName: "United States",
+          timeline: "2026-06-24",
+          impact: "CPSC proposed micromobility battery rule",
+          sourceTitle: "Federal Register",
+          sourceUrl: "https://example.com/u1",
+        },
+        {
+          id: "u2",
+          title: "NJDEP Industrial Plastics Extrusion Air Permit Update",
+          jurisdictionName: "New Jersey",
+          timeline: "2026-09-01",
+          impact: "Industrial recycling machinery air permitting guidance",
+          sourceTitle: "NJDEP",
+          sourceUrl: "https://example.com/u2",
+        },
+      ],
+    };
+
+    const recycling: ProductSpec[] = [
+      { id: "prod-shredder", name: "Plastic Shredder Unit", type: "custom" },
+    ];
+    const filtered = filterAnalyticsForResearch(raw, {
+      products: recycling,
+      routeStops: [
+        { id: "cn", role: "origin" },
+        { id: "nj", role: "use" },
+      ],
+      scope: "active",
+    });
+
+    expect(filtered?.activeRulesList).toHaveLength(0);
+    expect(filtered?.incidents).toHaveLength(0);
+    expect(filtered?.futureOutlook.map((f) => f.title)).toEqual([
+      "NJDEP Industrial Plastics Extrusion Air Permit Update",
+    ]);
   });
 });
