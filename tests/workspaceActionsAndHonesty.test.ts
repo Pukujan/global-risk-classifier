@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createActor } from "xstate";
 import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
@@ -15,6 +16,7 @@ import {
   filterAnalyticsForResearch,
   filterLocationMetricsForResearch,
 } from "../src/lib/analyticsPivot.js";
+import { appMachine } from "../src/state/appMachine.js";
 import type { ComplianceAnalyticsData } from "../src/components/AnalyticsDropdown.js";
 import type { ProductSpec, RouteStop } from "../server/types.js";
 
@@ -304,5 +306,42 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     expect(filtered?.futureOutlook.map((f) => f.title)).toEqual([
       "NJDEP Industrial Plastics Extrusion Air Permit Update",
     ]);
+  });
+
+  it("compares alternative routes temporarily on Globe without overwriting active stops until adopted", () => {
+    const actor = createActor(appMachine).start();
+    const initialStops: RouteStop[] = [
+      { id: "cn", role: "origin" },
+      { id: "nj", role: "use" },
+    ];
+    actor.send({
+      type: "SET_PRODUCTS",
+      products: [{ id: "prod-shredder", name: "Solar Plastic Recycler", type: "custom" }],
+    });
+    actor.send({ type: "ADOPT_ROUTE", stops: initialStops });
+    actor.send({ type: "SWITCH_WORKSPACE", workspace: "blueprint" });
+
+    const candidateStops: RouteStop[] = [
+      { id: "vn", role: "origin" },
+      { id: "sg", role: "sell" },
+    ];
+
+    actor.send({ type: "SET_PREVIEW_ROUTE", stops: candidateStops });
+    let ctx = actor.getSnapshot().context;
+    expect(ctx.routeStops).toEqual(initialStops);
+    expect(ctx.previewStops).toEqual(candidateStops);
+    expect(ctx.workspace).toBe("globe");
+
+    actor.send({ type: "SET_PREVIEW_ROUTE", stops: null });
+    ctx = actor.getSnapshot().context;
+    expect(ctx.routeStops).toEqual(initialStops);
+    expect(ctx.previewStops).toBeNull();
+
+    actor.send({ type: "SET_PREVIEW_ROUTE", stops: candidateStops });
+    actor.send({ type: "ADOPT_ROUTE", stops: candidateStops });
+    ctx = actor.getSnapshot().context;
+    expect(ctx.routeStops).toEqual(candidateStops);
+    expect(ctx.previewStops).toBeNull();
+    actor.stop();
   });
 });
