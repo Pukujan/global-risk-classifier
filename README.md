@@ -79,6 +79,14 @@ Every change to the repository is checked automatically by our quality workflow:
 
 ---
 
+## Governance, Scoped Keys & Container Deployment
+
+- **Live ACS Governance (`AGENTS.md`):** This repository is governed through the shared ACS server (`https://acs.design-bakery.com/mcp`) and protected on `main` by the `ACS Governance Gate` ruleset. Every pull request requires a completed Plain PR Card (naming author, model, and tool), linked OIO issue (`Closes #N` / `Refs #N`), passing `Guardrails, Types, Build & Tests`, `ACS PR check`, and strict `review`.
+- **Automatic Before & After Visuals:** `PR visuals capture` builds and launches the static preview in Playwright Chromium (`scripts/capture-pr-visuals.mjs`), and `PR visuals publish` commits screenshots to `pr-assets` and posts side-by-side comparisons on the pull request.
+- **VPS Deployment:** `Dockerfile`, `deploy/docker-compose.vps.yml` (attached directly to the `study-os_edge` network), and `deploy/vps/autodeploy.sh` run the containerized web app behind `/healthz`.
+
+---
+
 ## Additional Guides
 
 - [Running Checks & Hosting on Your Private Server (VPS)](docs/VPS_RUNNER.md)
