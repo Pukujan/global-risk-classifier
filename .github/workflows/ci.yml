@@ -42,7 +42,6 @@ jobs:
         run: npm run test:ci
 
       - name: Run live OctoDB & Vault integration tests (when secrets are set)
-        if: ${{ secrets.OCTODB_API_KEY != '' }}
         env:
           OCTODB_API_KEY: ${{ secrets.OCTODB_API_KEY }}
           OCTODB_BASE_URL: ${{ secrets.OCTODB_BASE_URL }}
@@ -50,4 +49,9 @@ jobs:
           OCTODB_VAULT_GRANT_TOKEN: ${{ secrets.OCTODB_VAULT_GRANT_TOKEN }}
           OCTODB_VAULT_ITEM_MISTRAL: ${{ secrets.OCTODB_VAULT_ITEM_MISTRAL }}
           OCTODB_VAULT_ITEM_INFERHUB: ${{ secrets.OCTODB_VAULT_ITEM_INFERHUB }}
-        run: npm test
+        run: |
+          if [ -z "${OCTODB_API_KEY:-}" ]; then
+            echo "Skipping live OctoDB integration tests (no OCTODB_API_KEY secret configured)."
+            exit 0
+          fi
+          npm test

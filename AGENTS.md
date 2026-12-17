@@ -46,3 +46,15 @@ Run before every merge or push:
 <!-- oio:issue-log-guidance:start -->
 Before filing an observational or operational issue log, read `.oio/ontology/ISSUE_LOG_ONTOLOGY.md`, `.oio/ontology/project.json`, and `.oio/ontology/AGENT_GUIDE.md`. Confirm the exact destination and filing action are authorized. On OIO, ACS, CGM, and PCM, do not submit an issue or write files without explicit human direction for that destination and action. A proposal can remain a local draft until directed. Never treat adoption as permission to write to an adopter or sibling repository.
 <!-- oio:issue-log-guidance:end -->
+
+<!-- acs:live-governance:start -->
+## Live ACS Server Governance (All Agents & Harnesses)
+
+This repository is governed through the shared **Agent Coordination System (ACS)** server (`https://acs.design-bakery.com/mcp`). Before starting any implementation, opening a pull request, or accessing project Octo collections:
+
+1. **Fetch live governance & your group scope:** Call `stack_get_governance_and_scope` on the ACS server (`repo` = `Pukujan/global-risk-classifier`) to confirm your active role, saved team group, allowed collections/actions, and current delivery rules.
+2. **Use group-scoped Octo access via ACS:** When an Octo project binding is active in ACS, use `stack_octo_request` rather than reading raw workspace keys from local files. Your permissions follow your team group live.
+3. **Every change flows through an owning GitHub issue + rich pull request:**
+   - Start from or open an issue describing the goal or problem, link child issues natively when splitting work, and never push directly to the default branch.
+   - Open every pull request using `.github/pull_request_template.md`: open with a plain-English problem sentence above the table, fill all seven card rows (naming model and tool in **Written by**), include **Before and after** screenshots or tables whenever screen or user-facing files change, include a `verification-receipt` block when CI checks run, and close or reference the owning issue (`Closes #N` or `Refs #N`).
+<!-- acs:live-governance:end -->
