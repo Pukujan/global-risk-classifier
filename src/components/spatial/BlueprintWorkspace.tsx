@@ -17,8 +17,6 @@ import {
 } from "./hubCatalog.js";
 import {
   Disclosure,
-  MeterBar,
-  MetricGauge,
   SpatialPanelHost,
   type PanelPlacement,
 } from "./Instruments.js";
@@ -58,19 +56,19 @@ const stageScales = (["left", "right"] as const).map((side) => (
 function TariffBadges({ comp }: { comp: ComponentOriginItem }) {
   if (!comp.hs6Code && !comp.primaryTariffSource) return null;
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-1 text-[10px] font-semibold leading-4">
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] font-medium leading-4">
       {comp.hs6Code && (
-        <span className="rounded-full border border-[#38BDF8]/30 bg-[#081522] px-1.5 tabular-nums text-[#BAE6FD]">
+        <span className="rounded-[5px] border border-[#1E2936] bg-[#0E141C] px-1.5 py-0.5 font-mono-code tabular-nums text-[#78D5E3]">
           HS {comp.hs6Code}
         </span>
       )}
       {comp.primaryTariffSource === "verified_official" && (
-        <span className="rounded-full border border-[#00F59B]/35 bg-[#00F59B]/10 px-1.5 text-[#00F59B]">
+        <span className="rounded-[5px] border border-[#1E2936] bg-[#0E141C] px-1.5 py-0.5 text-[#F1F5F9]">
           Verified Official
         </span>
       )}
       {comp.primaryTariffSource === "inferred_estimate" && (
-        <span className="rounded-full border border-[#94C5E8]/25 bg-[#0D1924] px-1.5 text-[#FDE68A]">
+        <span className="rounded-[5px] border border-[#1E2936] bg-[#0E141C] px-1.5 py-0.5 text-[#94A3B8]">
           Est. Rate
         </span>
       )}
@@ -1021,14 +1019,14 @@ export function BlueprintWorkspace({
           }}
           onClose={() => setInspectorOpen(false)}
         >
-          <div className="px-3.5 py-2 border-b border-[#94C5E8]/15 flex items-center gap-1.5 shrink-0">
+          <div className="px-3.5 py-2 border-b border-[#1E2936] bg-[#090D13] flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setInspectorTab("parts")}
               className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                 inspectorTab === "parts"
-                  ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  ? "bg-[#78D5E3]/12 text-[#78D5E3] border border-[#78D5E3]/45"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent"
               }`}
             >
               <Layers size={13} />
@@ -1039,8 +1037,8 @@ export function BlueprintWorkspace({
               onClick={() => setInspectorTab("assembly")}
               className={`flex-1 h-8 rounded-[7px] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                 inspectorTab === "assembly"
-                  ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
+                  ? "bg-[#78D5E3]/12 text-[#78D5E3] border border-[#78D5E3]/45"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent"
               }`}
             >
               <Wrench size={13} />
@@ -1051,7 +1049,7 @@ export function BlueprintWorkspace({
           {inspectorTab === "parts" ? (
             <div className="flex-1 overflow-y-auto p-3.5">
               <div className="spatial-focus-inner grid gap-3.5 content-start">
-              {/* Compact Part Switcher Pills */}
+              {/* Calm Single-Line Part Switcher Pills */}
               <div className="flex flex-wrap gap-1.5">
                 {components.map((comp) => {
                   const isSel = activeComp?.id === comp.id;
@@ -1061,14 +1059,16 @@ export function BlueprintWorkspace({
                       type="button"
                       onClick={() => setSelectedId(comp.id)}
                       aria-pressed={isSel}
-                      className={`flex min-w-0 max-w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5 rounded-[7px] border text-left text-[11px] font-semibold cursor-pointer transition-colors ${
+                      className={`flex min-w-0 max-w-full items-center gap-2 px-2.5 py-1.5 rounded-[7px] border text-left text-[11px] font-medium cursor-pointer transition-colors ${
                         isSel
-                          ? "border-[#00F59B]/60 bg-[#00F59B]/14 text-[#00F59B]"
-                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 text-[#BDD0E0] hover:border-[#38BDF8]/45"
+                          ? "border-[#78D5E3]/55 bg-[#78D5E3]/10 text-[#F1F5F9]"
+                          : "border-[#1E2936] bg-[#0E141C] text-[#94A3B8] hover:border-[#78D5E3]/35 hover:text-[#F1F5F9]"
                       }`}
                     >
-                      <span className="[overflow-wrap:anywhere]">{comp.component}</span>
-                      <TariffBadges comp={comp} />
+                      <span className="truncate">{comp.component}</span>
+                      <span className="font-mono-code text-[10px] text-[#78D5E3] shrink-0">
+                        {comp.primaryOriginId.toUpperCase()}
+                      </span>
                     </button>
                   );
                 })}
@@ -1076,50 +1076,57 @@ export function BlueprintWorkspace({
 
               {activeComp && (
                 <>
-                  <div className="flex items-start justify-around gap-2 pt-1">
-                    <MetricGauge
-                      value={riskPct}
-                      max={100}
-                      displayValue={`${riskPct}%`}
-                      label="Material risk"
-                      tone={
-                        riskPct > 50 ? "danger" : riskPct > 25 ? "warn" : "accent"
-                      }
-                      size={84}
-                    />
-                    <MetricGauge
-                      value={tariffPct ?? 0}
-                      max={35}
-                      displayValue={activeOverride ? estimate(tariffPct, "%") : activeHubMode === "alternate" ? alternateRate : primaryRate}
-                      label="Tariff rate"
-                      tone={tariffPct == null ? "cyan" : tariffPct >= 20 ? "warn" : "accent"}
-                      size={84}
-                    />
-                    <MetricGauge
-                      value={activeComp.rawMaterials.length}
-                      max={6}
-                      displayValue={`${activeComp.rawMaterials.length}`}
-                      label="Raw inputs"
-                      tone="cyan"
-                      size={84}
-                    />
+                  {/* Compact Hairline 3-Metric Strip */}
+                  <div className="grid grid-cols-3 divide-x divide-[#1E2936] rounded-[9px] border border-[#1E2936] bg-[#0E141C]">
+                    <div className="px-3 py-2.5 grid gap-0.5">
+                      <span className="text-[10px] font-medium text-[#94A3B8]">
+                        Material risk
+                      </span>
+                      <span
+                        className={`text-base font-semibold tabular-nums ${
+                          riskPct > 50 ? "text-[#E53935]" : "text-[#F1F5F9]"
+                        }`}
+                      >
+                        {riskPct}%
+                      </span>
+                    </div>
+                    <div className="px-3 py-2.5 grid gap-0.5">
+                      <span className="text-[10px] font-medium text-[#94A3B8]">
+                        Tariff rate
+                      </span>
+                      <span className="text-base font-semibold tabular-nums text-[#78D5E3]">
+                        {activeOverride
+                          ? estimate(tariffPct, "%")
+                          : activeHubMode === "alternate"
+                            ? alternateRate
+                            : primaryRate}
+                      </span>
+                    </div>
+                    <div className="px-3 py-2.5 grid gap-0.5">
+                      <span className="text-[10px] font-medium text-[#94A3B8]">
+                        Raw inputs
+                      </span>
+                      <span className="text-base font-semibold tabular-nums text-[#F1F5F9]">
+                        {activeComp.rawMaterials.length}
+                      </span>
+                    </div>
                   </div>
 
-                <div className="rounded-[8px] border border-[#38BDF8]/30 bg-[#0D1924]/85 p-3 grid gap-1.5">
+                <div className="rounded-[8px] border border-[#1E2936] bg-[#0E141C] p-3 grid gap-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#38BDF8]">
-                      Where to get this part
+                    <span className="text-[11px] font-medium text-[#94A3B8]">
+                      Where to source
                     </span>
                     <button
                       type="button"
                       onClick={() => onLocateOrigin(activeOriginId)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] text-[10px] font-semibold cursor-pointer hover:bg-[#00F59B]/22"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] border border-[#1E2936] bg-[#070A0E] text-[#78D5E3] text-[10px] font-medium cursor-pointer hover:border-[#78D5E3]/50"
                     >
                       <MapPin size={10} />
                       <span>Show {activeOriginLabel.split("/")[0].trim()} on Globe</span>
                     </button>
                   </div>
-                  <div className="text-xs font-medium text-[#EBF4FA]">
+                  <div className="text-xs font-medium text-[#F1F5F9]">
                     {activeOverride
                       ? `${activeOverride.hubName} — ${activeOverride.note}`
                       : activeComp.whereToSource}
@@ -1129,8 +1136,8 @@ export function BlueprintWorkspace({
                 {/* Clickable Primary vs Alternate Sourcing Switcher + Live Diff */}
                 <div className="grid gap-2">
                   {(activeComp.hs6Code || activeComp.primaryTariffSource) && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#C2D6E6]">
-                      Primary tariff
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#94A3B8]">
+                      <span>Classification</span>
                       <TariffBadges comp={activeComp} />
                     </div>
                   )}
@@ -1149,23 +1156,17 @@ export function BlueprintWorkspace({
                       }}
                       className={`text-left rounded-[8px] border px-3 py-2 cursor-pointer transition-colors ${
                         activeHubMode === "primary"
-                          ? "border-[#00F59B]/60 bg-[#00F59B]/12"
-                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 hover:border-[#38BDF8]/45"
+                          ? "border-[#78D5E3]/60 bg-[#78D5E3]/10"
+                          : "border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/35"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
                         <span className="truncate">Primary hub</span>
-                        <span className="font-mono-code text-[10px] text-[#00F59B]">
+                        <span className="font-mono-code text-[10px] text-[#78D5E3]">
                           {primaryRate}
                         </span>
                       </div>
-                      <div
-                        className={`mt-0.5 font-mono-code text-sm font-semibold truncate ${
-                          activeHubMode === "primary"
-                            ? "text-[#00F59B]"
-                            : "text-[#EBF4FA]"
-                        }`}
-                      >
+                      <div className="mt-0.5 font-mono-code text-sm font-semibold truncate text-[#F1F5F9]">
                         {activeComp.primaryOriginName}
                       </div>
                     </button>
@@ -1182,40 +1183,33 @@ export function BlueprintWorkspace({
                       }}
                       className={`text-left rounded-[8px] border px-3 py-2 cursor-pointer transition-colors ${
                         activeHubMode === "alternate"
-                          ? "border-[#38BDF8]/70 bg-[#38BDF8]/14"
-                          : "border-[#94C5E8]/18 bg-[#0D1924]/70 hover:border-[#38BDF8]/55"
+                          ? "border-[#78D5E3]/60 bg-[#78D5E3]/10"
+                          : "border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/35"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#90A8BC]">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#94A3B8]">
                         <span className="truncate">Alternate hub</span>
-                        <span className="font-mono-code text-[10px] text-[#38BDF8]">
+                        <span className="font-mono-code text-[10px] text-[#78D5E3]">
                           {alternateRate}
                         </span>
                       </div>
-                      <div
-                        className={`mt-0.5 font-mono-code text-sm font-semibold truncate ${
-                          activeHubMode === "alternate"
-                            ? "text-[#38BDF8]"
-                            : "text-[#EBF4FA]"
-                        }`}
-                      >
+                      <div className="mt-0.5 font-mono-code text-sm font-semibold truncate text-[#F1F5F9]">
                         {activeComp.alternateOriginName}
                       </div>
                     </button>
                   </div>
 
                   {activeComp.tariffCitation && (
-                    <p className="m-0 border-l-2 border-[#38BDF8]/50 pl-2 text-[11px] leading-relaxed text-[#C2D6E6] [overflow-wrap:anywhere]">
-                      <span className="font-semibold text-[#7DD3FC]">Tariff source · </span>
+                    <p className="m-0 border-l-2 border-[#1E2936] pl-2 text-[11px] leading-relaxed text-[#94A3B8] [overflow-wrap:anywhere]">
                       {activeComp.tariffCitation}
                     </p>
                   )}
 
                   {compareOpen && (
-                    <div className="rounded-[9px] border border-[#38BDF8]/35 bg-[#081522]/90 p-3 grid gap-2.5 fade-slide-in">
+                    <div className="rounded-[9px] border border-[#1E2936] bg-[#0E141C] p-3 grid gap-2.5 fade-slide-in">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EBF4FA]">
-                          <ArrowLeftRight size={13} className="text-[#38BDF8]" />
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+                          <ArrowLeftRight size={13} className="text-[#78D5E3]" />
                           <span>
                             {activeComp.primaryOriginName} vs{" "}
                             {activeComp.alternateOriginName}
@@ -1224,29 +1218,21 @@ export function BlueprintWorkspace({
                         <button
                           type="button"
                           onClick={() => setCompareOpen(false)}
-                          className="text-[11px] text-[#90A8BC] hover:text-[#EBF4FA] cursor-pointer"
+                          className="text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                         >
                           Hide
                         </button>
                       </div>
 
                       <div className="grid gap-1.5 text-xs">
-                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
-                          <span className="text-[#90A8BC]">Tariff rate</span>
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#070A0E] border border-[#1E2936] px-2.5 py-1.5">
+                          <span className="text-[#94A3B8]">Tariff rate</span>
                           <div className="flex items-center gap-2 font-mono-code">
-                            <span className="text-[#EBF4FA]">
+                            <span className="text-[#F1F5F9]">
                               {primaryRate} → {alternateRate}
                             </span>
                             {tariffDelta != null && (
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
-                                  tariffDelta < 0
-                                    ? "bg-[#00F59B]/15 text-[#00F59B]"
-                                    : tariffDelta > 0
-                                    ? "bg-[#F59E0B]/15 text-[#FDE68A]"
-                                    : "bg-[#94C5E8]/15 text-[#90A8BC]"
-                                }`}
-                              >
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-[4px] bg-[#1E2936] text-[#78D5E3]">
                                 {tariffDelta < 0
                                   ? `${tariffDelta} pp`
                                   : tariffDelta > 0
@@ -1257,22 +1243,14 @@ export function BlueprintWorkspace({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
-                          <span className="text-[#90A8BC]">Est. transit</span>
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#070A0E] border border-[#1E2936] px-2.5 py-1.5">
+                          <span className="text-[#94A3B8]">Est. transit</span>
                           <div className="flex items-center gap-2 font-mono-code">
-                            <span className="text-[#EBF4FA]">
+                            <span className="text-[#F1F5F9]">
                               {estimate(activeComp.primaryTransitDays, "d")} → {estimate(activeComp.alternateTransitDays, "d")}
                             </span>
                             {transitDelta != null && (
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[4px] ${
-                                  transitDelta < 0
-                                    ? "bg-[#38BDF8]/18 text-[#7DD3FC]"
-                                    : transitDelta > 0
-                                    ? "bg-[#F59E0B]/15 text-[#FDE68A]"
-                                    : "bg-[#94C5E8]/15 text-[#90A8BC]"
-                                }`}
-                              >
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-[4px] bg-[#1E2936] text-[#78D5E3]">
                                 {transitDelta < 0
                                   ? `${Math.abs(transitDelta)}d faster`
                                   : transitDelta > 0
@@ -1283,9 +1261,9 @@ export function BlueprintWorkspace({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#04080B]/70 px-2.5 py-1.5">
-                          <span className="text-[#90A8BC]">Unit cost</span>
-                          <span className="font-mono-code text-[11px] text-[#EBF4FA] truncate">
+                        <div className="flex items-center justify-between gap-2 rounded-[6px] bg-[#070A0E] border border-[#1E2936] px-2.5 py-1.5">
+                          <span className="text-[#94A3B8]">Unit cost</span>
+                          <span className="font-mono-code text-[11px] text-[#F1F5F9] truncate">
                             {activeComp.primaryCostTier ?? "Baseline"} →{" "}
                             {activeComp.alternateCostTier ?? "Alternate"}
                           </span>
@@ -1293,7 +1271,7 @@ export function BlueprintWorkspace({
                       </div>
 
                       {activeComp.differenceSummary && (
-                        <p className="m-0 text-xs text-[#C2D6E6] leading-relaxed">
+                        <p className="m-0 text-xs text-[#94A3B8] leading-relaxed">
                           {activeComp.differenceSummary}
                         </p>
                       )}
@@ -1307,9 +1285,9 @@ export function BlueprintWorkspace({
                                 activeComp.primaryOriginId
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#1E2936] bg-[#070A0E] text-[#F1F5F9] hover:border-[#78D5E3]/50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <MapPin size={11} />
+                          <MapPin size={11} className="text-[#78D5E3]" />
                           <span>
                             Locate{" "}
                             {activeComp.alternateOriginName.split("/")[0].trim()}
@@ -1325,7 +1303,7 @@ export function BlueprintWorkspace({
                                   activeComp.primaryOriginId
                               )
                             }
-                            className="px-2.5 py-1.5 rounded-[6px] border border-[#F59E0B]/50 bg-[#3B2609]/80 text-[#FDE68A] hover:border-[#F59E0B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-[6px] border border-[#1E2936] bg-[#070A0E] text-[#94A3B8] hover:text-[#F1F5F9] hover:border-[#78D5E3]/40 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                           >
                             <GitBranch size={11} />
                             <span>Preview route</span>
@@ -1339,7 +1317,7 @@ export function BlueprintWorkspace({
                               `Compare sourcing ${activeComp.component} for ${supplyChain?.productCategory ?? "my product"} from ${activeComp.primaryOriginName} vs ${activeComp.alternateOriginName}: compare tariffs, import/export regulations, shipping safety rules, transit speed, and cost tradeoffs.`
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#78D5E3]/45 bg-[#78D5E3]/10 text-[#78D5E3] hover:bg-[#78D5E3]/18 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <MessageSquare size={11} />
                           <span>Deep compare</span>
@@ -1350,30 +1328,34 @@ export function BlueprintWorkspace({
                 </div>
 
                 <div className="grid gap-1.5">
-                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                  <span className="text-xs font-medium text-[#94A3B8]">
                     Raw materials
                   </span>
                   {activeComp.rawMaterials.map((mat) => (
-                    <MeterBar
+                    <button
                       key={mat.name}
-                      label={mat.name}
-                      value={
-                        mat.riskLevel === "high"
-                          ? 88
-                          : mat.riskLevel === "medium"
-                          ? 55
-                          : 26
-                      }
-                      detail={mat.origin}
-                      tone={
-                        mat.riskLevel === "high"
-                          ? "danger"
-                          : mat.riskLevel === "medium"
-                          ? "warn"
-                          : "accent"
-                      }
+                      type="button"
                       onClick={() => onLocateOrigin(mat.originId)}
-                    />
+                      className="w-full rounded-[8px] border border-[#1E2936] bg-[#0E141C] hover:border-[#78D5E3]/40 px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            mat.riskLevel === "high"
+                              ? "bg-[#E53935]"
+                              : mat.riskLevel === "medium"
+                                ? "bg-[#78D5E3]"
+                                : "bg-[#64748B]"
+                          }`}
+                        />
+                        <span className="text-xs font-medium text-[#F1F5F9] truncate">
+                          {mat.name}
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-mono-code text-[#94A3B8] shrink-0">
+                        {mat.origin}
+                      </span>
+                    </button>
                   ))}
                 </div>
 
@@ -1391,7 +1373,7 @@ export function BlueprintWorkspace({
                       `Where should I source ${activeComp.component} for ${supplyChain?.productCategory ?? "my product"}, and what tariffs and alternatives exist?`
                     )
                   }
-                  className="w-full py-2.5 px-3 rounded-[8px] border border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B] hover:bg-[#00F59B]/20 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  className="w-full py-2.5 px-3 rounded-[8px] bg-[#F1F5F9] hover:bg-[#FFFFFF] text-[#070A0E] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <MessageSquare size={14} />
                   <span>Ask Chat about {activeComp.component}</span>
@@ -1413,8 +1395,8 @@ export function BlueprintWorkspace({
                   key={st.step}
                   className={`rounded-[10px] border transition-colors ${
                     isOpen
-                      ? "border-[#00F59B]/60 bg-[#0A1D28]"
-                      : "border-[#94C5E8]/18 bg-[#0D1924]/75 hover:border-[#38BDF8]/50"
+                      ? "border-[#78D5E3]/55 bg-[#0E141C]"
+                      : "border-[#1E2936] bg-[#0E141C]/85 hover:border-[#78D5E3]/35"
                   }`}
                 >
                   <button
@@ -1439,60 +1421,60 @@ export function BlueprintWorkspace({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono-code text-[11px] font-semibold text-[#00F59B]">
+                        <span className="font-mono-code text-[11px] font-semibold text-[#78D5E3]">
                           Step {st.step}
                         </span>
                         {st.typicalLeadTime && (
-                          <span className="inline-flex items-center gap-1 font-mono-code text-[10px] text-[#90A8BC]">
+                          <span className="inline-flex items-center gap-1 font-mono-code text-[10px] text-[#94A3B8]">
                             <Clock size={10} />
                             <span>{st.typicalLeadTime}</span>
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-[#38BDF8]/35 bg-[#0C2A3E]/85 text-[#BAE6FD] text-[10px] font-semibold">
-                          <MapPin size={10} />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] border border-[#1E2936] bg-[#070A0E] text-[#F1F5F9] text-[10px] font-medium">
+                          <MapPin size={10} className="text-[#78D5E3]" />
                           <span>{st.locationName}</span>
                         </span>
-                        <span className="text-[#90A8BC]">
+                        <span className="text-[#94A3B8]">
                           {isOpen ? (
-                            <ChevronDown size={14} className="text-[#00F59B]" />
+                            <ChevronDown size={14} className="text-[#78D5E3]" />
                           ) : (
                             <ChevronRight size={14} />
                           )}
                         </span>
                       </div>
                     </div>
-                    <div className="text-xs font-semibold text-[#EBF4FA] leading-snug">
+                    <div className="text-xs font-semibold text-[#F1F5F9] leading-snug">
                       {st.title}
                     </div>
                     {!isOpen && (
-                      <div className="text-xs text-[#90A8BC] leading-relaxed line-clamp-2">
+                      <div className="text-xs text-[#94A3B8] leading-relaxed line-clamp-2">
                         {st.detail}
                       </div>
                     )}
                   </button>
 
                   {isOpen && (
-                    <div className="px-3 pb-3 pt-2 border-t border-[#94C5E8]/14 grid gap-3 fade-slide-in">
-                      <p className="m-0 text-xs text-[#D3E3F0] leading-relaxed">
+                    <div className="px-3 pb-3 pt-2 border-t border-[#1E2936] grid gap-3 fade-slide-in">
+                      <p className="m-0 text-xs text-[#CBD5E1] leading-relaxed">
                         {st.detail}
                       </p>
 
                       {st.keyChecks && st.keyChecks.length > 0 && (
                         <div className="grid gap-1.5">
-                          <span className="text-[11px] font-semibold text-[#38BDF8]">
+                          <span className="text-[11px] font-semibold text-[#94A3B8]">
                             Key tests &amp; checks
                           </span>
                           <div className="grid gap-1">
                             {st.keyChecks.map((chk, cIdx) => (
                               <div
                                 key={cIdx}
-                                className="flex items-start gap-1.5 text-xs text-[#C2D6E6] leading-snug"
+                                className="flex items-start gap-1.5 text-xs text-[#CBD5E1] leading-snug"
                               >
                                 <CheckCircle2
                                   size={12}
-                                  className="text-[#00F59B] shrink-0 mt-0.5"
+                                  className="text-[#78D5E3] shrink-0 mt-0.5"
                                 />
                                 <span>{chk}</span>
                               </div>
@@ -1502,11 +1484,11 @@ export function BlueprintWorkspace({
                       )}
 
                       {st.whyThisHub && (
-                        <div className="rounded-[7px] border border-[#94C5E8]/16 bg-[#04080B]/70 px-2.5 py-2 grid gap-0.5">
-                          <span className="text-[10px] font-semibold text-[#90A8BC]">
+                        <div className="rounded-[7px] border border-[#1E2936] bg-[#070A0E] px-2.5 py-2 grid gap-0.5">
+                          <span className="text-[10px] font-medium text-[#94A3B8]">
                             Why {st.locationName}
                           </span>
-                          <span className="text-xs text-[#C2D6E6] leading-relaxed">
+                          <span className="text-xs text-[#CBD5E1] leading-relaxed">
                             {st.whyThisHub}
                           </span>
                         </div>
@@ -1520,7 +1502,7 @@ export function BlueprintWorkspace({
                               setSelectedId(linkedPart.id);
                               setInspectorTab("parts");
                             }}
-                            className="px-2.5 py-1.5 rounded-[6px] border border-[#94C5E8]/28 bg-[#081118] text-[#EBF4FA] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-[6px] border border-[#1E2936] bg-[#070A0E] text-[#F1F5F9] hover:border-[#78D5E3]/50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Layers size={11} />
                             <span>Inspect {linkedPart.component.split("&")[0].trim()}</span>
@@ -1529,9 +1511,9 @@ export function BlueprintWorkspace({
                         <button
                           type="button"
                           onClick={() => onLocateOrigin(st.locationId)}
-                          className="px-2.5 py-1.5 rounded-[6px] border border-[#38BDF8]/45 bg-[#0C2A3E] text-[#BAE6FD] hover:border-[#38BDF8] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-[6px] border border-[#1E2936] bg-[#070A0E] text-[#F1F5F9] hover:border-[#78D5E3]/50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <MapPin size={11} />
+                          <MapPin size={11} className="text-[#78D5E3]" />
                           <span>Show on Globe</span>
                         </button>
                         <button
@@ -1541,7 +1523,7 @@ export function BlueprintWorkspace({
                               `Explain Step ${st.step} ("${st.title}") for manufacturing ${supplyChain?.productCategory ?? "this product"} in ${st.locationName}: walk through the factory process, required safety tests, typical lead times, common failure points, and cost tradeoffs in plain English.`
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-[6px] border border-[#00F59B]/45 bg-[#00F59B]/14 text-[#00F59B] hover:bg-[#00F59B]/24 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-[6px] bg-[#F1F5F9] hover:bg-[#FFFFFF] text-[#070A0E] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <MessageSquare size={11} />
                           <span>Learn more in Chat</span>
@@ -1554,13 +1536,13 @@ export function BlueprintWorkspace({
             })}
 
             {(supplyChain?.hubComparisons ?? []).length > 0 && (
-              <div className="mt-2 pt-3 border-t border-[#94C5E8]/15 grid gap-2">
+              <div className="mt-2 pt-3 border-t border-[#1E2936] grid gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#EBF4FA]">
+                  <span className="text-xs font-semibold text-[#F1F5F9]">
                     5-Pillar Hub Recommendations
                   </span>
                   {supplyChain?.hubComparisons?.[0]?.destinationName && (
-                    <span className="font-mono-code text-[10px] text-[#7DD3FC]">
+                    <span className="font-mono-code text-[10px] text-[#78D5E3]">
                       to {supplyChain.hubComparisons[0].destinationName}
                     </span>
                   )}
@@ -1568,48 +1550,48 @@ export function BlueprintWorkspace({
                 {(supplyChain?.hubComparisons ?? []).map((hub) => (
                   <div
                     key={hub.id}
-                    className="rounded-[9px] border border-[#94C5E8]/18 bg-[#0D1924]/80 p-2.5 grid gap-1.5"
+                    className="rounded-[9px] border border-[#1E2936] bg-[#0E141C] p-2.5 grid gap-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => onLocateOrigin(hub.jurisdictionId)}
-                        className="text-xs font-semibold text-[#EBF4FA] hover:text-[#00F59B] cursor-pointer text-left truncate"
+                        className="text-xs font-semibold text-[#F1F5F9] hover:text-[#78D5E3] cursor-pointer text-left truncate"
                       >
                         {hub.name}
                       </button>
-                      <span className="font-mono-code text-[11px] font-semibold text-[#00F59B] shrink-0">
+                      <span className="font-mono-code text-[11px] font-semibold text-[#78D5E3] shrink-0">
                         {hub.overallScore}/100 · ~{hub.estimatedTariffPct}% · ~{hub.transitDaysToDestination ?? hub.transitDaysToUs}d
                       </span>
                     </div>
-                    <p className="m-0 text-[11px] text-[#C2D6E6] leading-relaxed">
+                    <p className="m-0 text-[11px] text-[#94A3B8] leading-relaxed">
                       {hub.tradeoff}
                     </p>
-                    <div className="flex flex-wrap gap-1 text-[10px]">
-                      <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#38BDF8]/30 text-[#BAE6FD]">
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono-code text-[#CBD5E1]">
+                      <span className="px-1.5 py-0.5 rounded bg-[#070A0E] border border-[#1E2936]">
                         Legal {hub.regulatoryEase}/100
                       </span>
                       {typeof hub.esgRiskScore === "number" && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#00F59B]/30 text-[#6CE6C2]">
+                        <span className="px-1.5 py-0.5 rounded bg-[#070A0E] border border-[#1E2936]">
                           ESG {hub.esgRiskScore}/100
                         </span>
                       )}
                       {typeof hub.geopoliticalRiskScore === "number" && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#F59E0B]/30 text-[#FDE68A]">
+                        <span className="px-1.5 py-0.5 rounded bg-[#070A0E] border border-[#1E2936]">
                           Geo {hub.geopoliticalRiskScore}/100
                         </span>
                       )}
                       {hub.sanctionsExposure && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#081522] border border-[#94C5E8]/25 text-[#C2D6E6]">
+                        <span className="px-1.5 py-0.5 rounded bg-[#070A0E] border border-[#1E2936]">
                           Sanctions: {hub.sanctionsExposure}
                         </span>
                       )}
                     </div>
                     {(hub.legalNotes || hub.esgNotes || hub.geopoliticalNotes) && (
-                      <div className="text-[11px] text-[#90A8BC] grid gap-0.5 leading-snug pt-0.5">
-                        {hub.legalNotes && <div><b className="text-[#BAE6FD]">Legal:</b> {hub.legalNotes}</div>}
-                        {hub.esgNotes && <div><b className="text-[#6CE6C2]">ESG:</b> {hub.esgNotes}</div>}
-                        {hub.geopoliticalNotes && <div><b className="text-[#FDE68A]">Geopolitics:</b> {hub.geopoliticalNotes}</div>}
+                      <div className="text-[11px] text-[#94A3B8] grid gap-0.5 leading-snug pt-0.5">
+                        {hub.legalNotes && <div><b className="text-[#F1F5F9]">Legal:</b> {hub.legalNotes}</div>}
+                        {hub.esgNotes && <div><b className="text-[#F1F5F9]">ESG:</b> {hub.esgNotes}</div>}
+                        {hub.geopoliticalNotes && <div><b className="text-[#F1F5F9]">Geopolitics:</b> {hub.geopoliticalNotes}</div>}
                       </div>
                     )}
                   </div>
