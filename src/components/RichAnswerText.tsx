@@ -15,7 +15,7 @@ function renderInline(text: string): React.ReactNode[] {
           href={linkMatch[2]}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-0.5 text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
+          className="inline-flex items-center gap-0.5 text-[#78D5E3] underline underline-offset-2 hover:text-[#F1F5F9]"
         >
           <span>{linkMatch[1]}</span>
           <ExternalLink size={10} className="shrink-0" />
@@ -40,7 +40,7 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="font-mono-code px-1.5 py-0.5 rounded-[5px] bg-[#0D1924] text-[#00F59B] text-[0.86em] border border-[#00F59B]/25"
+          className="font-mono-code px-1.5 py-0.5 rounded-[5px] bg-[#0D1924] text-[#78D5E3] text-[0.86em] border border-[#78D5E3]/25"
         >
           {part.slice(1, -1)}
         </code>
@@ -152,7 +152,7 @@ export function RichAnswerText({
       blocks.push(
         <ol
           key={`ol-${keyBase}`}
-          className="my-1 pl-5 grid gap-1.5 list-decimal marker:text-[#00F59B]/80 text-[#C4D7E6]"
+          className="my-1 pl-5 grid gap-1.5 list-decimal marker:text-[#78D5E3]/80 text-[#C4D7E6]"
         >
           {listItems.map((item, i) => (
             <li
@@ -282,7 +282,7 @@ export function RichAnswerText({
             ? "text-[13.5px] font-semibold leading-snug text-[#7DD3FC] mt-2 first:mt-0"
             : "text-[16px] font-semibold leading-snug text-[#EBF4FA] mt-2.5 first:mt-0"
           : compact
-          ? "text-[12.5px] font-semibold leading-snug text-[#00F59B] mt-1.5 first:mt-0"
+          ? "text-[12.5px] font-semibold leading-snug text-[#78D5E3] mt-1.5 first:mt-0"
           : "text-[14px] font-semibold leading-snug text-[#7DD3FC] mt-2 first:mt-0";
 
       blocks.push(
@@ -300,7 +300,7 @@ export function RichAnswerText({
       blocks.push(
         <blockquote
           key={`bq-${idx}`}
-          className={`my-1.5 rounded-[8px] border-l-2 border-[#00F59B] bg-[#0B1722]/85 px-3 py-2 ${bodyCls} text-[#EBF4FA]`}
+          className={`my-1.5 rounded-[8px] border-l-2 border-[#78D5E3] bg-[#0B1722]/85 px-3 py-2 ${bodyCls} text-[#EBF4FA]`}
         >
           {renderInline(line.slice(2))}
         </blockquote>
@@ -355,7 +355,7 @@ export function RichAnswerText({
               href={src.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#00F59B] underline underline-offset-2 hover:text-[#7CFFC9]"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78D5E3] underline underline-offset-2 hover:text-[#F1F5F9]"
             >
               <span>{src.title}</span>
               <ExternalLink size={10} />

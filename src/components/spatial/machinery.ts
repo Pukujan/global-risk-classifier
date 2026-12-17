@@ -26,10 +26,10 @@ const reservoir = "#2c4050";
 
 export function dronePartVerticalRank(label: string): number {
   const s = label.toLowerCase();
-  if (/spray|nozzle|tank|hopper|boom|atomizer|skid|landing/i.test(s)) return 0;
-  if (/flight controller|avionics|pcb|circuit|battery|power|sensor|gimbal|camera|lidar/i.test(s)) return 1;
-  if (/airframe|chassis|fuselage|canopy|frame/i.test(s)) return 2;
+  if (/airframe|chassis|fuselage|canopy|\bframe\b/i.test(s) && !/\b(nozzle|atomizer|pump)\b/i.test(s)) return 2;
   if (/propeller|rotor|brushless|propulsion|motor/i.test(s)) return 3;
+  if (/flight controller|avionics|pcb|circuit|battery|power|sensor|gimbal|camera|lidar/i.test(s)) return 1;
+  if (/spray|nozzle|tank|hopper|boom|atomizer|skid|landing/i.test(s)) return 0;
   return 1;
 }
 
@@ -538,10 +538,10 @@ export function machineLayer(
   const isFlightController = /flight controller|avionics|autopilot/i.test(label);
 
   if ((sparse || isDroneAssembly) && isDroneRotors) propulsion();
+  else if ((sparse || isDroneAssembly) && isDroneFrame && !/\b(nozzle|atomizer|pump assembly)\b/i.test(label)) airframe();
   else if ((sparse || isDroneAssembly) && isSpraySystem) spraySystem();
   else if ((sparse || isDroneAssembly) && isFlightController) droneFlightController();
   else if (buildFamily) buildFamily();
-  else if ((sparse || isDroneAssembly) && isDroneFrame) airframe();
   else if (
     custom &&
     part.solids?.length &&

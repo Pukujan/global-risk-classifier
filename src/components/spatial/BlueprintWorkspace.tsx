@@ -245,8 +245,8 @@ export function BlueprintWorkspace({
             : c.primaryOriginId
           ).toUpperCase();
       const lockedRisk =
-        c.rawMaterials.some((material) => material.riskLevel === "high") ||
-        (c.primaryTariffPct ?? 0) >= 20;
+        c.rawMaterials.some((material) => material.riskLevel === "high" || material.riskLevel === "medium") ||
+        (c.primaryTariffPct ?? 0) >= 15;
       return {
         id: c.id,
         label: c.component,
@@ -960,23 +960,23 @@ export function BlueprintWorkspace({
             <div
               role="group"
               aria-label="Blueprint controls"
-              className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border border-[#1E2936] bg-[#0B1017]/94 px-2 py-1 text-[#F1F5F9] shadow-xl backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]"
+              className="pointer-events-auto flex max-w-full flex-nowrap items-center justify-start @2xl:justify-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-[#1E2936] bg-[#0B1017]/94 px-2 py-1 text-[#F1F5F9] shadow-xl backdrop-blur-md [&_button]:cursor-pointer [&_button:focus-visible]:outline-[#78D5E3]"
             >
-              <div role="group" aria-label="Render style" className="flex items-center rounded-lg bg-[#070A0E]/80 p-0.5">
+              <div role="group" aria-label="Render style" className="flex shrink-0 items-center rounded-lg bg-[#070A0E]/80 p-0.5">
                 {finishes.map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     aria-pressed={finish === mode}
                     onClick={() => setFinish(mode)}
-                    className="h-8 rounded-md px-2.5 text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#F1F5F9]"
+                    className="h-8 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-[#94A3B8] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#F1F5F9]"
                   >
                     {mode}
                   </button>
                 ))}
               </div>
-              <span aria-hidden className="mx-1.5 hidden h-5 w-px bg-[#1E2936] @2xl:block" />
-              <div className="flex items-center gap-1">
+              <span aria-hidden className="mx-1 hidden h-5 w-px shrink-0 bg-[#1E2936] @2xl:block" />
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   aria-label="Exploded view"
