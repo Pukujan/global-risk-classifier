@@ -70,9 +70,14 @@ import {
 import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
+import { BriefingReportModal } from "./components/spatial/BriefingReportModal.js";
 import { WorkspaceShellNav, type HubTabId } from "./components/spatial/WorkspaceShellNav.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
-import type { ScoreDomain } from "../server/dataModel.js";
+import type {
+  ApiEnvelope,
+  CorridorDisruptionForecast,
+  ScoreDomain,
+} from "../server/dataModel.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
 import type { StationId } from "./components/spatial/VRRoom360.js";
 import type {
@@ -402,7 +407,15 @@ export default function App() {
 
   const [railOverride, setRailOverride] = useState<boolean | null>(null);
   const [activeHubTab, setActiveHubTab] = useState<HubTabId>("overview");
+  const [surfaceMode, setSurfaceMode] = useState<"auto" | "friendly" | "technical">("auto");
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const railExpanded = railOverride ?? (workspace === "analytics");
+  const isClaritySurface =
+    surfaceMode === "friendly"
+      ? true
+      : surfaceMode === "technical"
+        ? false
+        : workspace === "analytics";
 
   const goToWorkspace = (ws: SpatialWorkspace) => {
     setVrFocusRequest(null);
@@ -532,7 +545,7 @@ export default function App() {
 
   const sourcesModalOpen = overlay === "ontology";
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
-  const drawerTone: "clarity" | "telemetry" = workspace === "analytics" ? "clarity" : "telemetry";
+  const drawerTone: "clarity" | "telemetry" = isClaritySurface ? "clarity" : "telemetry";
   const drawerPlacement: PanelPlacement =
     !isCompact && workspace === "analytics" ? "right" : panelPlacement;
   const globeShift: "none" | "left" | "right" | "up" | "down" =
@@ -651,6 +664,17 @@ export default function App() {
     queryKey: ["analytics"],
     queryFn: async () => (await fetch("/api/analytics/summary")).json(),
     enabled: sourcesModalOpen,
+  });
+
+  const reportCorridorsQuery = useQuery<ApiEnvelope<{ forecasts: CorridorDisruptionForecast[] }>>({
+    queryKey: ["corridor-forecasts"],
+    queryFn: async () => {
+      const res = await fetch("/v1/corridors/forecasts");
+      if (!res.ok) throw new Error("Corridor forecasts unavailable");
+      return res.json();
+    },
+    enabled: reportModalOpen,
+    staleTime: 60_000,
   });
 
   const createSessionMutation = useMutation({
@@ -866,6 +890,12 @@ export default function App() {
       Array.isArray(r.domains) ? r.domains.includes(locCategoryFilter) : true
     );
   }, [selectedMetrics, locCategoryFilter]);
+
+  const isChatNearBottom = () => {
+    const el = chatScrollRef.current;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+  };
 
   const scrollChatToBottom = () => {
     requestAnimationFrame(() => {
@@ -1210,7 +1240,10 @@ export default function App() {
           setProducts?: ProductSpec[];
           focusLocationId?: string | null;
           switchWorkspace?: SpatialWorkspace;
+          hubTab?: HubTabId;
+          surfaceMode?: "friendly" | "technical";
           openVrRoom?: boolean;
+          openReportExport?: boolean;
         };
       }) => {
         if (controller.signal.aborted) return;
@@ -1226,13 +1259,24 @@ export default function App() {
             : undefined);
         const nextFocus = json.uiActions?.focusLocationId;
         const nextWorkspace = json.uiActions?.switchWorkspace;
+        const nextHubTab = json.uiActions?.hubTab;
+        const nextSurfaceMode = json.uiActions?.surfaceMode;
         const nextVrRoom = json.uiActions?.openVrRoom;
+        const nextOpenReport = json.uiActions?.openReportExport;
+
+        if (nextSurfaceMode) {
+          setSurfaceMode(nextSurfaceMode);
+        }
+        if (nextOpenReport) {
+          setReportModalOpen(true);
+        }
 
         if (
           nextStops ||
           nextProducts ||
           nextFocus !== undefined ||
           nextWorkspace ||
+          nextHubTab ||
           nextVrRoom !== undefined
         ) {
           send({
@@ -1248,6 +1292,8 @@ export default function App() {
             // Keep chat suggestions in the active lab.
           } else if (nextVrRoom === true) {
             void navigate({ to: "/vr", search: (prev) => prev });
+          } else if (nextHubTab) {
+            selectHubTab(nextHubTab);
           } else if (nextWorkspace) {
             void navigate({
               to: spatialViewToPath(nextWorkspace, false),
@@ -1258,6 +1304,7 @@ export default function App() {
         send({ type: "FINISH_RESEARCH", requestSeq: mySeq });
         queryClient.invalidateQueries({ queryKey: ["sessions"] });
 
+        const keepScrolledToBottom = isChatNearBottom();
         setFollowUps((prev) =>
           prev.map((t) =>
             t.id === turnId
@@ -1277,7 +1324,11 @@ export default function App() {
               : t
           )
         );
-        scrollChatToBottom();
+        if (keepScrolledToBottom) {
+          scrollChatToBottom();
+        } else {
+          setChatHasBelow(true);
+        }
       };
 
       const processEventBlock = (block: string) => {
@@ -1966,6 +2017,7 @@ export default function App() {
           {workspace === "blueprint" && (
             <BlueprintWorkspace
               key={focusProduct ?? category}
+              surfaceTone={drawerTone}
               productPicker={productPicker}
               onOpenResearch={() => send({ type: "OPEN_CHAT" })}
               supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
@@ -2026,25 +2078,27 @@ export default function App() {
           )}
 
           {workspace === "analytics" && (
-            <AnalyticsWorkspace
-              analytics={complianceAnalyticsQuery.data ?? null}
-              supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
-              locations={locationMetrics}
-              activeProducts={effectiveProducts}
-              routeStops={routeStops}
-              activeTopicLabel={cockpitStats.productName}
-              selectedDomain={urlScoreDomain}
-              onSelectDomain={setUrlScoreDomain}
-              activeHubTab={activeHubTab}
-              onSelectHubTab={setActiveHubTab}
-              onUploadFiles={(files, note) => void handleUploadProjectFiles(files, note)}
-              uploadingFiles={uploadingFiles}
-              hasUploadedDocs={Boolean(uploadedDocContext.trim())}
-              onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
-              onOpenApiPanel={() => selectHubTab("benchmarks")}
-              onLocateOrigin={(id) => locateOnGlobe(id)}
-              onAskRule={(q) => handleAsk("llm", q)}
-            />
+            <div data-hub-tone={drawerTone}>
+              <AnalyticsWorkspace
+                analytics={complianceAnalyticsQuery.data ?? null}
+                supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
+                locations={locationMetrics}
+                activeProducts={effectiveProducts}
+                routeStops={routeStops}
+                activeTopicLabel={cockpitStats.productName}
+                selectedDomain={urlScoreDomain}
+                onSelectDomain={setUrlScoreDomain}
+                activeHubTab={activeHubTab}
+                onSelectHubTab={setActiveHubTab}
+                onUploadFiles={(files, note) => void handleUploadProjectFiles(files, note)}
+                uploadingFiles={uploadingFiles}
+                hasUploadedDocs={Boolean(uploadedDocContext.trim())}
+                onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
+                onOpenApiPanel={() => selectHubTab("benchmarks")}
+                onLocateOrigin={(id) => locateOnGlobe(id)}
+                onAskRule={(q) => handleAsk("llm", q)}
+              />
+            </div>
           )}
 
           {/* Live Draggable Country Hub Dock on Globe & 3D Graph (Blueprint integrates Hubs inside its bottom dock) */}
@@ -2113,6 +2167,9 @@ export default function App() {
           walkLoading={walkLoading}
           shareCopied={shareCopied}
           railExpanded={railExpanded}
+          isClaritySurface={isClaritySurface}
+          onSetSurfaceMode={(m) => setSurfaceMode(m)}
+          onExportReport={() => setReportModalOpen(true)}
           onToggleRailExpanded={() => setRailOverride(!railExpanded)}
           onSelectWorkspace={(ws) => goToWorkspace(ws)}
           onSelectHubTab={(tab) => selectHubTab(tab)}
@@ -2543,6 +2600,7 @@ export default function App() {
                             {turn.choices && turn.choices.length > 0 && (
                               <A2UIChoiceDeck
                                 choices={turn.choices}
+                                tone={drawerTone}
                                 onLoadInBlueprint={(choice) => {
                                   vrCallbacks.onLoadChoiceInBlueprint(choice);
                                   goToWorkspace("blueprint");
@@ -3477,36 +3535,54 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}
-      {workspace === "globe" && !overviewOpen && activePanel === "none" && !walkActive && !walkLoading && (
-        <div className="fixed bottom-[74px] md:bottom-4 left-4 right-[66px] md:left-[calc(50%+var(--workspace-rail-w,56px)/2)] md:right-auto md:-translate-x-1/2 md:w-[540px] md:max-w-[calc(100vw-var(--workspace-rail-w,56px)-160px)] z-30">
+      {/* Persistent Quick Ask Bar Across All Non-VR Views */}
+      {!overviewOpen && activePanel === "none" && !walkActive && !walkLoading && (
+        <div
+          className={`fixed ${
+            workspace === "blueprint"
+              ? "bottom-[136px] md:bottom-[78px]"
+              : "bottom-[74px] md:bottom-4"
+          } left-3 right-3 md:left-[calc(50%+var(--workspace-rail-w,56px)/2)] md:right-auto md:-translate-x-1/2 md:w-[540px] md:max-w-[calc(100vw-var(--workspace-rail-w,56px)-140px)] z-30`}
+        >
           <form
             onSubmit={handleSubmitAsk}
-            className="research-entry spatial-glass flex items-center gap-2 p-1.5"
+            className={`flex items-center gap-2 p-1.5 rounded-[16px] transition-colors ${
+              isClaritySurface
+                ? "border border-[#DCE3EE] bg-[#FFFFFF]/95 shadow-[0_10px_32px_rgba(15,23,42,0.12)] backdrop-blur-md focus-within:border-[#15368A]"
+                : "research-entry spatial-glass"
+            }`}
           >
-            <Search size={18} className="text-sky-200 ml-2.5 shrink-0" />
+            <Search size={18} className={`ml-2.5 shrink-0 ${isClaritySurface ? "text-[#15368A]" : "text-sky-200"}`} />
             <div className="relative flex-1 min-w-0">
               <input
                 id="bottom-ask-input"
                 value={askInput}
                 onChange={(e) => setAskInput(e.target.value)}
                 placeholder=" "
-                aria-label="Research a product, material or trade route"
-                className="peer w-full h-10 bg-transparent px-1.5 text-sm text-[#EBF4FA] outline-none"
+                aria-label="Ask anything or navigate the workspace"
+                className={`peer w-full h-10 bg-transparent px-1.5 text-sm outline-none ${
+                  isClaritySurface ? "text-[#0F172A]" : "text-[#EBF4FA]"
+                }`}
               />
               <label
                 htmlFor="bottom-ask-input"
-                className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm text-[#90A8BC] transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-full"
+                className={`pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-sm transition-opacity peer-focus:opacity-0 peer-[:not(:placeholder-shown)]:opacity-0 truncate max-w-full ${
+                  isClaritySurface ? "text-[#64748B]" : "text-[#90A8BC]"
+                }`}
               >
-                <span className="sm:hidden">Research a product or route</span>
-                <span className="hidden sm:inline">Ask about a product, material or trade route</span>
+                <span className="sm:hidden">Ask or say &apos;show blueprint&apos;</span>
+                <span className="hidden sm:inline">Ask anything, or say &apos;show blueprint&apos;, &apos;open suppliers&apos;, &apos;export PDF&apos;</span>
               </label>
             </div>
             <button
               type="submit"
               disabled={!askInput.trim() || busyQuery}
               aria-label="Send"
-              className="h-10 w-10 rounded-[8px] border border-[#78D5E3]/60 bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+              className={`h-10 w-10 rounded-[11px] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0 transition-colors ${
+                isClaritySurface
+                  ? "bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                  : "border border-[#78D5E3]/60 bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9]"
+              }`}
             >
               <ArrowUp size={16} />
             </button>
@@ -3660,6 +3736,18 @@ export default function App() {
           </Tabs>
         </DialogContent>
       </Dialog>
+      {/* Executive Printable PDF Briefing Report Modal */}
+      <BriefingReportModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        products={effectiveProducts}
+        routeStops={routeStops}
+        analytics={complianceAnalyticsQuery.data ?? null}
+        supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
+        corridorForecasts={reportCorridorsQuery.data?.data?.forecasts ?? []}
+        hasUploadedDocs={Boolean(uploadedDocContext.trim())}
+        followUps={followUps}
+      />
     </SpatialCockpit>
   );
 }

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  FileText,
   FileUp,
   FolderOpen,
   Glasses,
@@ -59,6 +60,9 @@ export interface WorkspaceShellNavProps {
   walkLoading: boolean;
   shareCopied: boolean;
   railExpanded: boolean;
+  isClaritySurface?: boolean;
+  onSetSurfaceMode?: (mode: "friendly" | "technical") => void;
+  onExportReport?: () => void;
   onToggleRailExpanded: () => void;
   onSelectWorkspace: (ws: SpatialWorkspace) => void;
   onSelectHubTab: (tab: HubTabId) => void;
@@ -116,6 +120,9 @@ export function WorkspaceShellNav({
   walkLoading,
   shareCopied,
   railExpanded,
+  isClaritySurface,
+  onSetSurfaceMode,
+  onExportReport,
   onToggleRailExpanded,
   onSelectWorkspace,
   onSelectHubTab,
@@ -130,7 +137,7 @@ export function WorkspaceShellNav({
   const [moreOpen, setMoreOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
-  const isClarity = workspace === "analytics";
+  const isClarity = isClaritySurface ?? workspace === "analytics";
   const hasOpenLayer = activePanel !== "none" || overlay !== "none" || mobileMoreOpen;
 
   useEffect(() => {
@@ -262,8 +269,45 @@ export function WorkspaceShellNav({
             </div>
           </div>
 
-          {/* Right Anchor: Quiet ... More Menu + Primary Chat CTA */}
+          {/* Right Anchor: View Style Switcher + Quiet ... More Menu + Primary Chat CTA */}
           <div className="flex items-center gap-2 shrink-0">
+            {onSetSurfaceMode && (
+              <div
+                role="group"
+                aria-label="Workspace style"
+                className={`hidden sm:inline-flex items-center rounded-[8px] border p-0.5 ${
+                  isClarity
+                    ? "border-[#DCE3EE] bg-[#F5F7FA]"
+                    : "border-[#1E2936] bg-[#0E141C]"
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-pressed={isClarity}
+                  onClick={() => onSetSurfaceMode("friendly")}
+                  className={`h-7 px-2.5 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                    isClarity
+                      ? "bg-[#FFFFFF] text-[#15368A] shadow-xs"
+                      : "text-[#94A3B8] hover:text-[#F1F5F9]"
+                  }`}
+                >
+                  Friendly
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!isClarity}
+                  onClick={() => onSetSurfaceMode("technical")}
+                  className={`h-7 px-2.5 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                    !isClarity
+                      ? "bg-[#1E2936] text-[#78D5E3]"
+                      : "text-[#5B677A] hover:text-[#0F172A]"
+                  }`}
+                >
+                  Technical
+                </button>
+              </div>
+            )}
+
             <div ref={moreRef} className="relative hidden md:block">
               <button
                 type="button"
@@ -354,6 +398,22 @@ export function WorkspaceShellNav({
                     )}
                     <span>{shareCopied ? "Brief Copied" : "Share Brief"}</span>
                   </button>
+                  {onExportReport && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onExportReport();
+                      }}
+                      className={`px-2.5 py-2 rounded-[7px] text-left text-xs font-medium flex items-center gap-2 cursor-pointer ${
+                        isClarity ? "hover:bg-[#F5F7FA]" : "hover:bg-[#141B24]"
+                      }`}
+                    >
+                      <FileText size={14} className={isClarity ? "text-[#15368A]" : "text-[#78D5E3]"} />
+                      <span>Export PDF Briefing</span>
+                    </button>
+                  )}
                   <div className={`my-1 border-t ${isClarity ? "border-[#DCE3EE]" : "border-[#1E2936]"}`} />
                   <button
                     type="button"
@@ -886,6 +946,56 @@ export function WorkspaceShellNav({
                 </span>
                 <ChevronRight size={14} className="opacity-50" />
               </button>
+              <div className="grid grid-cols-2 gap-2">
+                {onSetSurfaceMode && (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={isClarity}
+                      onClick={() => onSetSurfaceMode("friendly")}
+                      className={`px-3 py-2 rounded-[8px] border text-xs font-semibold cursor-pointer ${
+                        isClarity
+                          ? "border-[#15368A] bg-[#EEF2F7] text-[#15368A]"
+                          : "border-[#1E2936] bg-[#0E141C] text-[#94A3B8]"
+                      }`}
+                    >
+                      Friendly View
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!isClarity}
+                      onClick={() => onSetSurfaceMode("technical")}
+                      className={`px-3 py-2 rounded-[8px] border text-xs font-semibold cursor-pointer ${
+                        !isClarity
+                          ? "border-[#78D5E3] bg-[#141B24] text-[#78D5E3]"
+                          : "border-[#DCE3EE] bg-[#F5F7FA] text-[#5B677A]"
+                      }`}
+                    >
+                      Technical View
+                    </button>
+                  </>
+                )}
+              </div>
+              {onExportReport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    onExportReport();
+                  }}
+                  className={`px-3 py-2.5 rounded-[8px] border text-left text-xs font-medium flex items-center justify-between cursor-pointer ${
+                    isClarity
+                      ? "border-[#DCE3EE] bg-[#F5F7FA]"
+                      : "border-[#1E2936] bg-[#0E141C]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <FileText size={15} className={isClarity ? "text-[#15368A]" : "text-[#78D5E3]"} />
+                    Export PDF Briefing
+                  </span>
+                  <ChevronRight size={14} className="opacity-50" />
+                </button>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"

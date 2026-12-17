@@ -235,4 +235,46 @@ describe("OctoDB Hybrid RAG Retrieval & Rerank Filtering", () => {
       )
     ).toBe(true);
   });
+
+  it("drops CPSC battery/power-bank recalls and unrelated records for biotech Thermal Cycler queries", () => {
+    const rawMatches: Array<Record<string, unknown>> = [
+      {
+        chunkId: "chk-powerbank",
+        documentId: "doc-powerbank",
+        title: "CPSC Power Bank & Portable Charger Fire Hazard Recall",
+        content:
+          "Consumer power banks with lithium-ion battery packs recalled due to overheating and fire hazard.",
+        metadata: { jurisdictionId: "us", kind: "incident", perspective: "policy_owner" },
+        rerankScore: 3.1,
+      },
+      {
+        chunkId: "chk-biotech",
+        documentId: "doc-biotech",
+        title: "EAR Dual-Use Nucleic Acid Synthesis & Thermal Cycler Export Controls",
+        content:
+          "Benchtop PCR thermal cycler and gene synthesis equipment follow export classification review for biological items.",
+        metadata: { jurisdictionId: "us", kind: "regulation", perspective: "policy_owner" },
+        rerankScore: 2.2,
+      },
+    ];
+
+    const filtered = filterAndRankRagMatches({
+      matches: rawMatches,
+      question: "biotech gene replicator technology and Thermal Cycler compliance",
+      products: [
+        {
+          id: "prod-cycler",
+          name: "Thermal Cycler",
+          type: "custom",
+          isStandalone: true,
+          salesChannel: "online",
+        },
+      ],
+      stops: [{ id: "us", role: "sell" }],
+    });
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].documentId).toBe("doc-biotech");
+    expect(JSON.stringify(filtered)).not.toMatch(/power\s*bank|battery\s*pack|fire/i);
+  });
 });

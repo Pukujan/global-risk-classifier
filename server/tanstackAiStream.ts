@@ -13,11 +13,23 @@ export interface A2UIChoiceCard {
   suggestedOriginId?: string;
 }
 
+export type HubTabId =
+  | "overview"
+  | "suppliers"
+  | "tariffs"
+  | "rulings"
+  | "logistics"
+  | "uploads"
+  | "benchmarks";
+
 export interface StreamedSpatialDirective {
   product?: string;
   stops?: Array<{ id: string; role: "origin" | "transit" | "sell" }>;
   switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
+  hubTab?: HubTabId;
+  surfaceMode?: "friendly" | "technical";
   openVrRoom?: boolean;
+  openReportExport?: boolean;
 }
 
 /**
@@ -182,6 +194,122 @@ export async function streamWithTanStackAI(params: {
   };
 }
 
+const VALID_HUB_TABS = new Set<HubTabId>([
+  "overview",
+  "suppliers",
+  "tariffs",
+  "rulings",
+  "logistics",
+  "uploads",
+  "benchmarks",
+]);
+
+/**
+ * Deterministic natural-language router for explicit workspace navigation, Hub tab switches,
+ * and printable PDF briefing export commands so chat can steer any screen reliably.
+ */
+export function detectNavigationIntent(
+  question: string
+): Pick<
+  StreamedSpatialDirective,
+  "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode"
+> {
+  const q = question.trim().toLowerCase();
+  if (!q) return {};
+
+  const hasVerb =
+    /\b(show|open|go\s+to|switch\s+to|take\s+me\s+to|view|load|pull\s+up|bring\s+up|display|export|print|download|generate|jump\s+to|navigate\s+to|use|enable)\b/i.test(
+      q
+    );
+  const isBareShortcut =
+    /^(?:the\s+)?(?:3d\s+)?(?:blueprint|globe|world\s+map|3d\s+graph|supply\s+graph|analytics|overview|intelligence\s+hub|vr|vr\s+lab|360\s+vr|suppliers|duties|rulings|logistics|uploads|benchmarks|pdf|print|briefing|report|friendly\s+mode|technical\s+mode|light\s+mode|dark\s+mode|paper\s+blueprint)(?:\s+please)?$/i.test(
+      q
+    );
+
+  if (!hasVerb && !isBareShortcut) return {};
+
+  const out: Pick<
+    StreamedSpatialDirective,
+    "switchWorkspace" | "openVrRoom" | "hubTab" | "openReportExport" | "surfaceMode"
+  > = {};
+
+  if (/\b(friendly\s+mode|clarity\s+mode|paper\s+mode|paper\s+blueprint|light\s+mode|white\s+blueprint)\b/i.test(q)) {
+    out.surfaceMode = "friendly";
+  } else if (/\b(technical\s+mode|obsidian\s+mode|dark\s+mode|telemetry\s+mode)\b/i.test(q)) {
+    out.surfaceMode = "technical";
+  }
+
+  if (
+    /\b(pdf|print|printable|detailed\s+report|briefing\s+report|export\s+report|download\s+report|export\s+brief|print\s+report)\b/i.test(
+      q
+    ) ||
+    q === "pdf" ||
+    q === "print" ||
+    q === "report" ||
+    q === "briefing"
+  ) {
+    out.openReportExport = true;
+  }
+
+  if (/\b(360|vr\s*lab|vr\s*room|virtual\s+reality|showroom)\b/i.test(q) || q === "vr") {
+    out.openVrRoom = true;
+    return out;
+  }
+
+  if (/\b(blueprint|3d\s*model|exploded\s*view|hardware\s*anatomy|parts?\s*3d)\b/i.test(q)) {
+    out.switchWorkspace = "blueprint";
+    return out;
+  }
+
+  if (/\b(3d\s*graph|supply\s*graph|network\s*graph|ownership\s*graph)\b/i.test(q)) {
+    out.switchWorkspace = "graph";
+    return out;
+  }
+
+  if (/\b(globe|world\s*map|route\s*map)\b/i.test(q)) {
+    out.switchWorkspace = "globe";
+    return out;
+  }
+
+  if (/\b(suppliers?|factories|factory\s+list)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "suppliers";
+    return out;
+  }
+  if (/\b(trade\s*&?\s*duties|duties\s+tab|tariff\s+table|tariffs?\s+view|tariffs?)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "tariffs";
+    return out;
+  }
+  if (/\b(customs\s+rulings?|rulings?\s+tab)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "rulings";
+    return out;
+  }
+  if (/\b(logistics|ports?\s+tab|shipping\s+lanes?|corridor\s+forecasts?)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "logistics";
+    return out;
+  }
+  if (/\b(uploads?\s+tab|upload\s+bom|upload\s+files?|uploads?\s*&?\s*parts)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "uploads";
+    return out;
+  }
+  if (/\b(benchmarks?|data\s*&?\s*benchmarks?)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "benchmarks";
+    return out;
+  }
+  if (/\b(overview|analytics|dashboard|intelligence\s+hub|risk\s+hub)\b/i.test(q)) {
+    out.switchWorkspace = "analytics";
+    out.hubTab = "overview";
+    return out;
+  }
+
+  return out;
+}
+
 export function extractDirectivesAndChoices(
   raw: string,
   validAtlasIds?: Set<string>
@@ -202,6 +330,8 @@ export function extractDirectivesAndChoices(
     const prodPart = body.match(/product\s*=\s*([^|\]]+)/i)?.[1]?.trim();
     const stopsPart = body.match(/stops\s*=\s*([^|\]]+)/i)?.[1]?.trim();
     const viewPart = body.match(/view\s*=\s*([^|\]]+)/i)?.[1]?.trim()?.toLowerCase();
+    const tabPart = body.match(/tab\s*=\s*([^|\]]+)/i)?.[1]?.trim()?.toLowerCase();
+    const actionPart = body.match(/action\s*=\s*([^|\]]+)/i)?.[1]?.trim()?.toLowerCase();
 
     if (prodPart && prodPart.length >= 2 && prodPart.length <= 64) {
       directive.product = prodPart.replace(/^["']|["']$/g, "").trim();
@@ -232,6 +362,13 @@ export function extractDirectivesAndChoices(
       directive.switchWorkspace = viewPart;
     } else if (viewPart === "vr" || viewPart === "360" || viewPart === "room") {
       directive.openVrRoom = true;
+    }
+    if (tabPart && VALID_HUB_TABS.has(tabPart as HubTabId)) {
+      directive.hubTab = tabPart as HubTabId;
+      directive.switchWorkspace = directive.switchWorkspace ?? "analytics";
+    }
+    if (actionPart === "export_pdf" || actionPart === "print_report") {
+      directive.openReportExport = true;
     }
   }
 

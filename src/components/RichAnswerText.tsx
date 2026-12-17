@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ArrowRight, ExternalLink, GitBranch } from "lucide-react";
 
 function renderInline(text: string): React.ReactNode[] {
   const tokenRegex =
@@ -92,6 +92,59 @@ function sanitizeDirectives(raw: string): string {
     .trim();
 }
 
+function parseMermaidSteps(code: string): Array<{ from: string; to: string; edgeLabel?: string }> {
+  const labelMap = new Map<string, string>();
+  const cleanNodeLabel = (raw: string): string => {
+    const trimmed = raw.trim();
+    const idMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\s*(?:\[\s*"?([^"\]]+)"?\s*\]|\(\s*"?([^")]+)"?\s*\)|\{\s*"?([^"}]+)"?\s*\})?/);
+    if (!idMatch) return trimmed.replace(/["`]/g, "");
+    const id = idMatch[1];
+    const explicit = (idMatch[2] ?? idMatch[3] ?? idMatch[4] ?? "").trim();
+    if (explicit) {
+      labelMap.set(id, explicit);
+      return explicit;
+    }
+    return labelMap.get(id) ?? id.replace(/[_-]+/g, " ");
+  };
+
+  const edges: Array<{ from: string; to: string; edgeLabel?: string }> = [];
+  for (const rawLine of code.split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/;$/, "");
+    if (
+      !line ||
+      /^(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|subgraph|end|style|classDef|linkStyle|click|%%)/i.test(
+        line
+      )
+    ) {
+      continue;
+    }
+    // Stand-alone node definitions like A[Battery Factory]
+    const defMatch = line.match(/^([A-Za-z0-9_.-]+)\s*[\[\(\{]"?([^"\]\)\}]+)"?[\]\)\}]$/);
+    if (defMatch) {
+      labelMap.set(defMatch[1], defMatch[2].trim());
+      continue;
+    }
+    // Arrow transitions: A -->|label| B or A -- label --> B or A -> B
+    const arrowPipe = line.match(/^(.+?)\s*-{1,2}>\s*\|([^|]+)\|\s*(.+)$/);
+    if (arrowPipe) {
+      edges.push({
+        from: cleanNodeLabel(arrowPipe[1]),
+        edgeLabel: arrowPipe[2].trim(),
+        to: cleanNodeLabel(arrowPipe[3]),
+      });
+      continue;
+    }
+    const arrowSimple = line.match(/^(.+?)\s*(?:-->|==>|-.->|->)\s*(.+)$/);
+    if (arrowSimple) {
+      edges.push({
+        from: cleanNodeLabel(arrowSimple[1]),
+        to: cleanNodeLabel(arrowSimple[2]),
+      });
+    }
+  }
+  return edges.slice(0, 8);
+}
+
 export function RichAnswerText({
   text,
   sources,
@@ -106,10 +159,10 @@ export function RichAnswerText({
 }) {
   const cleanedFull = sanitizeDirectives(text);
   const [visibleLen, setVisibleLen] = useState<number>(() =>
-    streaming ? Math.min(cleanedFull.length, 24) : cleanedFull.length
+    streaming ? Math.min(cleanedFull.length, 18) : cleanedFull.length
   );
 
-  // Smooth, calm reading-pace reveal during live streaming (no jagged chunk jumps!)
+  // Calm, comfortable reading pace during live streaming (~2 chars every 26ms)
   useEffect(() => {
     if (!streaming) {
       setVisibleLen(cleanedFull.length);
@@ -122,14 +175,17 @@ export function RichAnswerText({
     if (visibleLen >= cleanedFull.length) return;
 
     let raf = 0;
-    const step = () => {
-      setVisibleLen((prev) => {
-        const remaining = cleanedFull.length - prev;
-        if (remaining <= 0) return prev;
-        // Steady readable glide: ~3–6 chars/frame (faster only if a huge backlog builds up)
-        const stride = remaining > 400 ? 10 : remaining > 160 ? 6 : 3;
-        return Math.min(cleanedFull.length, prev + stride);
-      });
+    let lastTick = performance.now();
+    const step = (now: number) => {
+      if (now - lastTick >= 26) {
+        lastTick = now;
+        setVisibleLen((prev) => {
+          const remaining = cleanedFull.length - prev;
+          if (remaining <= 0) return prev;
+          const stride = remaining > 900 ? 4 : remaining > 350 ? 3 : 2;
+          return Math.min(cleanedFull.length, prev + stride);
+        });
+      }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -194,6 +250,65 @@ export function RichAnswerText({
     if (!line) {
       flushList(idx);
       idx += 1;
+      continue;
+    }
+
+    // Fenced blocks (convert stray mermaid graphs into visual flow strips rather than raw code dumps)
+    if (line.startsWith("```")) {
+      flushList(idx);
+      const lang = line.slice(3).trim().toLowerCase();
+      const fenceLines: string[] = [];
+      let endIdx = idx + 1;
+      while (endIdx < lines.length && !lines[endIdx].trim().startsWith("```")) {
+        fenceLines.push(lines[endIdx]);
+        endIdx += 1;
+      }
+      const codeBody = fenceLines.join("\n").trim();
+      if (lang === "mermaid") {
+        const steps = parseMermaidSteps(codeBody);
+        if (steps.length > 0) {
+          blocks.push(
+            <div
+              key={`flow-${idx}`}
+              className="my-2 rounded-[10px] border border-[#94C5E8]/22 bg-[#08131E]/85 p-3 grid gap-2"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#78D5E3]">
+                <GitBranch size={12} />
+                <span>Visual Flow</span>
+              </div>
+              <div className="grid gap-1.5">
+                {steps.map((st, sIdx) => (
+                  <div key={sIdx} className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="rounded-[6px] border border-[#94C5E8]/25 bg-[#0D1924] px-2 py-1 text-[#EBF4FA] font-medium">
+                      {st.from}
+                    </span>
+                    <ArrowRight size={12} className="text-[#78D5E3] shrink-0" />
+                    {st.edgeLabel && (
+                      <>
+                        <span className="text-[11px] text-[#90A8BC] italic">{st.edgeLabel}</span>
+                        <ArrowRight size={12} className="text-[#78D5E3] shrink-0" />
+                      </>
+                    )}
+                    <span className="rounded-[6px] border border-[#78D5E3]/35 bg-[#0D1924] px-2 py-1 text-[#78D5E3] font-semibold">
+                      {st.to}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+      } else if (codeBody) {
+        blocks.push(
+          <pre
+            key={`pre-${idx}`}
+            className="my-1.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924] p-2.5 text-xs text-[#EBF4FA] overflow-x-auto font-mono-code"
+          >
+            <code>{codeBody}</code>
+          </pre>
+        );
+      }
+      idx = endIdx < lines.length ? endIdx + 1 : lines.length;
       continue;
     }
 
