@@ -8,8 +8,8 @@ fs.mkdirSync(outDir, { recursive: true });
 
 // Preserve baseline screenshots when available so PR visuals render before/after pairs.
 const baselinePairs = [
-  ["docs/visual-checks/phase4-desktop-home.png", "before-home-desktop.png"],
-  ["docs/visual-checks/phase4-mobile.png", "before-home-mobile.png"],
+  ["docs/visual-checks/baseline-home-desktop.png", "before-home-desktop.png"],
+  ["docs/visual-checks/baseline-home-mobile.png", "before-home-mobile.png"],
 ];
 for (const [srcRel, destName] of baselinePairs) {
   const srcPath = path.resolve(srcRel);
