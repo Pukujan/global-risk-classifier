@@ -226,6 +226,7 @@ describe("Phase 1 Red-First Data Integrity Suite (R1-R7)", () => {
   });
 
   it("R4: enforces Quint Invariant 1 (never places unapproved ai_research RAG chunks or preview-* rows in activeRules)", async () => {
+    vi.spyOn(octoClient, "hasApiKey", "get").mockReturnValue(true);
     vi.spyOn(octoClient, "queryRag").mockResolvedValue({
       ok: true,
       reranked: true,

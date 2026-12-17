@@ -1,0 +1,42 @@
+name: ACS PR check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  acs-pr-check:
+    name: ACS PR check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@v4
+
+      - name: Check out stack helpers
+        uses: actions/checkout@v4
+        with:
+          repository: Pukujan/agent-stack-train
+          ref: main
+          path: .stack-train
+          sparse-checkout: |
+            pcm/src
+            oio/.github/scripts
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate reader-first PR shape & owning issue link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BRANCH: ${{ github.head_ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          PYTHONPATH=.stack-train/pcm/src python -m continuity pr-check --body-file "$RUNNER_TEMP/pr-body.md" --branch "$BRANCH"
+          python .stack-train/oio/.github/scripts/oio_close_refs.py --require-link --repo "$REPO" --body-file "$RUNNER_TEMP/pr-body.md"

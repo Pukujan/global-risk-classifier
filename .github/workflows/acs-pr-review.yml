@@ -1,0 +1,30 @@
+name: Plain pull-request review
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [Quality & State Guardrails]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  pr-review:
+    uses: Pukujan/agent-stack-train/.github/workflows/pr-review.yml@main
+    with:
+      stack_ref: main
+      strict: true
+      ignore_checks: |
+        gates
+        ACS PR check
+        Plain pull-request review
+        review
+        PR visuals capture
+        capture
+        PR visuals publish
+        publish

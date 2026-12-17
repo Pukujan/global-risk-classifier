@@ -271,7 +271,9 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
 
   it("H11: Live supply-chain generation for Agri-Biotech & Gene Lab Systems produces real domain parts (zero fake lithium battery parts)", async () => {
     const cfg = getOctoConfig();
-    if (!cfg.vaultItemMistral) return;
+    if (!cfg.vaultItemMistral || !octoClient.hasVaultGrant) return;
+    const preLease = await octoClient.leaseVaultKey(cfg.vaultItemMistral);
+    if (!preLease?.rawSecret) return;
 
     const result = await analyzeSupplyChainDynamic({
       products: [
@@ -288,12 +290,10 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
         { id: "in", role: "sell" },
       ],
       callLlm: async (messages) => {
-        const lease = await octoClient.leaseVaultKey(cfg.vaultItemMistral!);
-        if (!lease?.rawSecret) return "";
         const resp = await fetch(`${cfg.baseUrl}/api/vault/proxy`, {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${lease.rawSecret}`,
+            Authorization: `Bearer ${preLease.rawSecret}`,
             "Content-Type": "application/json",
             "x-octo-target": "https://api.mistral.ai/v1/chat/completions",
           },

@@ -1,0 +1,18 @@
+name: PR visuals publish
+
+on:
+  workflow_run:
+    workflows: [PR visuals capture]
+    types: [completed]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  publish:
+    uses: Pukujan/agent-stack-train/.github/workflows/pr-visuals-publish.yml@main
+    with:
+      stack_ref: main
