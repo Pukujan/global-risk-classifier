@@ -164,9 +164,9 @@ export function materialProfile(data: VRLiveDashboardData) {
 }
 
 const screens = [
-  [-3.25, 1.46, -1.65, 0.62, "globe", "MARITIME ROUTE"],
-  [1.45, 1.46, -3.25, -0.34, "graph", "Supplier Ownership Network"],
-  [3.35, 1.46, -1.4, -0.66, "analytics", "5-Pillar Risk Summary"],
+  [-2.85, 1.46, -1.95, 0.56, "globe", "MARITIME ROUTE"],
+  [1.35, 1.46, -3.2, -0.32, "graph", "Supplier Ownership Network"],
+  [3.15, 1.46, -1.65, -0.62, "analytics", "5-Pillar Risk Summary"],
 ] as const;
 
 export function Terminals({
