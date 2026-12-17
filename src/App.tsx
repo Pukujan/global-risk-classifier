@@ -71,6 +71,7 @@ import {
 import { BlueprintWorkspace } from "./components/spatial/BlueprintWorkspace.js";
 import { GraphWorkspace } from "./components/spatial/GraphWorkspace.js";
 import { AnalyticsWorkspace } from "./components/spatial/AnalyticsWorkspace.js";
+import { WorkspaceShellNav, type HubTabId } from "./components/spatial/WorkspaceShellNav.js";
 import { ApiMcpShowcasePanel } from "./components/spatial/ApiMcpShowcasePanel.js";
 import { SpatialCockpit } from "./components/spatial/SpatialCockpit.js";
 import type { ScoreDomain } from "../server/dataModel.js";
@@ -401,13 +402,25 @@ export default function App() {
     requestSeq,
   } = machineState.context;
 
+  const [railOverride, setRailOverride] = useState<boolean | null>(null);
+  const [activeHubTab, setActiveHubTab] = useState<HubTabId>("overview");
+  const railExpanded = railOverride ?? (workspace === "analytics");
+
   const goToWorkspace = (ws: SpatialWorkspace) => {
     setVrFocusRequest(null);
+    setRailOverride(null);
     send({ type: "SWITCH_WORKSPACE", workspace: ws });
     void navigate({
       to: spatialViewToPath(ws, false),
       search: (prev) => prev,
     });
+  };
+
+  const selectHubTab = (tab: HubTabId) => {
+    setActiveHubTab(tab);
+    if (workspace !== "analytics") {
+      goToWorkspace("analytics");
+    }
   };
 
   const setVrOverview = (open: boolean) => {
@@ -454,6 +467,7 @@ export default function App() {
     typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
   const chatFullscreen = requestedChatFullscreen || (isCompact && activePanel === "chat" && !overviewOpen);
+  const railWidthPx = overviewOpen || chatFullscreen ? 0 : railExpanded ? 220 : 56;
   const [uploadedDocContext, setUploadedDocContext] = useState<string>("");
   const [uploadingFiles, setUploadingFiles] = useState<boolean>(false);
   const [chatDragOver, setChatDragOver] = useState<boolean>(false);
@@ -1908,6 +1922,8 @@ export default function App() {
       requestMotion={gyro.requestHardwarePermission}
       gyroRef={gyro.gyroRef}
       gyroEnabled={gyro.enabled}
+      onToggleGyro={handleToggleGyro}
+      railWidthPx={railWidthPx}
       gestureCue={
         activeDragHub
           ? `Drop ${activeDragHub.name} onto a part or zone`
@@ -2018,6 +2034,12 @@ export default function App() {
               activeTopicLabel={cockpitStats.productName}
               selectedDomain={urlScoreDomain}
               onSelectDomain={setUrlScoreDomain}
+              activeHubTab={activeHubTab}
+              onSelectHubTab={setActiveHubTab}
+              onUploadFiles={(files, note) => void handleUploadProjectFiles(files, note)}
+              uploadingFiles={uploadingFiles}
+              hasUploadedDocs={Boolean(uploadedDocContext.trim())}
+              onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
               onOpenApiPanel={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskRule={(q) => handleAsk("llm", q)}
@@ -2051,7 +2073,9 @@ export default function App() {
                   }
                 }}
                 bottomOffsetClass={
-                  workspace === "globe" ? "bottom-[72px]" : "bottom-3"
+                  workspace === "globe"
+                    ? "bottom-[136px] md:bottom-[72px]"
+                    : "bottom-[72px] md:bottom-3"
                 }
               />
             )}
@@ -2073,222 +2097,42 @@ export default function App() {
         />
       )}
       {/* =====================================================================
-          UNIFIED DARK SPATIAL TOP COMMAND BAR + VIRTUAL DESKTOP SWITCHER
+          STUDIO KIT DEPTH-DRIVEN NAVIGATION SHELL
          ===================================================================== */}
       {!chatFullscreen && !overviewOpen && (
-        <header
-          ref={topBarRef}
-          className="workspace-bar fixed top-0 inset-x-0 h-[54px] z-[75] spatial-glass border-x-0 border-t-0 px-3 flex items-center justify-between gap-2"
-        >
-          {/* Left: Projects + Active Research Context Pill & Route */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              aria-label="Projects" title="Projects & Examples"
-              aria-pressed={!overviewOpen && activePanel === "projects"}
-              onClick={() => {
-                if (overviewOpen) {
-                  requestVrStation("projects");
-                } else {
-                  setProjectsFullscreenDefault(false);
-                  send({ type: "TOGGLE_PANEL", panel: "projects" });
-                }
-              }}
-              className={`h-9 px-2 sm:px-2.5 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
-                activePanel === "projects"
-                  ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
-              }`}
-            >
-              <FolderOpen size={14} />
-              <span className="hidden xl:inline">Projects</span>
-            </button>
-
-            {(hasProduct || routeStops.length > 0) ? (
-              <div className="hidden sm:flex items-center h-9 rounded-[8px] border border-[#00F59B]/35 bg-[#071822]/90 overflow-hidden min-w-0 max-w-[180px] md:max-w-[260px] lg:max-w-[330px]">
-                {hasProduct && (
-                  <button
-                    type="button"
-                    title={`Active research: ${cockpitStats.productName}`}
-                    onClick={() => send({ type: "OPEN_CHAT" })}
-                    className="h-full px-2.5 text-xs font-semibold text-[#00F59B] hover:bg-[#00F59B]/10 truncate cursor-pointer min-w-0 max-w-[120px] md:max-w-[175px]"
-                  >
-                    {cockpitStats.productName}
-                  </button>
-                )}
-                {hasProduct && routeStops.length > 0 && (
-                  <span className="h-4 w-px bg-[#94C5E8]/20 shrink-0" />
-                )}
-                <button
-                  type="button"
-                  aria-label={`Edit route · ${routeTriggerLabel}`}
-                  title="Edit active route"
-                  aria-expanded={overlay === "route"}
-                  onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-                  className={`h-full px-2 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors min-w-0 shrink-0 ${
-                    overlay === "route"
-                      ? "bg-[#00F59B]/15 text-[#00F59B]"
-                      : "text-[#BAE6FD] hover:text-[#EBF4FA]"
-                  }`}
-                >
-                  <span className="truncate font-mono-code text-[11px]">
-                    {routeStops.length ? routeTriggerLabel : "Add route"}
-                  </span>
-                  <ChevronDown size={12} className="shrink-0" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                aria-label="Edit route · No route" title="Add route"
-                aria-expanded={overlay === "route"}
-                onClick={() => send({ type: "TOGGLE_OVERLAY", overlay: "route" })}
-                className={`h-9 px-2 rounded-[8px] border text-xs font-semibold hidden sm:flex items-center gap-1 cursor-pointer transition-colors min-w-0 max-w-[125px] ${
-                  overlay === "route"
-                    ? "border-[#00F59B]/60 bg-[#00F59B]/15 text-[#00F59B]"
-                    : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
-                }`}
-              >
-                <span className="truncate font-mono-code text-[11px]">Add route</span>
-                <ChevronDown size={13} className="shrink-0" />
-              </button>
-            )}
-          </div>
-
-          {/* Center: Spatial VR Room Switcher + Overview Toggle */}
-          <nav
-            aria-label="Virtual workspaces"
-            className="flex items-center gap-1 rounded-[9px] border border-[#94C5E8]/18 bg-[#04080B]/75 p-1 shrink-0"
-          >
-            {WORKSPACE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = !overviewOpen && workspace === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-hand-page={tab.id}
-                  aria-label={tab.label}
-                  title={overviewOpen ? `Focus ${tab.label}` : tab.label}
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (overviewOpen) {
-                      requestVrStation(tab.id);
-                    } else {
-                      goToWorkspace(tab.id);
-                    }
-                  }}
-                  className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                    active
-                      ? "bg-[#00F59B]/16 text-[#00F59B] border border-[#00F59B]/45"
-                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                  }`}
-                >
-                  <Icon size={16} />
-                  <span className="hidden sm:inline">{tab.label}</span>
-                </button>
-              );
-            })}
-            <span className="h-4 w-px bg-[#94C5E8]/18 mx-0.5" />
-            <button
-              type="button"
-              data-hand-page="vr"
-              aria-label={overviewOpen ? "Exit 360° VR" : "Enter 360° VR"}
-              title={overviewOpen ? "Exit 360° VR" : "Enter 360° VR"}
-              aria-pressed={overviewOpen}
-              onClick={() => setVrOverview(!overviewOpen)}
-              className={`h-8 px-2 rounded-[7px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                overviewOpen
-                  ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/55"
-                  : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-              }`}
-            >
-              <Glasses size={17} />
-              <span className="hidden sm:inline">{overviewOpen ? "Exit VR" : "360° VR"}</span>
-            </button>
-          </nav>
-
-          {/* Right: Gyro + Authoritative Chat + Walk + Share */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              aria-label={gyro.enabled ? "Disable VR gyroscope" : "Enable VR gyroscope"}
-              title={gyro.enabled ? "Disable gyroscope" : "Enable gyroscope"}
-              aria-pressed={gyro.enabled}
-              onClick={handleToggleGyro}
-              className={`h-9 w-9 rounded-[8px] border hidden md:flex items-center justify-center cursor-pointer transition-colors ${
-                gyro.enabled
-                  ? "border-[#00F59B]/45 bg-[#00F59B]/12 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#90A8BC] hover:text-[#EBF4FA]"
-              }`}
-            >
-              <Orbit size={14} />
-            </button>
-
-            <button
-              type="button"
-              aria-label="Inspect /v1 API and MCP"
-              title="Inspect /v1 Open Risk API & MCP"
-              aria-pressed={!overviewOpen && activePanel === "api"}
-              onClick={() => send({ type: "TOGGLE_PANEL", panel: "api" })}
-              className={`h-9 px-2.5 rounded-[8px] border font-mono-code text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                activePanel === "api"
-                  ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50"
-              }`}
-            >
-              <Terminal size={14} className="text-[#00F59B]" />
-              <span className="hidden md:inline">/v1 API</span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="Research chat" title="Research chat"
-              aria-pressed={!overviewOpen && activePanel === "chat"}
-              onClick={() => {
-                if (overviewOpen) {
-                  requestVrStation("chat");
-                } else {
-                  send({ type: "TOGGLE_PANEL", panel: "chat" });
-                }
-              }}
-              className={`h-9 px-2.5 lg:px-3 rounded-[8px] border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                activePanel === "chat"
-                  ? "border-[#00F59B] bg-[#00F59B]/18 text-[#00F59B]"
-                  : "border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#00F59B]/45"
-              }`}
-            >
-              <MessageSquare size={14} />
-              <span className="hidden lg:inline">Chat</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={walkLoading}
-              onClick={handleStartWalk}
-              className="h-9 px-2.5 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 text-xs font-semibold hidden lg:flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Play size={13} className="text-[#38BDF8]" />
-              <span>{walkLoading ? "Loading" : "Walk"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="Share brief" title={shareCopied ? "Copied" : "Copy brief"}
-              onClick={handleCopyShareBrief}
-              className="h-9 w-9 rounded-[8px] border border-[#94C5E8]/20 bg-[#0D1924]/80 text-[#EBF4FA] hover:border-[#38BDF8]/50 hidden sm:flex items-center justify-center cursor-pointer transition-colors"
-            >
-              {shareCopied ? (
-                <Check size={14} className="text-[#00F59B]" />
-              ) : (
-                <Share2 size={14} className="text-[#38BDF8]" />
-              )}
-            </button>
-          </div>
-
-          {/* Route Popover */}
-          {overlay === "route" && (
-            <div className="absolute left-3 top-[58px] w-[390px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[10px] spatial-glass p-3 grid gap-3 shadow-2xl fade-slide-in">
+        <WorkspaceShellNav
+          shellRef={topBarRef}
+          workspace={workspace}
+          activeHubTab={activeHubTab}
+          productName={cockpitStats.productName}
+          hasProduct={hasProduct}
+          routeLabel={routeStops.length ? routeTriggerLabel : "Add route"}
+          hasRoute={routeStops.length > 0}
+          activePanel={activePanel}
+          overlay={overlay === "route" ? "route" : "none"}
+          walkLoading={walkLoading}
+          shareCopied={shareCopied}
+          railExpanded={railExpanded}
+          onToggleRailExpanded={() => setRailOverride(!railExpanded)}
+          onSelectWorkspace={(ws) => goToWorkspace(ws)}
+          onSelectHubTab={(tab) => selectHubTab(tab)}
+          onEnterVrLab={() => setVrOverview(true)}
+          onTogglePanel={(panel) => {
+            if (panel === "projects") setProjectsFullscreenDefault(false);
+            send({ type: "TOGGLE_PANEL", panel });
+          }}
+          onToggleRouteOverlay={() =>
+            send({ type: "TOGGLE_OVERLAY", overlay: "route" })
+          }
+          onCloseActiveLayer={() => {
+            if (overlay === "route") send({ type: "CLOSE_OVERLAY" });
+            else send({ type: "CLOSE_PANEL" });
+          }}
+          onStartWalk={handleStartWalk}
+          onShareBrief={handleCopyShareBrief}
+          routePopover={
+            overlay === "route" ? (
+              <div className="absolute left-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[58px] w-[390px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[10px] border border-[#1E2936] bg-[#090D13]/96 backdrop-blur-xl text-[#F1F5F9] p-3 grid gap-3 shadow-2xl fade-slide-in">
               <div className="grid gap-1.5">
                 {routeStops.map((stop, idx) => {
                   const loc = byId.get(stop.id);
@@ -2415,8 +2259,9 @@ export default function App() {
                 ))}
               </div>
             </div>
-          )}
-        </header>
+          ) : null
+          }
+        />
       )}
 
       {/* =====================================================================
@@ -3584,7 +3429,7 @@ export default function App() {
 
       {/* Bottom Floating JARVIS Command Bar (Only on unobstructed Globe view) */}
       {workspace === "globe" && !overviewOpen && activePanel === "none" && !walkActive && !walkLoading && (
-        <div className="fixed bottom-4 left-4 right-[66px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[540px] sm:max-w-[calc(100vw-160px)] z-30">
+        <div className="fixed bottom-[74px] md:bottom-4 left-4 right-[66px] md:left-[calc(50%+var(--workspace-rail-w,56px)/2)] md:right-auto md:-translate-x-1/2 md:w-[540px] md:max-w-[calc(100vw-var(--workspace-rail-w,56px)-160px)] z-30">
           <form
             onSubmit={handleSubmitAsk}
             className="research-entry spatial-glass flex items-center gap-2 p-1.5"

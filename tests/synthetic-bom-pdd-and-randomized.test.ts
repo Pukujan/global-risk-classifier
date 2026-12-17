@@ -668,7 +668,7 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     expect(parsed[1].entityKind).toBe("person");
   });
 
-  it("UI Invariants: keeps floating workspace wings & Hands & voice strictly inside 360 VR, drops top-bar Examples clutter, and enforces shadcn Charts", () => {
+  it("UI Invariants: keeps floating workspace wings & Hands & voice strictly inside 360 VR, enforces Studio Kit hybrid navigation shell, and removes duplicate chrome", () => {
     const cockpitSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/spatial/SpatialCockpit.tsx"),
       "utf8"
@@ -678,6 +678,8 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     const appSrc = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
     expect(appSrc).toMatch(/\{overviewOpen\s*&&\s*\([\s\S]*?<HandDesk/);
     expect(appSrc).not.toMatch(/overlay === "examples"/);
+    expect(appSrc).toContain("WorkspaceShellNav");
+    expect(appSrc).not.toContain("Enable VR gyroscope");
 
     const analyticsSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/spatial/AnalyticsWorkspace.tsx"),
@@ -687,6 +689,25 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     expect(analyticsSrc).toContain("ChartTooltipContent");
     expect(analyticsSrc).toContain("ChartLegendContent");
     expect(analyticsSrc).toContain("HoverCard");
+    expect(analyticsSrc).toContain("surface-clarity");
+    expect(analyticsSrc).not.toContain("<span>/v1 API</span>");
+
+    const hubSubViewsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/HubSubViews.tsx"),
+      "utf8"
+    );
+    expect(hubSubViewsSrc).toContain("ThreeTierTruthRibbon");
+    expect(hubSubViewsSrc).toContain("SuppliersView");
+    expect(hubSubViewsSrc).toContain("TariffsView");
+    expect(hubSubViewsSrc).toContain("RulingsView");
+    expect(hubSubViewsSrc).toContain("LogisticsView");
+    expect(hubSubViewsSrc).toContain("UploadsView");
+
+    const vrSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/spatial/VRRoom360.tsx"),
+      "utf8"
+    );
+    expect(vrSrc).toContain("Exit VR Lab");
 
     const apiPanelSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/spatial/ApiMcpShowcasePanel.tsx"),

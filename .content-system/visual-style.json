@@ -1,21 +1,45 @@
 {
   "schema_version": "content-generation.visual-style.v1",
+  "direction": "Depth-Driven Hybrid — Paper & Precision Cobalt (Clarity) + Obsidian & Sensor Telemetry (3D & VR)",
   "reference_asset": "docs/visual-checks/Research-lab.png",
   "generation_workflow": "built-in image_gen",
   "narrative_roles": ["hero", "problem", "supporting", "evidence", "story", "social"],
   "palette": {
-    "background": "#0a0f1a",
-    "primary": "#38bdf8",
-    "accent": "#22d3ee",
-    "warm_accent": "#f59e0b",
-    "text": "#f8fafc"
+    "depth_clarity": {
+      "paper": "#F5F7FA",
+      "card": "#FFFFFF",
+      "hairline": "#DCE3EE",
+      "cobalt": "#15368A",
+      "slate": "#5B677A",
+      "ink": "#0F172A",
+      "alert": "#E64528",
+      "spark": "#D7F520"
+    },
+    "depth_telemetry": {
+      "obsidian": "#070A0E",
+      "graphite": "#0E141C",
+      "surface_raised": "#141B24",
+      "hairline": "#1E2936",
+      "signal_white": "#F1F5F9",
+      "sensor_ice": "#78D5E3",
+      "lock_red": "#E53935",
+      "warm_accent": "#F59E0B"
+    },
+    "background": "#070A0E",
+    "surface": "#0E141C",
+    "primary": "#15368A",
+    "accent": "#78D5E3",
+    "warm_accent": "#F59E0B",
+    "text": "#F1F5F9"
   },
   "subjects": [
-    "3D hardware product blueprint, interactive world supply-chain globe, and spatial research lab workstation"
+    "Bright paper-white Swiss executive Intelligence Hub dashboards bridging seamlessly into dark obsidian 3D hardware inspection and architectural 360-degree VR spatial showroom"
   ],
   "composition": [
-    "keep the active physical product and route clear and legible",
-    "avoid overlapping floating chrome over selected measurements"
+    "Depth 01 Clarity (Intelligence Hub, Uploads, Reading) uses Paper #F5F7FA ground, #FFFFFF cards, #DCE3EE 1px hairlines, Precision Cobalt #15368A primary actions, and Signal Vermilion #E64528 strictly for alerts",
+    "Depth 02-03 Telemetry (3D Studio & 360 VR Lab) uses Matte Obsidian #070A0E, Graphite #0E141C, Sensor Ice #78D5E3 leader telemetry, and Lock Red #E53935 restricted part tags",
+    "Slim 3-anchor top bar, collapsible desktop left rail, and thumb-first 4-slot+More phone bar",
+    "Keep 360 VR spatial controls strictly isolated inside the 360 VR Lab"
   ],
   "text_policy": "narrative raster assets carry one short title plus one short subtitle; icons, SVGs, logos, and tiny helper graphics remain text-free",
   "roles": {
@@ -27,6 +51,7 @@
   },
   "reject_when": [
     "secrets or private credentials visible in captures",
-    "fabricated compliance scores or fake starter parts shown on blank boot"
+    "fabricated compliance scores or fake starter parts shown on blank boot",
+    "VR motion/hand controls leaking into flat analytics or 3D studio views"
   ]
 }

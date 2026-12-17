@@ -1,6 +1,8 @@
 {
   "schema_version": "content-generation.brand-language.v1",
   "name": "Global Risk Guide",
+  "wordmark": "GLOBAL RISK GUIDE",
+  "tagline": "One route. Every rule.",
   "personality": [
     "plain-spoken",
     "evidence-backed",

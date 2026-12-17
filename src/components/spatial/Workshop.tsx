@@ -56,6 +56,7 @@ export function Workshop({
 
   gyroRef,
   gyroEnabled,
+  onToggleGyro,
   requestMotion,
 }: {
   liveData: VRLiveDashboardData;
@@ -66,6 +67,7 @@ export function Workshop({
 
   gyroRef: React.MutableRefObject<GyroState>;
   gyroEnabled: boolean;
+  onToggleGyro?: () => void;
   requestMotion: () => Promise<boolean>;
 }) {
   const [panels, setPanels] = useState<StationId[]>([]);
@@ -275,19 +277,34 @@ export function Workshop({
                   : ""}
           </p>
         </div>
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+          {onToggleGyro && (
+            <button
+              type="button"
+              onClick={onToggleGyro}
+              aria-label="Toggle motion sensor"
+              aria-pressed={gyroEnabled}
+              className={`rounded-full px-3 py-2 text-xs font-medium border transition-colors cursor-pointer ${
+                gyroEnabled
+                  ? "border-[#78D5E3]/60 bg-[#78D5E3]/15 text-[#78D5E3]"
+                  : "border-[#1E2936] bg-[#0E141C]/85 text-[#94A3B8] hover:text-[#F1F5F9]"
+              }`}
+            >
+              Motion
+            </button>
+          )}
           <button type="button" onClick={onPanorama} aria-label="Open 360° workshop"
-            className="flex items-center gap-1.5 rounded-full px-3 py-2 text-sm text-cyan-100 bg-cyan-200/10 hover:bg-cyan-200/20">
+            className="flex items-center gap-1.5 rounded-full px-3 py-2 text-sm text-[#78D5E3] bg-[#0E141C]/85 border border-[#1E2936] hover:border-[#78D5E3]/50 cursor-pointer">
             <Compass size={16}/> 360°<span className="hidden sm:inline">room</span>
           </button>
         <button
           type="button"
           onClick={onExit}
-          aria-label="Exit VR"
-          className="pointer-events-auto shrink-0 flex items-center gap-1 text-sm text-slate-200 rounded-full py-2 px-3 hover:bg-white/10"
+          aria-label="Exit VR Lab"
+          className="pointer-events-auto shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9] rounded-full py-2 px-3.5 border border-[#1E2936] bg-[#090D13]/92 hover:border-[#78D5E3]/55 cursor-pointer"
         >
-          <ChevronLeft size={16} />
-          <span className="hidden sm:inline">Exit VR</span><span className="sm:hidden">Exit</span>
+          <ChevronLeft size={15} className="text-[#78D5E3]" />
+          <span>Exit VR Lab</span>
         </button>
         </div>
       </header>
