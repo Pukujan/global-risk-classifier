@@ -22,7 +22,7 @@ export interface FivePillarScorecardItem {
 const US_OR_NA_ID = new Set(["us", "nyc", "ny", "ca", "tx", "nj", "mx", "ca_prov", "toronto", "canada"]);
 
 const BATTERY_CONSUMER_RE =
-  /\b(battery|ebike|e-bike|micromobility|lithium|charger|heated|speaker|chair|reclin|coin battery|power bank|scooter)\b/i;
+  /\b(battery|batteries|ebike|e-bike|e-bikes|micromobility|lithium|charger|heated|ororo|vest|jacket|garment|helmet|speaker|chair|reclin|coin battery|power bank|scooter)\b/i;
 
 function dedupeByTitleAndJurisdiction<T extends { title: string; jurisdictionName: string }>(
   items: T[]
@@ -170,6 +170,13 @@ export function filterAnalyticsForResearch(
 
   const filteredFuture = deduped.futureOutlook.filter((fut) => {
     const jLower = fut.jurisdictionName.toLowerCase();
+    if (
+      params.products.length > 0 &&
+      !batteryRelevant &&
+      BATTERY_CONSUMER_RE.test(`${fut.title} ${fut.impact ?? ""}`)
+    ) {
+      return false;
+    }
     if (jLower.includes("global") && includeSemiconductorRules) return true;
     if (!batteryRelevant && /battery passport/i.test(fut.title)) {
       return matchesRouteJurisdiction("eu", fut.jurisdictionName, activeJurisdictions);

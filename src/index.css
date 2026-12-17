@@ -611,21 +611,78 @@
   color: #15368A;
 }
 [data-panel-tone="clarity"] .bg-\[\#0D1924\],
-[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/85,
+[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/55,
+[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/65,
 [data-panel-tone="clarity"] .bg-\[\#0D1924\]\/75,
+[data-panel-tone="clarity"] .bg-\[\#0D1924\]\/85,
+[data-panel-tone="clarity"] .bg-\[\#0C2A3E\],
 [data-panel-tone="clarity"] .bg-\[\#0C2A3E\]\/70,
 [data-panel-tone="clarity"] .bg-\[\#0B1722\]\/85,
+[data-panel-tone="clarity"] .bg-\[\#0B1017\],
+[data-panel-tone="clarity"] .bg-\[\#0B1017\]\/90,
+[data-panel-tone="clarity"] .bg-\[\#0E141C\],
+[data-panel-tone="clarity"] .bg-\[\#070A0E\],
 [data-panel-tone="clarity"] .bg-\[\#040B12\],
 [data-panel-tone="clarity"] .bg-\[\#040B12\]\/45,
+[data-panel-tone="clarity"] .bg-\[\#04080B\]\/75,
 [data-panel-tone="clarity"] .bg-\[\#08131E\]\/90,
 [data-panel-tone="clarity"] .bg-\[\#081118\],
 [data-panel-tone="clarity"] .bg-\[\#081118\]\/85,
 [data-panel-tone="clarity"] .bg-\[\#081118\]\/95 {
   background-color: #F5F7FA;
 }
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/10,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/12,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/14,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/15,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/16,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/22,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/24,
+[data-panel-tone="clarity"] .bg-\[\#78D5E3\]\/25,
 [data-panel-tone="clarity"] .bg-sky-300\/10 {
-  background-color: #EEF2F7;
+  background-color: #EEF3FF;
+  border-color: #CBD5E1;
+}
+[data-panel-tone="clarity"] .border-\[\#1E2936\],
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/12,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/14,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/15,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/16,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/20,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/25,
+[data-panel-tone="clarity"] .border-\[\#94C5E8\]\/28 {
   border-color: #DCE3EE;
+}
+[data-panel-tone="clarity"] .bg-\[\#3B2609\]\/45,
+[data-panel-tone="clarity"] .bg-\[\#3B2609\]\/50,
+[data-panel-tone="clarity"] .bg-\[\#3B2609\]\/70,
+[data-panel-tone="clarity"] .bg-\[\#3B2609\]\/75 {
+  background-color: #FFFBEB;
+}
+[data-panel-tone="clarity"] .text-\[\#FDE68A\],
+[data-panel-tone="clarity"] .text-\[\#FEF3C7\]\/90,
+[data-panel-tone="clarity"] .text-\[\#FCD34D\]\/80 {
+  color: #92400E;
+}
+[data-panel-tone="clarity"] .bg-\[\#3F1215\]\/45,
+[data-panel-tone="clarity"] .bg-\[\#3F1215\]\/50,
+[data-panel-tone="clarity"] .bg-\[\#3F1215\]\/70,
+[data-panel-tone="clarity"] .bg-\[\#3F1215\]\/75 {
+  background-color: #FEF2F2;
+}
+[data-panel-tone="clarity"] .text-\[\#FECACA\],
+[data-panel-tone="clarity"] .text-\[\#FEE2E2\]\/90,
+[data-panel-tone="clarity"] .text-\[\#FCA5A5\]\/80 {
+  color: #991B1B;
+}
+[data-panel-tone="clarity"] input,
+[data-panel-tone="clarity"] textarea {
+  background-color: #FFFFFF;
+  color: #0F172A;
+  border-color: #CBD5E1;
+}
+[data-panel-tone="clarity"] .recharts-cartesian-axis-tick-value tspan {
+  fill: #475569;
 }
 [data-panel-tone="clarity"] code {
   background-color: #EEF2F7;
