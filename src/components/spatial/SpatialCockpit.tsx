@@ -247,22 +247,7 @@ export function SpatialCockpit({
         return;
       }
 
-      const mod = e.ctrlKey || e.metaKey;
       if (overviewOpen || !is3DWorkspace) return;
-
-      if (mod && e.shiftKey) {
-        emitTransientCue("Tilt 3D");
-      } else if (e.shiftKey && !mod) {
-        emitTransientCue("Pan 3D");
-      } else if (mod) {
-        emitTransientCue(
-          workspace === "blueprint"
-            ? "Explode / Swipe view"
-            : workspace === "graph"
-            ? "Expand rings / Swipe view"
-            : "Depth / Swipe view"
-        );
-      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -511,9 +496,13 @@ export function SpatialCockpit({
         />
       )}
 
-      {/* Ephemeral Whisper-Quiet Gesture Mode Cue (Cleanly positioned under top bar, never overlapping Hubs or Ask bar) */}
+      {/* Ephemeral Whisper-Quiet Gesture / Action Cue (Positioned clear of top-left Blueprint lineup strip) */}
       {gestureCue && !overviewOpen && (
-        <div className="pointer-events-none fixed top-[64px] left-1/2 -translate-x-1/2 z-[76] rounded-full border border-[#00F59B]/45 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1 font-mono-code text-[11px] font-semibold text-[#00F59B] shadow-[0_8px_28px_rgba(0,0,0,0.6)] fade-slide-in">
+        <div
+          className={`pointer-events-none fixed top-[66px] z-[76] rounded-full border border-[#00F59B]/45 bg-[#081118]/92 backdrop-blur-md px-3.5 py-1 font-mono-code text-[11px] font-semibold text-[#00F59B] shadow-[0_8px_28px_rgba(0,0,0,0.6)] fade-slide-in ${
+            isCompact ? "left-1/2 -translate-x-1/2" : "right-4"
+          }`}
+        >
           {gestureCue}
         </div>
       )}

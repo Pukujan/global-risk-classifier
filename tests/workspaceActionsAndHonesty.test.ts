@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { createActor } from "xstate";
+import { BriefingMarkdown } from "../src/components/spatial/BriefingReportModal.js";
 import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
@@ -571,5 +574,54 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     );
     expect(switchedFromEbike.inferred).toBe(true);
     expect(switchedFromEbike.products[0].name).toBe("Ultrasonic Plastic Welder");
+  });
+
+  it("renders Executive PDF Briefing answers as formatted HTML without raw Markdown or directives", () => {
+    const sample = [
+      "### Economical Plastic Recycling — Lean Machine Line",
+      "",
+      "For an economical setup, pick a **small-scale mechanical recycling line** (~$15k–$60k *estimated*).",
+      "",
+      "1. **Shredder/Crusher** — turns scrap into flakes.",
+      "2. **Extruder/Pelletizer** — melts flakes into pellets.",
+      "",
+      "- **Duty note:** Verify `HS 8477.80` locally.",
+      "",
+      "| Stage | Est. Role |",
+      "| --- | --- |",
+      "| China | Source |",
+      "",
+      '[[WORKSPACE_ACTION: {"products":["Plastic Shredder","Extruder Pelletizer"]}]]',
+    ].join("\n");
+
+    const html = renderToStaticMarkup(createElement(BriefingMarkdown, { text: sample }));
+    expect(html).toContain("<h3");
+    expect(html).toContain("<strong");
+    expect(html).toContain("<em");
+    expect(html).toContain("<ol");
+    expect(html).toContain("<ul");
+    expect(html).toContain("<li");
+    expect(html).toContain("<table");
+    expect(html).not.toContain("###");
+    expect(html).not.toContain("**");
+    expect(html).not.toContain("WORKSPACE_ACTION");
+
+    const modalSrc = readFileSync("src/components/spatial/BriefingReportModal.tsx", "utf8");
+    expect(modalSrc).toContain("<BriefingMarkdown");
+    expect(modalSrc).not.toContain("whitespace-pre-line");
+  });
+
+  it("fixes chat deletion (executeGraph + soft-delete), Blueprint timeout, and Tilt 3D overlap", () => {
+    const storageSrc = readFileSync("server/storage.ts", "utf8");
+    const fleetSrc = readFileSync("server/fleetModels.ts", "utf8");
+    const cockpitSrc = readFileSync("src/components/spatial/SpatialCockpit.tsx", "utf8");
+
+    expect(storageSrc).toContain("this.client.executeGraph(");
+    expect(storageSrc).toContain("deleted: true");
+    expect(storageSrc).toContain("r.deleted === true");
+    expect(fleetSrc).not.toContain("AbortSignal.timeout(60000)");
+    expect(fleetSrc).toContain("timeoutMs = 15000");
+    expect(cockpitSrc).not.toContain('emitTransientCue("Tilt 3D")');
+    expect(cockpitSrc).toContain('isCompact ? "left-1/2 -translate-x-1/2" : "right-4"');
   });
 });

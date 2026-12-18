@@ -231,6 +231,30 @@ export class OctoClient {
     };
   }
 
+  async executeGraph(
+    query: string,
+    language: "sql" | "cypher" | "gremlin" = "sql",
+    namespace = "default"
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.request<Record<string, unknown>>(
+      "/api/graph/execute",
+      {
+        method: "POST",
+        body: {
+          workspaceId: this.cfg.workspaceId,
+          namespace,
+          language,
+          query,
+        },
+        timeoutMs: 10000,
+      }
+    );
+    return {
+      ok: res.ok,
+      error: res.ok ? undefined : String(res.data?.error ?? res.rawText),
+    };
+  }
+
   async projectLedgerGraph(): Promise<{ ok: boolean; data: Record<string, unknown> | null }> {
     const res = await this.request<Record<string, unknown>>("/api/graph/project", {
       method: "POST",
