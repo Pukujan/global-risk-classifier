@@ -54,6 +54,7 @@ import {
   formatRagContextBlock,
   inferProductsFromQuestion,
   inferStopsFromQuestion,
+  isGenericNonProductName,
   normalizeRouteStops,
   orderStopsForGraphWalk,
   retrieveRerankedRagChunks,
@@ -1301,6 +1302,9 @@ app.patch("/api/sessions/:id", async (req, res) => {
       req.body?.selectedProduct !== undefined
         ? req.body.selectedProduct
         : session.selectedProduct,
+    selectedProducts: Array.isArray(req.body?.selectedProducts)
+      ? req.body.selectedProducts
+      : session.selectedProducts,
     facts: req.body?.facts ? { ...session.facts, ...req.body.facts } : session.facts,
     selectedLocations: Array.isArray(req.body?.selectedLocations)
       ? req.body.selectedLocations
@@ -1748,7 +1752,7 @@ app.post("/api/chat/ask", async (req, res) => {
       : "9. CRITICAL: Always answer the user's ACTUAL question first. NEVER hijack an unrelated product (such as solar or plastic recycling) to e-bikes.",
     explainOnly
       ? ""
-      : '10. If updating workspace state/navigation/route roles ("origin"|"assemble"|"transit"|"use"|"sell"), append ONE single-line JSON block at the very bottom: [[WORKSPACE_ACTION: {"product":"optional","stops":[{"id":"cn","role":"origin"},{"id":"nj","role":"use"}],"switchWorkspace":"optional globe|blueprint|graph|analytics|vr","hubTab":"optional overview|suppliers|tariffs|rulings|logistics|uploads|benchmarks","surfaceMode":"optional friendly|technical","openReportExport":false,"startWalk":false}]]. Omit unchanged fields.',
+      : '10. If updating workspace state/navigation/route roles ("origin"|"assemble"|"transit"|"use"|"sell"), append ONE single-line JSON block at the very bottom: [[WORKSPACE_ACTION: {"product":"optional","products":["optional Exact Machine 1","optional Exact Machine 2"],"stops":[{"id":"<origin_id>","role":"origin"},{"id":"<dest_id>","role":"use"}],"switchWorkspace":"optional globe|blueprint|graph|analytics|vr","hubTab":"optional overview|suppliers|tariffs|rulings|logistics|uploads|benchmarks","surfaceMode":"optional friendly|technical","openReportExport":false,"startWalk":false}]]. Omit unchanged fields and NEVER invent an unmentioned destination like New Jersey or emit generic names like "Machinery" or "Regulations".',
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -1779,22 +1783,24 @@ app.post("/api/chat/ask", async (req, res) => {
   let rawAnswer = parsedMeta.cleanText;
   const a2uiChoices: A2UIChoiceCard[] = parsedMeta.choices;
 
-  if (!explainOnly && parsedMeta.directive.product && !finalProductsInferred) {
-    const cleanName = parsedMeta.directive.product;
-    if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
-      finalProducts = [
-        {
-          id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-          name: cleanName,
-          type: "custom",
-          isStandalone: true,
-          salesChannel: facts.salesChannel,
-        },
-      ];
-      finalProductsInferred = true;
-    }
+  const askDirectiveProductNames = (
+    parsedMeta.directive.products?.length
+      ? parsedMeta.directive.products
+      : parsedMeta.directive.product
+      ? [parsedMeta.directive.product]
+      : []
+  ).filter((name) => !isGenericNonProductName(name));
+  if (!explainOnly && askDirectiveProductNames.length > 0) {
+    finalProducts = askDirectiveProductNames.map((cleanName) => ({
+      id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      name: cleanName,
+      type: "custom",
+      isStandalone: true,
+      salesChannel: facts.salesChannel,
+    }));
+    finalProductsInferred = true;
   }
-  if (!explainOnly && parsedMeta.directive.stops && parsedMeta.directive.stops.length >= 1 && !finalStopsInferred) {
+  if (!explainOnly && parsedMeta.directive.stops && parsedMeta.directive.stops.length >= 1) {
     finalNormalizedStops = parsedMeta.directive.stops;
     finalStopsInferred = true;
   }
@@ -1882,6 +1888,7 @@ app.post("/api/chat/ask", async (req, res) => {
         ...existingSession,
         title: genericTitle ? cleanTitle : existingSession.title,
         selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
+        selectedProducts: finalProducts.length > 0 ? finalProducts : existingSession.selectedProducts,
         selectedLocations: finalNormalizedStops.map((s) => s.id),
         updatedAt: new Date().toISOString(),
       });
@@ -2177,32 +2184,30 @@ app.post("/api/chat/stream", async (req, res) => {
   const questionMentionsEbike = /\b(e-?bike|ebike|bicycle|micromobility|scooter)\b/i.test(
     question
   );
-  if (!explainOnly && parsedDirectives.directive.product) {
-    const cleanName = parsedDirectives.directive.product;
-    if (
-      !finalProductsInferred ||
-      (finalProducts[0]?.type === "ebike" && !questionMentionsEbike)
-    ) {
-      if (cleanName.toLowerCase() !== finalProducts[0]?.name.toLowerCase()) {
-        finalProducts = [
-          {
-            id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-            name: cleanName,
-            type: "custom",
-            isStandalone: true,
-            salesChannel: facts.salesChannel,
-          },
-        ];
-        finalProductsInferred = true;
-      }
-    }
+  const streamDirectiveProductNames = (
+    parsedDirectives.directive.products?.length
+      ? parsedDirectives.directive.products
+      : parsedDirectives.directive.product
+      ? [parsedDirectives.directive.product]
+      : []
+  ).filter((name) => !isGenericNonProductName(name));
+  if (!explainOnly && streamDirectiveProductNames.length > 0) {
+    finalProducts = streamDirectiveProductNames.map((cleanName) => ({
+      id: `prod-custom-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      name: cleanName,
+      type: "custom",
+      isStandalone: true,
+      salesChannel: facts.salesChannel,
+    }));
+    finalProductsInferred = true;
   } else if (
     !explainOnly &&
     !finalProductsInferred &&
     !questionMentionsEbike &&
     (finalProducts.length === 0 || finalProducts[0]?.type === "ebike") &&
     parsedDirectives.choices.length > 0 &&
-    parsedDirectives.choices[0].productName
+    parsedDirectives.choices[0].productName &&
+    !isGenericNonProductName(parsedDirectives.choices[0].productName)
   ) {
     const cleanName = parsedDirectives.choices[0].productName;
     finalProducts = [
@@ -2361,6 +2366,7 @@ app.post("/api/chat/stream", async (req, res) => {
             ...existingSession,
             title: genericTitle ? cleanTitle : existingSession.title,
             selectedProduct: finalProducts[0] ?? existingSession.selectedProduct,
+            selectedProducts: finalProducts.length > 0 ? finalProducts : existingSession.selectedProducts,
             selectedLocations: finalNormalizedStops.map((s) => s.id),
             updatedAt: new Date().toISOString(),
           });

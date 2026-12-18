@@ -104,7 +104,7 @@ export function BlueprintWorkspace({
   onLocateOrigin,
   onPreviewAlternateOrigin,
   onAskAboutPart,
-  productPicker: _productPicker,
+  productPicker,
   onOpenResearch,
   surfaceTone = "telemetry",
 }: {
@@ -755,7 +755,12 @@ export function BlueprintWorkspace({
         {!isPaper && stageScales}
         <div ref={mountRef} className="relative w-full h-full" />
 
-        <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col gap-2">
+        <div className="absolute top-3 left-3 right-3 pointer-events-none z-30 flex flex-col items-start gap-2">
+        {productPicker && (
+          <div className={isPaper ? "surface-clarity pointer-events-auto max-w-full" : "pointer-events-auto max-w-full"}>
+            {productPicker}
+          </div>
+        )}
         {hoveredComp && !inspectorOpen && !dropTargetPartId && (
           <div
             data-blueprint-hover="true"

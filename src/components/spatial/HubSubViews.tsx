@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -198,8 +198,8 @@ export function SuppliersView({
   onOpenUploads: () => void;
   onAskRule: (q: string) => void;
 }) {
-  const [queryName, setQueryName] = useState("Huawei");
-  const [submittedName, setSubmittedName] = useState("Huawei");
+  const [queryName, setQueryName] = useState("");
+  const [submittedName, setSubmittedName] = useState("");
   const [countryFilter, setCountryFilter] = useState("");
 
   const screenQuery = useQuery<
@@ -286,7 +286,24 @@ export function SuppliersView({
           </button>
         </form>
 
-        {screenQuery.isFetching ? (
+        {!submittedName.trim() ? (
+          <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#475569] flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Type any supplier, factory, or parent company above to screen against official sanctions &amp; forced-labor lists
+              {routeStops.length ? ` along ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : ""}.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setQueryName("Huawei");
+                setSubmittedName("Huawei");
+              }}
+              className="px-2.5 py-1 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#15368A] cursor-pointer"
+            >
+              Try sample entity check
+            </button>
+          </div>
+        ) : screenQuery.isFetching ? (
           <div className="text-xs text-[#5B677A] py-4">Checking official sanctions &amp; UFLPA lists…</div>
         ) : hits.length === 0 ? (
           <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#475569] flex items-center justify-between gap-2">
@@ -417,10 +434,22 @@ export function TariffsView({
     "cn";
   const defaultDest =
     routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "us";
+  const defaultHsCode = supplyChain?.components?.[0]?.hs6Code ?? "";
 
   const [origin, setOrigin] = useState(defaultOrigin);
   const [destination, setDestination] = useState(defaultDest);
-  const [hsCode, setHsCode] = useState("850760");
+  const [hsCode, setHsCode] = useState(defaultHsCode);
+
+  useEffect(() => {
+    setOrigin(defaultOrigin);
+  }, [defaultOrigin]);
+  useEffect(() => {
+    setDestination(defaultDest);
+  }, [defaultDest]);
+  useEffect(() => {
+    if (defaultHsCode) setHsCode(defaultHsCode);
+    else setHsCode("");
+  }, [defaultHsCode]);
 
   const tariffQuery = useQuery<
     ApiEnvelope<{ origin: string; destination: string; hsCode: string | null; tariffs: EffectiveLaneTariff[] }>
@@ -584,9 +613,14 @@ export function RulingsView({
   activeProducts: ProductSpec[];
   onAskRule: (q: string) => void;
 }) {
-  const defaultQuery = activeProducts[0]?.name || "battery";
+  const defaultQuery = activeProducts.map((p) => p.name).slice(0, 2).join(" ") || "";
   const [searchQ, setSearchQ] = useState(defaultQuery);
   const [submittedQ, setSubmittedQ] = useState(defaultQuery);
+
+  useEffect(() => {
+    setSearchQ(defaultQuery);
+    setSubmittedQ(defaultQuery);
+  }, [defaultQuery]);
 
   const searchQuery = useQuery<ApiEnvelope<V1RegulationsSearchResponse>>({
     queryKey: ["v1-regs-hub", submittedQ],

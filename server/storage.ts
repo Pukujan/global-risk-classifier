@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ChatSession,
   ClarifyingFacts,
+  ProductSpec,
   ResearchRunResult,
   ReviewQueueItem,
 } from "./types.js";
@@ -123,6 +124,7 @@ export class OctoStorageAdapter {
       title: String(r.title ?? "Untitled session"),
       mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
       selectedProduct: parseJsonField(r.selectedProductJson, null),
+      selectedProducts: parseJsonField<ProductSpec[] | undefined>(r.selectedProductsJson, undefined),
       facts: parseJsonField(r.factsJson, DEFAULT_FACTS),
       selectedLocations: parseJsonField(r.selectedLocationsJson, []),
       createdAt: String(r.createdAt ?? ""),
@@ -179,6 +181,7 @@ export class OctoStorageAdapter {
       title: String(r.title ?? "Untitled session"),
       mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
       selectedProduct: parseJsonField(r.selectedProductJson, null),
+      selectedProducts: parseJsonField<ProductSpec[] | undefined>(r.selectedProductsJson, undefined),
       facts: parseJsonField(r.factsJson, DEFAULT_FACTS),
       selectedLocations: parseJsonField(r.selectedLocationsJson, []),
       createdAt: String(r.createdAt ?? ""),
@@ -234,6 +237,9 @@ export class OctoStorageAdapter {
           title: session.title,
           mode: session.mode,
           selectedProductJson: JSON.stringify(session.selectedProduct),
+          selectedProductsJson: JSON.stringify(
+            session.selectedProducts ?? (session.selectedProduct ? [session.selectedProduct] : [])
+          ),
           factsJson: JSON.stringify(session.facts),
           selectedLocationsJson: JSON.stringify(session.selectedLocations),
           createdAt: session.createdAt,

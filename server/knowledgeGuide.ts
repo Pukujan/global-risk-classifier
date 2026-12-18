@@ -151,6 +151,32 @@ export function roleLabelFor(role: RouteStopRole): string {
   return "Sell here";
 }
 
+const GENERIC_NON_PRODUCT_WORDS = new Set([
+  "machinery", "machine", "machines", "equipment", "hardware", "device", "devices",
+  "system", "systems", "product", "products", "regulations", "regulation", "rules",
+  "rule", "tariffs", "tariff", "duties", "duty", "permits", "permit", "requirements",
+  "requirement", "risks", "risk", "routes", "route", "options", "alternatives",
+  "suppliers", "supplier", "components", "component", "parts", "part", "blueprint",
+  "blueprints", "compliance", "controls", "sanctions", "standards", "certificates",
+  "certifications", "reports", "plan", "plans", "strategy", "strategies", "costs",
+  "cost", "prices", "price", "customs", "logistics", "shipping", "freight",
+  "distributor bridge plan", "bridge plan",
+]);
+
+export function isGenericNonProductName(name: string): boolean {
+  const normalized = name.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!normalized || normalized.length < 2) return true;
+  if (GENERIC_NON_PRODUCT_WORDS.has(normalized)) return true;
+  if (
+    /^(?:the|my|our|this|that|best|new|these|those|import|export)\s+(?:machinery|machine|machines|equipment|hardware|regulations?|rules?|tariffs?|requirements?|risks?|routes?)$/i.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function inferProductsFromQuestion(
   question: string,
   fallbackProducts: ProductSpec[],
@@ -314,35 +340,40 @@ export function inferProductsFromQuestion(
   }
 
   const customMatch = q.match(
-    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|cold[- ]?chain vaccine freezers?|vaccine freezers?|desalination units?|marine desalination|surgical robotics?|surgical robots?|coffee roasters?|thermal cyclers?|sequencing reagents?|construction equipment|machinery|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|hardware|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
+    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|cold[- ]?chain vaccine freezers?|vaccine freezers?|desalination units?|marine desalination|surgical robotics?|surgical robots?|coffee roasters?|thermal cyclers?|sequencing reagents?|construction equipment|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
   );
   if (customMatch) {
     const label = customMatch[1]
       .split(/\s+/)
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" ");
-    return {
-      products: [
-        {
-          id: `prod-custom-${customMatch[1].replace(/\s+/g, "-")}`,
-          name: label,
-          type: "custom",
-          isStandalone: true,
-          salesChannel,
-        },
-      ],
-      inferred: true,
-    };
+    if (!isGenericNonProductName(label)) {
+      return {
+        products: [
+          {
+            id: `prod-custom-${customMatch[1].replace(/\s+/g, "-")}`,
+            name: label,
+            type: "custom",
+            isStandalone: true,
+            salesChannel,
+          },
+        ],
+        inferred: true,
+      };
+    }
   }
 
   // Catch phrasing like "build/make/sell/bring/export <custom product> in/to ..."
+  const explicitSwitchVerb = /\b(switch\s+to|change\s+to|instead\s+(?:use|research|do)|pivot\s+to|replace\s+with)\b/.test(q);
   const verbPhrase = q.match(
     /\b(?:build|make|manufacture|assemble|sell|ship|import|export|source|bring|supply)\s+(?:a\s+|an\s+|my\s+|our\s+|advanced\s+|affordable\s+|modern\s+)?([a-z0-9][a-z0-9 -]{2,32}?)\s+(?:from|in|to|into|across|for)\b/
   );
-  if (verbPhrase) {
+  if (verbPhrase && (fallbackProducts.length === 0 || explicitSwitchVerb)) {
     const candidate = verbPhrase[1].trim();
     if (
       candidate.length >= 3 &&
+      !isGenericNonProductName(candidate) &&
+      !/\b(regulations?|rules?|tariffs?|requirements?|risks?|routes?|machinery|equipment)$/.test(candidate) &&
       !/^(them|it|this|that|goods|items|products|things|units|stock|inventory|company|business|pipeline|route|best pipeline)$/.test(
         candidate
       )
@@ -1540,10 +1571,16 @@ export function filterAndRankRagMatches(params: {
     ) {
       continue;
     }
+    const isCrossSectorRule =
+      inAllowedJurisdiction &&
+      /\b(customs|tariff|duties|duty|hs\s*code|hts|section\s*301|usmca|evfta|rcep|cepa|forced\s+labor|uflpa|sanctions|ofac|bis\s+ear|export\s+control|dual-?use|ce\s+mark|ukca|machinery\s+directive|2023\/1230|qcvn|bis-?crs|import(?:er)?\s+code|iec|environmental|air\s+quality|aqmd|wastewater|discharge|epr|conformity)\b/.test(
+        combinedHay
+      );
     if (
       hasCustomOrBlankProduct &&
       !wantsBatteryOrBike &&
       !wantsSemi &&
+      !isCrossSectorRule &&
       distinctiveDomainTokens.length > 0 &&
       !distinctiveDomainTokens.some((tok) => combinedHay.includes(tok))
     ) {

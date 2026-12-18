@@ -304,7 +304,7 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
             max_tokens: 3200,
             response_format: { type: "json_object" },
           }),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(30000),
         });
         if (!resp.ok) return "";
         const json = (await resp.json()) as {
@@ -318,5 +318,5 @@ describe("Hidden Holdout Evaluation Suite (H1–H6)", () => {
     expect(result.unavailable).toBe(false);
     expect(result.components.length).toBeGreaterThanOrEqual(2);
     expect(result.components.some((c) => /Lithium-Ion Battery Pack|Power Pack & Actuation/i.test(c.component))).toBe(false);
-  }, 25000);
+  }, 35000);
 });

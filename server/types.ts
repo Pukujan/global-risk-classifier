@@ -132,6 +132,7 @@ export interface ChatSession {
   title: string;
   mode: "guest" | "reviewer";
   selectedProduct: ProductSpec | null;
+  selectedProducts?: ProductSpec[];
   facts: ClarifyingFacts;
   selectedLocations: string[];
   createdAt: string;

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -409,6 +409,13 @@ export function AnalyticsWorkspace({
 }) {
   const hasActiveResearch = activeProducts.length > 0 || routeStops.length > 0;
   const [scopeOverride, setScopeOverride] = useState<AnalyticsScope | null>(null);
+  const prevHasResearchRef = useRef(hasActiveResearch);
+  useEffect(() => {
+    if (!prevHasResearchRef.current && hasActiveResearch) {
+      setScopeOverride(null);
+    }
+    prevHasResearchRef.current = hasActiveResearch;
+  }, [hasActiveResearch]);
   const scope: AnalyticsScope = hasActiveResearch
     ? scopeOverride ?? "active"
     : "global";
@@ -703,7 +710,9 @@ export function AnalyticsWorkspace({
             </h1>
             {hasActiveResearch && scope === "active" && (
               <p className="m-0 text-[13px] font-medium text-[#5B677A]">
-                {activeTopicLabel || activeProducts[0]?.name || "Active research"}
+                {activeProducts.length > 1
+                  ? activeProducts.map((p) => p.name).join(" · ")
+                  : activeProducts[0]?.name || activeTopicLabel || "Active research"}
                 {routeStops.length > 0 ? ` · ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : ""}
               </p>
             )}
@@ -1556,8 +1565,10 @@ export function AnalyticsWorkspace({
               <h2 className="text-base font-semibold tracking-tight text-[#0F172A] m-0">
                 Assembly hub comparison
               </h2>
-              {supplyChain?.productCategory && (
-                <span className="text-xs text-[#15368A] text-right">{supplyChain.productCategory}</span>
+              {(activeProducts[0]?.name || supplyChain?.productCategory) && (
+                <span className="text-xs text-[#15368A] text-right">
+                  {activeProducts[0]?.name || supplyChain?.productCategory}
+                </span>
               )}
             </div>
 
