@@ -1,13 +1,18 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createActor } from "xstate";
 import {
   buildBaselineGraphWalkStops,
   buildRoleAwareStops,
+  filterAndRankRagMatches,
   inferProductsFromQuestion,
   inferStopsFromQuestion,
+  isGenericNonProductName,
   normalizeRouteStops,
   roleLabelFor,
 } from "../server/knowledgeGuide.js";
+import { spatialInstructions } from "../server/spatialPrompt.js";
+import { buildSupplyChainPromptContext } from "../server/supplyChainEngine.js";
 import {
   detectNavigationIntent,
   extractDirectivesAndChoices,
@@ -435,5 +440,118 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
       expect(model.hitObjects.length).toBeGreaterThan(0);
       model.dispose();
     }
+  });
+
+  it("never lets generic words like 'machinery' or 'regulations' hijack an active researched product", () => {
+    const recycler = inferProductsFromQuestion("economical plastic recycler", [], "b2b");
+    expect(recycler.inferred).toBe(true);
+    expect(recycler.products[0].name).toBe("Plastic Recycling Machinery");
+
+    const followup = inferProductsFromQuestion(
+      "best machinery for this and best routes, and wht are the risk and requirements , can u generate me blueprint",
+      recycler.products,
+      "b2b"
+    );
+    expect(followup.inferred).toBe(false);
+    expect(followup.products[0].name).toBe("Plastic Recycling Machinery");
+
+    const regQuery = inferProductsFromQuestion(
+      "Break down the component sourcing hubs, tariffs, and import/export regulations for Distributor Bridge Plan across my route",
+      [{ id: "prod-pcb", name: "PCB Assembly", type: "custom", isStandalone: true, salesChannel: "b2b" }],
+      "b2b"
+    );
+    expect(regQuery.inferred).toBe(false);
+    expect(regQuery.products[0].name).toBe("PCB Assembly");
+
+    expect(isGenericNonProductName("Machinery")).toBe(true);
+    expect(isGenericNonProductName("Regulations")).toBe(true);
+    expect(isGenericNonProductName("Plastic Recycling Machinery")).toBe(false);
+    expect(isGenericNonProductName("Extruder Pelletizer")).toBe(false);
+  });
+
+  it("parses multi-machine authoritative products[] arrays and supports full correction overrides", () => {
+    const valid = new Set(["cn", "ca"]);
+    const leanTwo = extractDirectivesAndChoices(
+      '### Lean 2-Machine Line\n\nUse shredder + pelletizer.\n\n[[WORKSPACE_ACTION: {"products":["Plastic Shredder","Extruder Pelletizer"],"stops":[{"id":"cn","role":"origin"},{"id":"ca","role":"use"}]}]]',
+      valid
+    );
+    expect(leanTwo.directive.products).toEqual(["Plastic Shredder", "Extruder Pelletizer"]);
+    expect(leanTwo.directive.product).toBe("Plastic Shredder");
+    expect(leanTwo.directive.stops).toEqual([
+      { id: "cn", role: "origin" },
+      { id: "ca", role: "use" },
+    ]);
+
+    const corrected = extractDirectivesAndChoices(
+      '### Switched to Freeze Dryer\n\nUpdated.\n\n[[WORKSPACE_ACTION: {"products":["Commercial Solar Freeze Dryer"],"stops":[{"id":"cn","role":"origin"},{"id":"ca","role":"use"}]}]]',
+      valid
+    );
+    expect(corrected.directive.products).toEqual(["Commercial Solar Freeze Dryer"]);
+  });
+
+  it("strips dangling 'three concepts:' lead-ins when no valid choice cards were parsed", () => {
+    const parsed = extractDirectivesAndChoices(
+      "Here is how recycling works.\n\nHere are three functionally different machine concepts across the workflow:",
+      new Set(["cn", "ca"])
+    );
+    expect(parsed.choices).toHaveLength(0);
+    expect(parsed.cleanText).toBe("Here is how recycling works.");
+  });
+
+  it("uses direct Trans-Pacific lanes (never Panama Canal) for China -> California and removes hardcoded NJ prompt examples", () => {
+    const ctx = buildSupplyChainPromptContext({
+      primaryName: "Plastic Recycling Machinery",
+      stops: [
+        { id: "cn", role: "origin" },
+        { id: "ca", role: "use" },
+      ],
+    });
+    expect(ctx.corridorRiskSummary.toLowerCase()).toContain("trans-pacific");
+    expect(ctx.corridorRiskSummary.toLowerCase()).toContain("never via panama canal");
+
+    const promptText = spatialInstructions.join("\n");
+    expect(promptText).not.toContain('"id":"nj"');
+    expect(promptText).toContain('"products":');
+    expect(promptText.toLowerCase()).toContain("never invent or assume a destination");
+  });
+
+  it("keeps cross-sector jurisdiction rules for custom products while still blocking e-bike/battery contamination", () => {
+    const matches = [
+      {
+        title: "California AQMD Extrusion Air Quality Permit",
+        content: "Industrial plastics facilities operating extrusion lines in California require local air quality discharge permits.",
+        metadata: { jurisdictionId: "ca", perspective: "policy_owner" },
+        similarity: 0.42,
+      },
+      {
+        title: "CPSC Lithium-Ion E-Bike Battery Fire Recall",
+        content: "Recall of micromobility lithium-ion battery packs for electric bicycles due to thermal runaway.",
+        metadata: { jurisdictionId: "us", perspective: "policy_owner" },
+        similarity: 0.85,
+      },
+    ];
+    const ranked = filterAndRankRagMatches({
+      matches,
+      question: "economical plastic recycler",
+      products: [{ id: "prod-rec", name: "Plastic Recycling Machinery", type: "custom" }],
+      stops: [{ id: "cn", role: "origin" }, { id: "ca", role: "use" }],
+    });
+    expect(ranked.map((r) => r.title)).toEqual(["California AQMD Extrusion Air Quality Permit"]);
+  });
+
+  it("enforces frontend single-authority wiring (no Blueprint hijack, no Huawei/850760/robotic-arm leaks)", () => {
+    const appSrc = readFileSync("src/App.tsx", "utf8");
+    const bpSrc = readFileSync("src/components/spatial/BlueprintWorkspace.tsx", "utf8");
+    const hubSrc = readFileSync("src/components/spatial/HubSubViews.tsx", "utf8");
+    const apiSrc = readFileSync("src/components/spatial/ApiMcpShowcasePanel.tsx", "utf8");
+
+    expect(appSrc).not.toContain("categoryQuery.data?.productOptions?.length && firstProduct");
+    expect(appSrc).toContain("activeProducts={selectedProducts}");
+    expect(bpSrc).not.toContain("productPicker: _productPicker");
+    expect(bpSrc).toContain("{productPicker && (");
+    expect(hubSrc).not.toContain('useState("Huawei")');
+    expect(hubSrc).not.toContain('useState("850760")');
+    expect(apiSrc).toContain("const hasWorkspaceContext = activeProducts.length > 0;");
+    expect(apiSrc).toContain("Sample Benchmark Preview (no active search yet)");
   });
 });

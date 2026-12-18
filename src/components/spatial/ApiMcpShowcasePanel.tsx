@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -315,11 +315,15 @@ export function ApiMcpShowcasePanel({
   const [showRawJson, setShowRawJson] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Tariffs & CSL live tester inputs
-  const [tariffOrigin, setTariffOrigin] = useState<string>("cn");
-  const [tariffDest, setTariffDest] = useState<string>("us");
-  const [tariffHs6, setTariffHs6] = useState<string>("850760");
-  const [entityQuery, setEntityQuery] = useState<string>("HiSilicon");
+  // Tariffs & CSL live tester inputs (synced to active workspace context when present)
+  const [tariffOrigin, setTariffOrigin] = useState<string>(
+    routeStops.find((s) => s.role === "origin")?.id ?? "cn"
+  );
+  const [tariffDest, setTariffDest] = useState<string>(
+    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "us"
+  );
+  const [tariffHs6, setTariffHs6] = useState<string>("");
+  const [entityQuery, setEntityQuery] = useState<string>("");
   const [regSearchInput, setRegSearchInput] = useState<string>("");
   const [mcpProbeResult, setMcpProbeResult] = useState<string | null>(null);
   const [mcpProbing, setMcpProbing] = useState<boolean>(false);
@@ -327,18 +331,26 @@ export function ApiMcpShowcasePanel({
   const originBase =
     typeof window !== "undefined" ? window.location.origin : "";
 
-  const hasWorkspaceContext =
-    activeProducts.length > 0 && routeStops.length > 0;
+  const hasWorkspaceContext = activeProducts.length > 0;
   const selectedPreset =
     BENCHMARK_PRESETS.find((p) => p.id === presetId) ?? BENCHMARK_PRESETS[0];
+
+  useEffect(() => {
+    const o = routeStops.find((s) => s.role === "origin")?.id;
+    const d = routeStops.find((s) => s.role === "sell" || s.role === "use")?.id;
+    if (o) setTariffOrigin(o);
+    if (d) setTariffDest(d);
+  }, [routeStops]);
 
   const evalPayload = useMemo(() => {
     if (hasWorkspaceContext) {
       const pName = activeProducts[0].name;
       const inferredHs6 = /battery/i.test(pName)
         ? "850760"
-        : /robot|arm|machinery/i.test(pName)
+        : /robot|arm/i.test(pName)
         ? "847950"
+        : /recycl/i.test(pName)
+        ? "847780"
         : /e-?bike|bicycle/i.test(pName)
         ? "871160"
         : undefined;
@@ -700,7 +712,7 @@ export function ApiMcpShowcasePanel({
           {!hasWorkspaceContext && (
             <div className="grid gap-1.5">
               <span className="text-[11px] text-[#90A8BC]">
-                Preview a benchmark route
+                Sample Benchmark Preview (no active search yet)
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {BENCHMARK_PRESETS.map((p) => (

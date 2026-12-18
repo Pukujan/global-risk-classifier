@@ -59,6 +59,7 @@ export type HubTabId =
 
 export interface StreamedSpatialDirective {
   product?: string;
+  products?: string[];
   stops?: Array<{ id: string; role: RouteStopRole }>;
   focusLocationId?: string;
   switchWorkspace?: "globe" | "blueprint" | "graph" | "analytics";
@@ -578,8 +579,25 @@ export function extractDirectivesAndChoices(
       const obj = JSON.parse(actionMatch[1]) as Record<string, unknown>;
       if (obj && typeof obj === "object") {
         const prod = typeof obj.product === "string" ? obj.product.trim() : "";
-        if (prod && prod.length >= 2 && prod.length <= 64) {
+        if (prod && prod.length >= 2 && prod.length <= 72) {
           directive.product = prod;
+        }
+        if (Array.isArray(obj.products)) {
+          const seen = new Set<string>();
+          const parsedProds: string[] = [];
+          for (const rawItem of obj.products) {
+            if (typeof rawItem !== "string") continue;
+            const trimmed = rawItem.trim();
+            const key = trimmed.toLowerCase();
+            if (!trimmed || trimmed.length < 2 || trimmed.length > 72 || seen.has(key)) continue;
+            seen.add(key);
+            parsedProds.push(trimmed);
+            if (parsedProds.length >= 6) break;
+          }
+          if (parsedProds.length > 0) {
+            directive.products = parsedProds;
+            if (!directive.product) directive.product = parsedProds[0];
+          }
         }
         if (Array.isArray(obj.stops)) {
           const parsedStops: Array<{ id: string; role: RouteStopRole }> = [];
@@ -677,7 +695,11 @@ export function extractDirectivesAndChoices(
   if (choicesMatch) {
     cleanText = cleanText.replace(choicesMatch[0], "").trim();
     try {
-      const arr = JSON.parse(choicesMatch[1]) as unknown;
+      const normalizedJson = choicesMatch[1]
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .replace(/,\s*([}\]])/g, "$1");
+      const arr = JSON.parse(normalizedJson) as unknown;
       if (Array.isArray(arr)) {
         arr.slice(0, 4).forEach((item, idx) => {
           if (!item || typeof item !== "object") return;
@@ -704,6 +726,13 @@ export function extractDirectivesAndChoices(
   cleanText = cleanText
     .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES|AGENT_UI)[\s\S]*$/i, "")
     .trim();
+
+  // If no valid choice cards were parsed, strip any dangling lead-in sentence that promised cards right below it
+  if (choices.length === 0) {
+    cleanText = cleanText
+      .replace(/\s*[^\n.!?]*\b(?:three|3|following)\b[^\n.!?]*\b(?:concepts?|options?|machines?|choices?)\b[^\n.!?]*:\s*$/i, "")
+      .trim();
+  }
 
   return { cleanText, choices, directive, agentUi };
 }

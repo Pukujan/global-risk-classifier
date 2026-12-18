@@ -467,14 +467,32 @@ export default function App() {
     }
   };
 
-  const syncUrlSession = (sid: string | null) => {
+  const syncUrlSession = (sid: string | null, clearProductFocus = true) => {
     const targetPath = spatialViewToPath(workspace, overviewOpen) as AppRoutePath;
     void navigate({
       to: targetPath,
       search: (prev) => {
-        if (sid && sid === prev.session) return prev;
-        const next = { ...prev, session: sid ?? undefined };
-        return next.session || next.domain || next.product || next.room ? next : {};
+        if (sid && sid === prev.session && !clearProductFocus) return prev;
+        const next = {
+          ...prev,
+          session: sid ?? undefined,
+          ...(clearProductFocus || sid !== prev.session
+            ? { category: undefined, product: undefined }
+            : {}),
+        };
+        return next.session || next.domain || next.product || next.category || next.room ? next : {};
+      },
+      replace: true,
+    });
+  };
+
+  const clearUrlProductFocus = (targetPath?: AppRoutePath) => {
+    void navigate({
+      to: targetPath ?? (spatialViewToPath(workspace, overviewOpen) as AppRoutePath),
+      search: (prev) => {
+        if (!prev.category && !prev.product) return prev;
+        const next = { ...prev, category: undefined, product: undefined };
+        return next.session || next.domain || next.room ? next : {};
       },
       replace: true,
     });
@@ -605,6 +623,13 @@ export default function App() {
     queryFn: async () => (await fetch("/api/analytics/compliance")).json(),
   });
 
+  const isBroadSectorName = (name?: string | null) => {
+    if (!name) return false;
+    return /^(agricultur(?:al|e)\s*(?:tech|machinery)?|biotech|gene\s*tech|semiconductors?|consumer\s*electronics|industrial\s*robotics)$/i.test(
+      name.trim()
+    );
+  };
+
   const categoryQuery = useQuery<SupplyChainAnalysis | null>({
     queryKey: [
       "supply-chain",
@@ -616,13 +641,17 @@ export default function App() {
     staleTime: 300_000,
     queryFn: async ({signal}) => {
       if (selectedProducts.length === 0) return null;
+      const exactProduct =
+        selectedProducts.length > 1 ||
+        Boolean(selectedProducts[0]?.id?.startsWith("choice-")) ||
+        !isBroadSectorName(selectedProducts[0]?.name);
       const res = await fetch("/api/supply-chain/analyze", {
         signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           products: selectedProducts,
-          exactProduct: selectedProducts[0]?.id?.startsWith("choice-"),
+          exactProduct,
           routeStops,
           facts,
         }),
@@ -657,12 +686,19 @@ export default function App() {
     }
   });
   const supplyChainQuery = focusedSpec ? detailQuery : categoryQuery;
-  const firstProduct = categoryQuery.data?.productCategory || category;
+  const firstProduct = category;
   const latestChoices = followUps.at(-1)?.choices ?? [];
-  const productPicker = category && firstProduct ? <ProductPicker category={category}
-    current={supplyChainQuery.data?.productCategory || focusProduct || firstProduct}
-    options={[...new Set([firstProduct, ...(categoryQuery.data?.productOptions ?? []),
-      ...selectedProducts.slice(1).map(p=>p.name), ...latestChoices.map(c=>c.productName), ...(focusProduct ? [focusProduct] : [])])]}
+  const pickerOptions = selectedProducts.length > 1
+    ? [...new Set(selectedProducts.map((p) => p.name))]
+    : [...new Set([
+        ...(firstProduct ? [firstProduct] : []),
+        ...(categoryQuery.data?.productOptions ?? []).filter((n) => n && n.trim().length > 1),
+        ...latestChoices.map((c) => c.productName).filter(Boolean),
+        ...(focusProduct ? [focusProduct] : []),
+      ])];
+  const productPicker = category && firstProduct ? <ProductPicker category={selectedProducts.length > 1 ? `Active lineup (${selectedProducts.length} items)` : category}
+    current={focusProduct || firstProduct}
+    options={pickerOptions}
     retry={supplyChainQuery.isError || supplyChainQuery.data?.unavailable ? () => void supplyChainQuery.refetch() : undefined}
     onChoose={name=>{
       if(name === (focusProduct || firstProduct)) return;
@@ -841,9 +877,9 @@ export default function App() {
     if (walkActive) send({ type: "STOP_WALK" });
   }, [routeKey, productsKey]);
 
-  // Single source of truth: NEVER inject fake starter E-bike when selectedProducts is empty
-  const displayedProduct = focusedSpec ?? (categoryQuery.data?.productOptions?.length && firstProduct
-    ? { ...selectedProducts[0], type:"custom" as const, id:"custom-"+firstProduct, name:firstProduct } : undefined);
+  // Single source of truth: Chat + explicit user buttons (`selectedProducts`) are the sole authority.
+  // NEVER let Blueprint's generated `productOptions` silently overwrite `effectiveProducts`!
+  const displayedProduct = focusedSpec;
   const effectiveProducts = displayedProduct ? [displayedProduct] : selectedProducts;
   const hasProduct = selectedProducts.length > 0;
   const activeProductName = effectiveProducts[0]?.name ?? null;
@@ -1056,6 +1092,18 @@ export default function App() {
         salesChannel,
       };
     }
+    if (/\b(plastic\s+recycl\w*|recycl(?:ing|er)\s+(?:plant|line|machinery|system|facility)|solar[- ]powered\s+plastic)\b/.test(q)) {
+      const name = /\bsolar\b/.test(q)
+        ? "Solar-Powered Plastic Recycling Plant"
+        : "Plastic Recycling Machinery";
+      return {
+        id: `prod-custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name,
+        type: "custom",
+        isStandalone: true,
+        salesChannel,
+      };
+    }
     if (/\b(silicon|chip|chips|semiconductor|gpu|processor|wafer)\b/.test(q)) {
       return {
         id: "prod-semiconductor",
@@ -1075,13 +1123,23 @@ export default function App() {
     setBusyQuery(false);
 
     const savedFacts = s.facts ?? DEFAULT_FACTS;
-    const initialSavedProduct = s.selectedProduct ?? null;
+    const savedLineup = Array.isArray(s.selectedProducts) && s.selectedProducts.length > 0
+      ? s.selectedProducts
+      : null;
+    const initialSavedProduct = savedLineup?.[0] ?? s.selectedProduct ?? null;
+    const looksCorruptedGeneric =
+      initialSavedProduct !== null &&
+      /^(machinery|machine|machines|equipment|hardware|regulations?|rules?|tariffs?|product)$/i.test(
+        initialSavedProduct.name.trim()
+      );
     const titleFallback =
-      !initialSavedProduct || initialSavedProduct.type === "ebike"
+      !initialSavedProduct || initialSavedProduct.type === "ebike" || looksCorruptedGeneric
         ? inferProductFromSavedText(s.title, savedFacts.salesChannel)
         : null;
     const initialProducts = titleFallback
       ? [titleFallback]
+      : savedLineup
+      ? savedLineup
       : initialSavedProduct
       ? [initialSavedProduct]
       : [];
@@ -1094,7 +1152,7 @@ export default function App() {
       facts: savedFacts,
       openChat: true,
     });
-    syncUrlSession(s.id);
+    syncUrlSession(s.id, true);
 
     const r = await fetch(`/api/sessions/${s.id}`);
     const data = (await r.json()) as { messages?: ChatMessage[] };
@@ -1194,7 +1252,7 @@ export default function App() {
 
     try {
       const targetStops = overrideStops ?? routeStops;
-      const activeProds = overrideProducts ?? effectiveProducts;
+      const activeProds = overrideProducts ?? selectedProducts;
 
       if (kind === "upcoming") {
         const reports = await fetchAssessments(targetStops, activeProds);
@@ -1342,13 +1400,22 @@ export default function App() {
             switchWorkspace: nextWorkspace,
             openVrRoom: nextVrRoom,
           });
+          if (nextProducts) {
+            clearUrlProductFocus(
+              nextVrRoom === true
+                ? "/vr"
+                : nextWorkspace
+                ? spatialViewToPath(nextWorkspace, false)
+                : undefined
+            );
+          }
           if (nextVrRoom === true) {
-            void navigate({ to: "/vr", search: (prev) => prev });
+            void navigate({ to: "/vr", search: (prev) => ({ ...prev, ...(nextProducts ? { category: undefined, product: undefined } : {}) }) });
           } else if (nextWorkspace && nextWorkspace !== "analytics") {
             if (overviewOpen) send({ type: "SET_OVERVIEW", open: false });
             void navigate({
               to: spatialViewToPath(nextWorkspace, false),
-              search: (prev) => prev,
+              search: (prev) => ({ ...prev, ...(nextProducts ? { category: undefined, product: undefined } : {}) }),
             });
             if (isCompact) {
               send({ type: "CLOSE_PANEL" });
@@ -1438,6 +1505,7 @@ export default function App() {
                 ? (payload.effectiveProducts as ProductSpec[])
                 : undefined;
             if (metaStops || metaProducts) {
+              if (metaProducts) clearUrlProductFocus();
               send({
                 type: "APPLY_CHAT_ACTIONS",
                 requestSeq: mySeq,
@@ -1919,7 +1987,9 @@ export default function App() {
     const latest = followUps[followUps.length - 1];
     return {
       productName: hasProduct
-        ? supplyChainQuery.data?.productCategory || activeProductName || "Product"
+        ? `${activeProductName || selectedProducts[0]?.name || "Product"}${
+            selectedProducts.length > 1 ? ` (+${selectedProducts.length - 1} more)` : ""
+          }`
         : "New guide",
       routeLabel: routeTriggerLabel,
       stopCount: routeStops.length,
@@ -2189,7 +2259,7 @@ export default function App() {
                 analytics={complianceAnalyticsQuery.data ?? null}
                 supplyChain={hasProduct ? supplyChainQuery.data ?? null : null}
                 locations={locationMetrics}
-                activeProducts={effectiveProducts}
+                activeProducts={selectedProducts}
                 routeStops={routeStops}
                 audienceMode={isClaritySurface ? "friendly" : "technical"}
                 activeTopicLabel={cockpitStats.productName}

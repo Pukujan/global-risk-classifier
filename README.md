@@ -2,11 +2,52 @@
 
 Live app: **[https://grc.design-bakery.com](https://grc.design-bakery.com)**
 
-**Global Risk Guide** is an interactive 3D research workspace that helps founders, builders, sourcing teams, and engineering leads figure out **how to build, source, assemble, ship, use, or sell any physical product across the world** — without getting blindsided by hidden safety rules, tariffs, sanctions, or supply-chain bottlenecks.
+**Global Risk Guide** is an interactive 3D research workspace that helps founders, builders, sourcing teams, and engineering leads figure out **how to build, source, assemble, ship, use, or sell any physical product across the world** — without getting blindsided by hidden safety rules, tariffs, sanctions, forced-labor bans, or shipping bottlenecks.
 
-Ask a plain question about any product and route — from a multi-rotor agricultural drone sprayer or solar plastic recycler to gene-lab equipment or power electronics — and every view updates together in real time.
+Ask a plain question about any product and route — from an economical plastic recycling line or agricultural drone sprayer to gene-lab equipment or power electronics — and every view updates together in real time.
 
 > For the local spatial lab workbench at `/vr`, see the [AI research lab plan](docs/AI_RESEARCH_LAB.md) (start with its “Resume here” section before continuing lab work).
+
+---
+
+## Who This Is For
+
+Global Risk Guide supports two audiences seamlessly through the top-bar **Friendly | Technical** toggle:
+
+- **Founders, Product Managers, Strategists & Everyday Builders (`Friendly` mode):** Run self-reliant initial hardware, sourcing, and compliance research in calm, plain everyday English before spending weeks waiting on customs brokers or legal counsel. Heavy charts, raw HS prefixes, and developer endpoints stay neatly tucked out of sight until you ask for them.
+- **Hardware Engineers, Sourcing Leads & Trade Compliance Reviewers (`Technical` mode):** Inspect sub-assembly bills of materials, candidate HS/HTS classifications, stacked tariffs, restricted-party ownership graphs, official citations, calibration metrics, and `/v1` Open Risk Data endpoints.
+
+---
+
+## What It Actually Does
+
+1. **Plain-Language & File-Driven Research:** Start by asking a question in Chat **or** uploading real project files (BOMs, CSVs, certificates, invoices, or ZIP archives).
+2. **Chat & User Buttons Are the Single Authority:** Tell the assistant what you are building, correct it at any time (*"no, not that system — switch to a solar freeze dryer"*), or narrow/expand a multi-machine setup (*"drop the washer and dryer, just keep the lean 2 machines"*). Chat's structured actions and your explicit button clicks immediately update the active lineup across **3D Blueprint**, **3D Supply Network**, **3D Globe**, **Intelligence Hub**, and **360° VR** — never silently substituting unrelated machinery.
+3. **Multi-Machine Lineups:** When your setup spans multiple machines (for example, a 4-stage recycling line or a lean 2-machine line), the workspace tracks and displays **every item in your lineup** as clickable pills on Blueprint and 3D Graph, and focuses rules, tariffs, and risks across those exact items.
+4. **5-Role Trade Route Mapping:** Model real supply chains across **Made**, **Assemble**, **Transit**, **Use here**, and **Sell here** stops — distinguishing a self-operated factory machine from a retail consumer product.
+5. **5-Pillar Risk Scoring & Alternate Hub Comparison:** Evaluate options across **Legal**, **Ethics / Forced Labor**, **Sanctions**, **Tariffs**, and **Logistics**, compare alternative manufacturing hubs side by side, and forecast 30-day shipping chokepoint disruptions.
+6. **Print-Ready PDF Briefings:** Export a clean executive briefing covering your active lineup, route, risks, citations, and open gaps.
+
+---
+
+## Verified Official Data Sources & 3-Tier Honesty Guarantee
+
+Global Risk Guide stores and syncs real public trade, sanctions, regulatory, and maritime datasets through a **Bronze → Silver → Gold** medallion pipeline backed by hybrid semantic and graph retrieval in **OctoDB**, paired with live official-portal lookups when you research a new product or country.
+
+| Category | Official Sources & Feeds | What They Cover |
+| :--- | :--- | :--- |
+| **Tariffs & Trade Agreements** | **USITC HTSUS & Chapter 99 / Section 301 overlays**, **UK Trade Tariff v2**, **USMCA / EVFTA / RCEP / CEPA** rules of origin | Base MFN duties, stacked Section 301/232 surcharges, preferential FTA rates, and regional value content thresholds |
+| **Sanctions, Forced Labor & Ownership** | **US Consolidated Screening List (CSL / BIS / OFAC)**, **DHS UFLPA Forced Labor Entity List**, **EU Financial Sanctions (FSF)**, **UK FCDO Sanctions List**, **GLEIF** corporate ownership graph | Restricted-party matching, forced-labor supply chain bans, and corporate parent/subsidiary ownership exposure |
+| **Product Safety Laws, Standards & Recalls** | **US CPSC** recalls & **Federal Register** notices, **EU Safety Gate / Machinery & CE** rules, **UK UKCA / OPSS**, **India BIS / DGFT / CMVR / FMTTI**, **Vietnam QCVN / MOST**, **China CCC / MOFCOM** dual-use controls, curated **33-jurisdiction** regulatory inventory | Mandatory safety certifications, machinery directives, import authorizations, dual-use export controls, recalls, and pending bills |
+| **Maritime & Geopolitical Disruption** | **IMF PortWatch** vessel transit counts *(Non-Commercial R&D)*, **GDELT** 90-day global maritime event volume & tone, official maritime advisories | 30-day shipping corridor disruption probabilities generated by a walk-forward online logistic forecaster and graded by out-of-sample **Brier Skill** |
+| **User Uploads & Live Grounding** | Uploaded BOMs/certificates/invoices/ZIPs + live official-portal search + **OctoDB Hybrid RAG** | Grounds answers in your real suppliers and certificates first, plus newly discovered official notices for custom products |
+
+### The 3-Tier Honesty Guarantee
+
+Every answer and dashboard separates evidence into three clear tiers:
+1. **Uploaded Factory Files:** Real BOMs, supplier lists, and certificates you upload (until uploaded, suppliers and certificates are explicitly flagged **not screened yet**).
+2. **Verified Official Rules & Feeds:** Government sanctions lists, tariff schedules, recall feeds, and maritime datasets tracked with live freshness manifests inside **Data & Benchmarks**.
+3. **Clearly Labeled Estimates:** Whenever prices, margins, or candidate HS codes come from general background knowledge rather than verified files or official feeds, the app flags them **up front as rough estimates** — never fabricating starter e-bike data or pretending unverified suppliers were cleared.
 
 ---
 
