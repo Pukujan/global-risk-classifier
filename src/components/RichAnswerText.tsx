@@ -87,8 +87,8 @@ function splitTableCells(line: string): string[] {
 
 function sanitizeDirectives(raw: string): string {
   return raw
-    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
-    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES|AGENT_UI):[\s\S]*?\]\]/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES|AGENT_UI):[\s\S]*$/g, "")
     .trim();
 }
 

@@ -820,17 +820,45 @@ nav.workshop-menu button {border-radius: 99px}
   color: #F1F5F9;
 }
 [data-hub-tone="telemetry"] .bg-\[\#F5F7FA\],
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/60,
 [data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/65,
-[data-hub-tone="telemetry"] .bg-\[\#F8FAFC\] {
-  background-color: #070A0E;
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/70,
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/75,
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/80,
+[data-hub-tone="telemetry"] .bg-\[\#F5F7FA\]\/85,
+[data-hub-tone="telemetry"] .bg-\[\#F8FAFC\],
+[data-hub-tone="telemetry"] .bg-\[\#F8FAFC\]\/80,
+[data-hub-tone="telemetry"] .bg-\[\#F8FAFD\] {
+  background-color: #0A1018;
 }
 [data-hub-tone="telemetry"] .bg-\[\#FFFFFF\],
+[data-hub-tone="telemetry"] .bg-\[\#FFFFFF\]\/90,
 [data-hub-tone="telemetry"] .bg-\[\#EEF2F7\],
+[data-hub-tone="telemetry"] .bg-\[\#EEF2F7\]\/65,
+[data-hub-tone="telemetry"] .bg-\[\#EEF2F7\]\/70,
 [data-hub-tone="telemetry"] .bg-\[\#EEF2F6\] {
   background-color: #0E141C;
 }
+[data-hub-tone="telemetry"] .bg-\[\#ECFDF5\],
+[data-hub-tone="telemetry"] .bg-emerald-50 {
+  background-color: rgba(6, 78, 59, 0.45);
+}
+[data-hub-tone="telemetry"] .bg-\[\#FFFBEB\],
+[data-hub-tone="telemetry"] .bg-amber-50 {
+  background-color: rgba(120, 53, 15, 0.45);
+}
+[data-hub-tone="telemetry"] .bg-\[\#FEF2F2\],
+[data-hub-tone="telemetry"] .bg-\[\#FEF2F2\]\/60,
+[data-hub-tone="telemetry"] .bg-\[\#FEF2F2\]\/40,
+[data-hub-tone="telemetry"] .bg-rose-50 {
+  background-color: rgba(127, 29, 29, 0.45);
+}
+[data-hub-tone="telemetry"] .bg-slate-100 {
+  background-color: rgba(30, 41, 59, 0.75);
+}
 [data-hub-tone="telemetry"] .border-\[\#E2E8F0\],
-[data-hub-tone="telemetry"] .border-\[\#DCE3EE\] {
+[data-hub-tone="telemetry"] .border-\[\#DCE3EE\],
+[data-hub-tone="telemetry"] .border-slate-200 {
   border-color: #1E2936;
 }
 [data-hub-tone="telemetry"] .divide-\[\#EEF2F6\] > :not(:first-child) {
@@ -843,8 +871,21 @@ nav.workshop-menu button {border-radius: 99px}
 }
 [data-hub-tone="telemetry"] .text-\[\#5B677A\],
 [data-hub-tone="telemetry"] .text-\[\#64748B\],
-[data-hub-tone="telemetry"] .text-\[\#94A3B8\] {
-  color: #94A3B8;
+[data-hub-tone="telemetry"] .text-\[\#94A3B8\],
+[data-hub-tone="telemetry"] .text-slate-700 {
+  color: #CBD5E1;
+}
+[data-hub-tone="telemetry"] .text-\[\#047857\],
+[data-hub-tone="telemetry"] .text-emerald-800 {
+  color: #6EE7B7;
+}
+[data-hub-tone="telemetry"] .text-\[\#B45309\],
+[data-hub-tone="telemetry"] .text-amber-800 {
+  color: #FCD34D;
+}
+[data-hub-tone="telemetry"] .text-\[\#B91C1C\],
+[data-hub-tone="telemetry"] .text-rose-800 {
+  color: #FCA5A5;
 }
 [data-hub-tone="telemetry"] .text-\[\#15368A\] {
   color: #78D5E3;
@@ -855,6 +896,18 @@ nav.workshop-menu button {border-radius: 99px}
 }
 [data-hub-tone="telemetry"] .border-t-\[\#15368A\] {
   border-top-color: #78D5E3;
+}
+[data-hub-tone="telemetry"] .recharts-cartesian-axis-tick-value,
+[data-hub-tone="telemetry"] .recharts-polar-angle-axis-tick-value,
+[data-hub-tone="telemetry"] .recharts-polar-radius-axis-tick-value,
+[data-hub-tone="telemetry"] .recharts-legend-item-text {
+  fill: #CBD5E1 !important;
+  color: #CBD5E1 !important;
+}
+[data-hub-tone="telemetry"] .recharts-cartesian-grid line,
+[data-hub-tone="telemetry"] .recharts-polar-grid line,
+[data-hub-tone="telemetry"] .recharts-polar-grid path {
+  stroke: #1E2936 !important;
 }
 
 /* ============================================================================

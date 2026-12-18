@@ -1067,11 +1067,15 @@ const forecastCompConfig = {
 
 export function DataBenchmarksView({
   onAskRule,
+  audienceMode = "technical",
 }: {
   onAskRule?: (question: string) => void;
+  audienceMode?: "friendly" | "technical";
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showRawBenchmark, setShowRawBenchmark] = useState(false);
+  const [endpointsOverride, setEndpointsOverride] = useState<boolean | null>(null);
+  const showEndpoints = endpointsOverride ?? audienceMode === "technical";
 
   const benchmarksQuery = useQuery<ApiEnvelope<BenchmarkReportData>>({
     queryKey: ["v1-benchmarks"],
@@ -1413,21 +1417,41 @@ export function DataBenchmarksView({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
             <Terminal size={16} className="text-[#15368A]" />
-            <h2 className="m-0 text-base font-semibold text-[#0F172A]">
-              Open Risk Data Endpoints ({cov?.mcpToolsCount ?? 5} MCP Tools Ready)
-            </h2>
+            <div>
+              <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+                Open Risk Data Endpoints ({cov?.mcpToolsCount ?? 5} MCP Tools Ready)
+              </h2>
+              {audienceMode === "friendly" && !showEndpoints && (
+                <p className="m-0 mt-0.5 text-xs text-[#5B677A]">
+                  Optional developer endpoints for syncing external spreadsheets or scripts.
+                </p>
+              )}
+            </div>
           </div>
-          {b && (
-            <button
-              type="button"
-              onClick={() => setShowRawBenchmark((v) => !v)}
-              className="px-2.5 py-1 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-medium text-[#15368A] cursor-pointer"
-            >
-              {showRawBenchmark ? "Hide raw JSON" : "Inspect benchmark JSON"}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {audienceMode === "friendly" && (
+              <button
+                type="button"
+                onClick={() => setEndpointsOverride((prev) => !(prev ?? false))}
+                className="px-2.5 py-1 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-medium text-[#15368A] cursor-pointer"
+              >
+                {showEndpoints ? "Hide developer endpoints" : "Show developer endpoints"}
+              </button>
+            )}
+            {b && showEndpoints && (
+              <button
+                type="button"
+                onClick={() => setShowRawBenchmark((v) => !v)}
+                className="px-2.5 py-1 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-medium text-[#15368A] cursor-pointer"
+              >
+                {showRawBenchmark ? "Hide raw JSON" : "Inspect benchmark JSON"}
+              </button>
+            )}
+          </div>
         </div>
 
+        {showEndpoints && (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {[
             { id: "eval", method: "POST", path: "/v1/routes/evaluate", desc: "Score multi-stop product & route compliance" },
@@ -1472,6 +1496,8 @@ export function DataBenchmarksView({
           <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-[11px] font-mono-code text-[#0F172A]">
             {JSON.stringify(b, null, 2)}
           </pre>
+        )}
+        </>
         )}
       </section>
     </div>
