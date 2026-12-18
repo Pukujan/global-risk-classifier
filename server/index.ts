@@ -2163,7 +2163,7 @@ app.post("/api/chat/stream", async (req, res) => {
     systemPrompt,
     messages: [...recentHistory, { role: "user", content: question }],
     temperature: 0.35,
-    maxTokens: 1650,
+    maxTokens: 2200,
     onDelta: (delta) => {
       sendEvent("delta", { delta });
     },

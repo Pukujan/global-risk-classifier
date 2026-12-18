@@ -554,4 +554,22 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     expect(apiSrc).toContain("const hasWorkspaceContext = activeProducts.length > 0;");
     expect(apiSrc).toContain("Sample Benchmark Preview (no active search yet)");
   });
+
+  it("switches cleanly when user rejects the previous product and names a new one", () => {
+    const switchedFromRecycler = inferProductsFromQuestion(
+      "actually no, not a plastic recycler — switch my research to a commercial solar freeze dryer for California",
+      [{ id: "prod-shredder", name: "Plastic Shredder", type: "custom" }],
+      "b2b"
+    );
+    expect(switchedFromRecycler.inferred).toBe(true);
+    expect(switchedFromRecycler.products[0].name).toBe("Commercial Solar Freeze Dryer");
+
+    const switchedFromEbike = inferProductsFromQuestion(
+      "no, not an e-bike — switch to an ultrasonic plastic welder for Germany",
+      [{ id: "prod-ebike", name: "Complete E-bike", type: "ebike" }],
+      "b2b"
+    );
+    expect(switchedFromEbike.inferred).toBe(true);
+    expect(switchedFromEbike.products[0].name).toBe("Ultrasonic Plastic Welder");
+  });
 });
