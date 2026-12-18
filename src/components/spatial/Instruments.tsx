@@ -1,9 +1,6 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  MoreHorizontal,
-  ArrowLeftRight,
-  ArrowUpDown,
   ChevronDown,
   ChevronRight,
   GripHorizontal,
@@ -443,38 +440,31 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
           </h2>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {(headerExtra || !isFullscreen || canFullscreen) && (
-            <details className="panel-actions relative" onPointerDown={e=>e.stopPropagation()}
-              onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}
-              onKeyDown={e=>{if(e.key==="Escape"){e.currentTarget.open=false;e.stopPropagation()}}}>
-              <summary
-                className={`cursor-pointer list-none rounded-full p-2 ${
-                  isClarity
-                    ? "text-[#5B677A] hover:bg-[#DCE3EE]/55 hover:text-[#15368A]"
-                    : "text-slate-300 hover:bg-white/10"
-                }`}
-                aria-label="Panel actions"
-              >
-                <MoreHorizontal size={18}/>
-              </summary>
-              <div
-                className={`absolute right-0 top-full z-50 mt-1 grid gap-1 min-w-44 rounded-xl border p-1.5 shadow-2xl ${
-                  isClarity
-                    ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A]"
-                    : "border-white/10 bg-[#101e2b] text-[#EBF4FA]"
-                }`}
-                onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}
-              >
-                {headerExtra}
-                {!isFullscreen && <button type="button" onClick={onFlip}>
-                  {vertical?<ArrowUpDown size={14}/>:<ArrowLeftRight size={14}/>}Move panel
-                </button>}
-                {canFullscreen && <button type="button" onClick={handleToggleFullscreen}>
-                  {isFullscreen?<Minimize2 size={14}/>:<Maximize2 size={14}/>}{isFullscreen?"Exit focus":"Full screen"}
-                </button>}
-              </div>
-            </details>
+        <div
+          className="flex items-center gap-1.5 shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {headerExtra}
+          {canFullscreen && (
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              aria-label={isFullscreen ? "Exit focus mode" : "Enter focus mode"}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? "Exit focus mode (Esc)" : "Focus mode"}
+              className={`h-8 px-2 rounded-[8px] border flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+                isClarity
+                  ? isFullscreen
+                    ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+                    : "border-[#DCE3EE] bg-[#FFFFFF] text-[#334155] hover:border-[#15368A] hover:text-[#15368A]"
+                  : isFullscreen
+                    ? "border-[#78D5E3]/65 bg-[#78D5E3]/18 text-[#78D5E3] hover:bg-[#78D5E3]/26"
+                    : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:border-[#78D5E3]/60 hover:text-[#78D5E3]"
+              }`}
+            >
+              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              <span className="hidden sm:inline">{isFullscreen ? "Exit focus" : "Focus"}</span>
+            </button>
           )}
           <button
             type="button"
@@ -487,7 +477,6 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
             }`}
           >
             <X size={14} />
-
           </button>
         </div>
       </header>

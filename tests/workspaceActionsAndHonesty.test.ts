@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -623,5 +623,40 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     expect(fleetSrc).toContain("timeoutMs = 15000");
     expect(cockpitSrc).not.toContain('emitTransientCue("Tilt 3D")');
     expect(cockpitSrc).toContain('isCompact ? "left-1/2 -translate-x-1/2" : "right-4"');
+  });
+
+  it("exposes Focus/Exit focus and panel actions inline without overflow menus, and ships SEO + Behance pack", () => {
+    const instrumentsSrc = readFileSync("src/components/spatial/Instruments.tsx", "utf8");
+    expect(instrumentsSrc).not.toContain("Move panel");
+    expect(instrumentsSrc).not.toContain('className="panel-actions');
+    expect(instrumentsSrc).toContain("Enter focus mode");
+    expect(instrumentsSrc).toContain("Exit focus mode");
+    expect(instrumentsSrc).toContain("{headerExtra}");
+
+    const vrDashSrc = readFileSync("src/components/spatial/VRStationDashboards.tsx", "utf8");
+    expect(vrDashSrc).not.toContain('className="panel-actions');
+
+    const indexHtml = readFileSync("index.html", "utf8");
+    expect(indexHtml).toContain('property="og:image" content="https://grc.design-bakery.com/og-preview.jpg"');
+    expect(indexHtml).toContain('property="og:title"');
+    expect(indexHtml).toContain('property="og:description"');
+    expect(indexHtml).toContain('name="twitter:card" content="summary_large_image"');
+    expect(indexHtml).toContain('rel="canonical" href="https://grc.design-bakery.com/"');
+    expect(indexHtml).toContain('rel="icon" type="image/svg+xml" href="/favicon.svg"');
+    expect(indexHtml).toContain('type="application/ld+json"');
+
+    for (const file of [
+      "public/og-preview.jpg",
+      "public/favicon.svg",
+      "public/robots.txt",
+      "public/sitemap.xml",
+      "docs/behance/README.md",
+      "docs/behance/BRAND_MOOD_BOARD.md",
+    ]) {
+      expect(existsSync(file), `${file} should exist`).toBe(true);
+    }
+
+    expect(readFileSync("docs/behance/README.md", "utf8")).not.toContain("/Users/");
+    expect(readFileSync("docs/behance/BRAND_MOOD_BOARD.md", "utf8")).not.toContain("/Users/");
   });
 });

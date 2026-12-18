@@ -13,7 +13,6 @@ import {
   Globe,
   GripHorizontal,
   Maximize2,
-  MoreHorizontal,
   MessageSquare,
   Network,
   Paperclip,
@@ -260,31 +259,47 @@ export function DashboardHeader({
         {icon}
         <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={title}>{title}</span>
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-0.5 rounded-full border border-[#94C5E8]/15 bg-[#0D1924]/85">
-        {onFullScreen && <button type="button" aria-label={`Resize ${title}`} title="Expand or restore in lab" className="lab-resize p-2 rounded-full hover:bg-white/10" onClick={onFullScreen}><Maximize2 size={15}/></button>}
-        {(headerExtra || onToggleAutoScroll) &&
-        <details className="panel-actions relative" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}}>
-          <summary className="cursor-pointer list-none p-2 rounded-full hover:bg-white/10" aria-label="View actions"><MoreHorizontal size={17}/></summary>
-          <div className="absolute z-50 top-full right-0 grid w-[min(12rem,75cqw)] grid-cols-1 gap-1 p-1.5 rounded-xl bg-[#0D1924] border border-[#38BDF8]/25 shadow-2xl [&_button]:min-w-0 [&_button]:!h-auto [&_button]:min-h-9"
-            onClick={e=>{if((e.target as Element).closest("button"))e.currentTarget.closest("details")?.removeAttribute("open")}}>
-            {headerExtra}
-            {onToggleAutoScroll && <button type="button" aria-pressed={autoScroll} onClick={onToggleAutoScroll}>
-              {autoScroll?<Pause size={14}/>:<Play size={14}/>}{autoScroll?"Pause scrolling":"Auto scroll"}
-            </button>}
-
-          </div>
-        </details>}
+      <div
+        className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {headerExtra}
+        {onToggleAutoScroll && (
+          <button
+            type="button"
+            aria-pressed={autoScroll}
+            aria-label={autoScroll ? "Pause scrolling" : "Auto scroll"}
+            title={autoScroll ? "Pause scrolling" : "Auto scroll"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleAutoScroll();
+            }}
+            className="rounded-full border border-[#94C5E8]/15 bg-[#0D1924]/85 p-2 text-slate-300 hover:bg-white/10 cursor-pointer"
+          >
+            {autoScroll ? <Pause size={14} /> : <Play size={14} />}
+          </button>
+        )}
+        {onFullScreen && (
+          <button
+            type="button"
+            aria-label={`Resize ${title}`}
+            title="Expand or restore in lab"
+            className="lab-resize rounded-full border border-[#94C5E8]/15 bg-[#0D1924]/85 p-2 text-slate-300 hover:bg-white/10 cursor-pointer"
+            onClick={onFullScreen}
+          >
+            <Maximize2 size={15} />
+          </button>
+        )}
         <button
           type="button"
           aria-label={`Close ${title}`}
-          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             onCollapse();
           }}
-          className="rounded-full p-2 text-slate-300 hover:bg-white/10"
+          className="rounded-full border border-[#94C5E8]/15 bg-[#0D1924]/85 p-2 text-slate-300 hover:bg-white/10 cursor-pointer"
         >
-          <X size={16}/>
+          <X size={16} />
         </button>
       </div>
     </div>

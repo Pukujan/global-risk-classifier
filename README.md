@@ -159,5 +159,6 @@ Every change is verified by:
 - [Validation, Metamorphic & Holdout Plan](docs/VALIDATION.md)
 - [Architecture Decisions & Roadmap](docs/ARCHITECTURE_DECISIONS_AND_ROADMAP.md)
 - [AI Research Lab Plan (`/vr`)](docs/AI_RESEARCH_LAB.md)
+- [Behance Brand System & Case Study Showcase](docs/behance/README.md) ([Brand Mood Boards](docs/behance/BRAND_MOOD_BOARD.md))
 - [Running Checks & Hosting on Your Private Server (VPS)](docs/VPS_RUNNER.md)
 - [State Ownership & Design-System Rules for Contributors](AGENTS.md)
