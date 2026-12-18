@@ -43,6 +43,11 @@ Run before every merge or push:
 - Never report build/test/push results from a sandboxed shell that lacks node or keychain access —
   `command not found` and `osxkeychain -50` are environment failures, not project failures.
 
+## 5. Global Design-System Token Rule (Enforced by `npm run check:guards`)
+
+- Always style themed surfaces, Radix portals (`SelectContent`, `TooltipContent`, `HoverCardContent`, `Dialog.Content`), and stateful buttons (`data-[state=on]`, `aria-pressed`) using semantic theme tokens defined in `src/index.css` (`bg-background`, `bg-card`, `bg-secondary`, `bg-popover`, `text-foreground`, `text-muted-foreground`, `border-border`, `var(--accent)`, `var(--line-strong)`), where `.surface-clarity` scopes light Friendly mode and `:root` sets dark Technical mode.
+- NEVER hardcode state-prefixed light hex backgrounds (`data-[state=on]:bg-[#FFFFFF]`, `data-[state=on]:bg-[#EEF2F7]`, `aria-pressed:bg-[#FFFFFF]`) or hardcode `"surface-clarity"` unconditionally on shared Technical/Friendly workspaces or portals (blocked by Rule 10 `no-raw-stateful-light-hex` in `scripts/check-state-guards.ts`).
+
 <!-- oio:issue-log-guidance:start -->
 Before filing an observational or operational issue log, read `.oio/ontology/ISSUE_LOG_ONTOLOGY.md`, `.oio/ontology/project.json`, and `.oio/ontology/AGENT_GUIDE.md`. Confirm the exact destination and filing action are authorized. On OIO, ACS, CGM, and PCM, do not submit an issue or write files without explicit human direction for that destination and action. A proposal can remain a local draft until directed. Never treat adoption as permission to write to an adopter or sibling repository.
 <!-- oio:issue-log-guidance:end -->

@@ -215,6 +215,21 @@ function checkFile(filePath: string) {
       }
     }
   }
+
+  // Rule 10: Ban hardcoded state-prefixed light hex backgrounds in themed spatial UI (enforce semantic CSS tokens)
+  if (rel.startsWith("src/components/spatial/")) {
+    const statefulLightHexRe =
+      /(?:data-\[state=(?:on|active|checked)\]|aria-pressed):bg-\[#(?:fff(?:fff)?|e[0-9a-f]{5}|f[0-9a-f]{5})/gi;
+    let m: RegExpExecArray | null;
+    while ((m = statefulLightHexRe.exec(code)) !== null) {
+      violations.push({
+        file: rel,
+        line: lineOf(sf, m.index),
+        rule: "no-raw-stateful-light-hex",
+        message: `Found "${m[0]}" — use semantic theme tokens (bg-secondary, bg-card, text-[var(--accent)]) so Friendly and Technical modes stay readable.`,
+      });
+    }
+  }
 }
 
 const files = [
@@ -234,4 +249,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log(`[check:guards] PASS — Verified ${files.length} source files against all 9 architectural guardrails.`);
+console.log(`[check:guards] PASS — Verified ${files.length} source files against all 10 architectural guardrails.`);
