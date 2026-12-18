@@ -188,7 +188,45 @@ export function inferProductsFromQuestion(
     return { products: fallbackProducts, inferred: false };
   }
 
-  const q = question.toLowerCase();
+  const rawQ = question.toLowerCase();
+
+  // 1a. Explicit correction / switch target ("not a plastic recycler — switch my research to a commercial solar freeze dryer")
+  const explicitTargetMatch = rawQ.match(
+    /\b(?:switch(?:\s+(?:my|our|the)\s+(?:research|project|guide|setup|system|focus|product))?\s+to|change(?:\s+(?:my|our|the)\s+(?:research|project|guide|setup|system|product))?\s+to|pivot\s+to|replace\s+(?:it|this|that)\s+with|instead\s+(?:research|use|do|look\s+at|make|build|buy))\s+(?:a\s+|an\s+|the\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 -]{2,52}?)(?:\s+(?:for|in|from|to|into|across|near|at|instead)\b|[.,!?;—–]|$)/i
+  );
+  if (explicitTargetMatch) {
+    const targetRaw = explicitTargetMatch[1].trim().replace(/\s+/g, " ");
+    if (
+      targetRaw.length >= 3 &&
+      !isGenericNonProductName(targetRaw) &&
+      !/\b(e-?bike|e-?bikes|electric\s+bikes?|micromobility|scooter|battery\s+packs?|chargers?|silicon|semiconductors?|chips?|gpus?|wafers?)\b/i.test(
+        targetRaw
+      )
+    ) {
+      const label = targetRaw
+        .split(/\s+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+      return {
+        products: [
+          {
+            id: `prod-custom-${targetRaw.replace(/[^a-z0-9]+/g, "-")}`,
+            name: label,
+            type: "custom",
+            isStandalone: true,
+            salesChannel,
+          },
+        ],
+        inferred: true,
+      };
+    }
+  }
+
+  // 1b. Strip negated / rejected old-product clauses before keyword matching
+  const q = rawQ.replace(
+    /\b(?:not\s+(?:a|an|the|that)?\s+[a-z0-9][a-z0-9 -]{1,36}?|instead\s+of\s+(?:a|an|the|that)?\s+[a-z0-9][a-z0-9 -]{1,36}?)(?=\s*(?:[,;—–-]|\b(?:switch|change|pivot|use|make|build|buy|research|just|only)\b|$))/gi,
+    " "
+  );
   const hasNonEbikeActiveProduct =
     fallbackProducts.length > 0 &&
     fallbackProducts.every(
