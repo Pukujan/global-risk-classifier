@@ -2396,10 +2396,19 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
     const live = await analyzeSupplyChainDynamic({
       ...request,
       model: blueprintRoute,
-      callLlm: messages => fleetBlueprint(blueprintRoute,messages),
+      callLlm: (messages) => fleetBlueprint(blueprintRoute, messages, 14000),
     });
     if (!live.unavailable) {
       res.json(live);
+      return;
+    }
+    const fastFlash = await analyzeSupplyChainDynamic({
+      ...request,
+      model: "vibe/glm-5.3-flash",
+      callLlm: (messages) => fleetBlueprint("vibe/glm-5.3-flash", messages, 10000),
+    });
+    if (!fastFlash.unavailable) {
+      res.json(fastFlash);
       return;
     }
   }
@@ -2426,10 +2435,10 @@ app.post("/api/supply-chain/analyze", async (req, res) => {
                 model: "mistral-small-latest",
                 messages,
                 temperature: 0.2,
-                max_tokens: 4800,
+                max_tokens: 2800,
                 response_format: { type: "json_object" },
               }),
-              signal: AbortSignal.timeout(40000),
+              signal: AbortSignal.timeout(10000),
             });
             if (resp.ok) {
               const json = (await resp.json()) as {

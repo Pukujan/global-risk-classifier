@@ -951,4 +951,19 @@ nav.workshop-menu button {border-radius: 99px}
   #grc-printable-briefing .print\:hidden {
     display: none !important;
   }
+  #grc-printable-briefing h1,
+  #grc-printable-briefing h2,
+  #grc-printable-briefing h3,
+  #grc-printable-briefing h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  #grc-printable-briefing table {
+    border-collapse: collapse;
+  }
+  #grc-printable-briefing article,
+  #grc-printable-briefing tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { Download, Printer, ShieldCheck, X } from "lucide-react";
 import type { CorridorDisruptionForecast } from "../../../server/dataModel.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
@@ -17,9 +17,248 @@ export interface BriefingTurnSummary {
 
 function stripRawDirectives(text: string): string {
   return text
-    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
-    .replace(/\[\[(?:UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|AGENT_UI|UI_CONTEXT|A2UI_CHOICES):[\s\S]*?\]\]/g, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|AGENT_UI|UI_CONTEXT|A2UI_CHOICES):[\s\S]*$/g, "")
     .trim();
+}
+
+export function renderBriefingInline(text: string): React.ReactNode[] {
+  const tokenRegex =
+    /(\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+  const parts = text.split(tokenRegex);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+    if (linkMatch) {
+      return (
+        <a
+          key={idx}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[#15368A] underline underline-offset-2 hover:text-[#0F296B]"
+        >
+          {linkMatch[1]}
+        </a>
+      );
+    }
+    if (part.startsWith("***") && part.endsWith("***") && part.length > 6) {
+      return (
+        <strong key={idx} className="font-semibold italic text-[#0F172A]">
+          {part.slice(3, -3)}
+        </strong>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[#0F172A]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="font-mono-code rounded border border-[#DCE3EE] bg-[#EEF2F7] px-1.5 py-0.5 text-[11px] text-[#15368A]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (
+      part.startsWith("*") &&
+      part.endsWith("*") &&
+      part.length > 2 &&
+      !part.startsWith("**")
+    ) {
+      return (
+        <em key={idx} className="italic text-[#1E293B]">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function isMdTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith("|") && t.endsWith("|") && t.split("|").length >= 3;
+}
+
+function isMdTableDivider(line: string): boolean {
+  const t = line.trim();
+  if (!isMdTableRow(t)) return false;
+  const cells = t
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function splitMdTableCells(line: string): string[] {
+  return line
+    .trim()
+    .slice(1, -1)
+    .split("|")
+    .map((c) => c.trim());
+}
+
+export function BriefingMarkdown({ text }: { text: string }) {
+  const cleaned = stripRawDirectives(text);
+  const lines = cleaned.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const line = rawLine.trim();
+
+    if (!line) {
+      i += 1;
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-3 border-0 border-t border-[#E2E8F0]" />);
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2].replace(/\s+#+$/, "").trim();
+      const cls =
+        level <= 2
+          ? "mt-3 mb-1 text-[15px] font-semibold tracking-tight text-[#0F172A] break-after-avoid"
+          : level === 3
+          ? "mt-3 mb-1 text-[14px] font-semibold text-[#15368A] break-after-avoid"
+          : "mt-2.5 mb-0.5 text-[13px] font-semibold text-[#0F172A] break-after-avoid";
+      blocks.push(
+        level <= 2 ? (
+          <h2 key={`h-${i}`} className={cls}>
+            {renderBriefingInline(headingText)}
+          </h2>
+        ) : level === 3 ? (
+          <h3 key={`h-${i}`} className={cls}>
+            {renderBriefingInline(headingText)}
+          </h3>
+        ) : (
+          <h4 key={`h-${i}`} className={cls}>
+            {renderBriefingInline(headingText)}
+          </h4>
+        )
+      );
+      i += 1;
+      continue;
+    }
+
+    if (isMdTableRow(line) && i + 1 < lines.length && isMdTableDivider(lines[i + 1])) {
+      const headers = splitMdTableCells(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && isMdTableRow(lines[i])) {
+        rows.push(splitMdTableCells(lines[i]));
+        i += 1;
+      }
+      blocks.push(
+        <div
+          key={`tbl-${i}`}
+          className="my-2 overflow-x-auto rounded-lg border border-[#DCE3EE] print:break-inside-avoid"
+        >
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-[#DCE3EE] bg-[#F8FAFC] text-[#475569]">
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx} className="px-3 py-2 font-semibold">
+                    {renderBriefingInline(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EEF2F6]">
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx} className="px-3 py-2 text-[#334155]">
+                      {renderBriefingInline(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ol
+          key={`ol-${i}`}
+          className="my-1 list-decimal space-y-1.5 pl-5 text-[13px] leading-[1.6] text-[#334155] marker:font-semibold marker:text-[#15368A]"
+        >
+          {items.map((item, idx) => (
+            <li key={idx} className="pl-1">
+              {renderBriefingInline(item)}
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    if (/^[-*•]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ul
+          key={`ul-${i}`}
+          className="my-1 list-disc space-y-1.5 pl-5 text-[13px] leading-[1.6] text-[#334155] marker:text-[#15368A]"
+        >
+          {items.map((item, idx) => (
+            <li key={idx} className="pl-0.5">
+              {renderBriefingInline(item)}
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    const paraLines: string[] = [line];
+    i += 1;
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^[-*•]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !(isMdTableRow(lines[i].trim()) && i + 1 < lines.length && isMdTableDivider(lines[i + 1]))
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    blocks.push(
+      <p key={`p-${i}`} className="m-0 text-[13px] leading-[1.65] text-[#334155]">
+        {renderBriefingInline(paraLines.join(" "))}
+      </p>
+    );
+  }
+
+  return <div className="space-y-2.5">{blocks}</div>;
 }
 
 export function BriefingReportModal({
@@ -52,7 +291,10 @@ export function BriefingReportModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const activeTitle = products[0]?.name || supplyChain?.productCategory || "Global Trade Readiness Brief";
+  const activeTitle =
+    products.length > 1
+      ? products.map((p) => p.name).join(" · ")
+      : products[0]?.name || supplyChain?.productCategory || "Global Trade Readiness Brief";
   const routeText =
     routeStops.length > 0
       ? routeStops.map((s) => `${s.id.toUpperCase()} (${s.role})`).join(" → ")
@@ -257,7 +499,7 @@ export function BriefingReportModal({
               {scorecard.map((pillar) => (
                 <div
                   key={pillar.key}
-                  className={`rounded-lg border p-3 grid gap-1 ${
+                  className={`rounded-lg border p-3 grid gap-1 print:break-inside-avoid ${
                     pillar.riskLevel === "Elevated"
                       ? "border-[#E53935]/50 border-t-[3px] border-t-[#E53935] bg-[#FEF2F2]/40"
                       : "border-[#DCE3EE] bg-[#F8FAFC]"
@@ -290,7 +532,7 @@ export function BriefingReportModal({
                   return (
                     <div
                       key={c.corridorId}
-                      className="rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      className="rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] px-3.5 py-2.5 flex items-center justify-between gap-3 print:break-inside-avoid"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-[#0F172A] capitalize">
@@ -327,7 +569,7 @@ export function BriefingReportModal({
                 No product parts are loaded yet. Research a product or upload a parts list CSV/XLSX to include component-level tariffs and alternate suppliers in this report.
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-[#DCE3EE]">
+              <div className="overflow-x-auto rounded-lg border border-[#DCE3EE] print:break-inside-avoid">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="bg-[#F8FAFC] border-b border-[#DCE3EE] text-[#475569]">
@@ -404,19 +646,24 @@ export function BriefingReportModal({
               <h2 className="m-0 text-sm font-semibold uppercase tracking-[0.08em] text-[#15368A]">
                 5. Key Research Q&amp;A Highlights
               </h2>
-              <div className="grid gap-3">
-                {recentQa.map((turn) => (
-                  <div
+              <div className="grid gap-4">
+                {recentQa.map((turn, idx) => (
+                  <article
                     key={turn.id}
-                    className="rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] p-4 grid gap-2"
+                    className="overflow-hidden rounded-xl border border-[#DCE3EE] bg-[#FFFFFF] print:break-inside-avoid"
                   >
-                    <div className="text-xs font-semibold text-[#15368A]">
-                      Q: {turn.userText}
+                    <div className="border-b border-[#DCE3EE] bg-[#EEF2F7]/70 px-4 py-2.5 flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono-code text-[10px] font-semibold uppercase tracking-[0.1em] text-[#15368A]">
+                        Q{idx + 1}
+                      </span>
+                      <span className="text-[13px] font-semibold text-[#0F172A]">
+                        {turn.userText}
+                      </span>
                     </div>
-                    <div className="text-xs leading-relaxed text-[#334155] whitespace-pre-line">
-                      {stripRawDirectives(turn.answer ?? "")}
+                    <div className="px-5 py-4">
+                      <BriefingMarkdown text={turn.answer ?? ""} />
                     </div>
-                  </div>
+                  </article>
                 ))}
               </div>
             </section>

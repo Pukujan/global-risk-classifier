@@ -9,6 +9,7 @@ export const fleetBase = process.env.GRC_LITELLM_URL || "http://lite-llm/v1";
 export async function fleetBlueprint(
   model: string,
   messages: Array<{ role: "system" | "user"; content: string }>,
+  timeoutMs = 15000,
 ) {
   const response = await fetch(fleetBase + "/chat/completions", {
     method: "POST",
@@ -18,10 +19,10 @@ export async function fleetBlueprint(
       messages,
       temperature: 0.2,
       reasoning_effort: "low",
-      max_tokens: 5200,
+      max_tokens: 2800,
       response_format: { type: "json_object" },
     }),
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error("HTTP " + response.status);
   const json = await response.json();

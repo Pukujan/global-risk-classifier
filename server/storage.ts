@@ -119,17 +119,19 @@ export class OctoStorageAdapter {
     const res = await this.client.queryGraph<Record<string, unknown>>(
       "SELECT FROM AppSession ORDER BY updatedAt DESC LIMIT 50"
     );
-    return res.rows.map((r) => ({
-      id: String(r.key),
-      title: String(r.title ?? "Untitled session"),
-      mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
-      selectedProduct: parseJsonField(r.selectedProductJson, null),
-      selectedProducts: parseJsonField<ProductSpec[] | undefined>(r.selectedProductsJson, undefined),
-      facts: parseJsonField(r.factsJson, DEFAULT_FACTS),
-      selectedLocations: parseJsonField(r.selectedLocationsJson, []),
-      createdAt: String(r.createdAt ?? ""),
-      updatedAt: String(r.updatedAt ?? ""),
-    }));
+    return res.rows
+      .filter((r) => !(r.deleted === true || r.deleted === "true" || Boolean(r.deletedAt)))
+      .map((r) => ({
+        id: String(r.key),
+        title: String(r.title ?? "Untitled session"),
+        mode: (r.mode === "reviewer" ? "reviewer" : "guest") as "guest" | "reviewer",
+        selectedProduct: parseJsonField(r.selectedProductJson, null),
+        selectedProducts: parseJsonField<ProductSpec[] | undefined>(r.selectedProductsJson, undefined),
+        facts: parseJsonField(r.factsJson, DEFAULT_FACTS),
+        selectedLocations: parseJsonField(r.selectedLocationsJson, []),
+        createdAt: String(r.createdAt ?? ""),
+        updatedAt: String(r.updatedAt ?? ""),
+      }));
   }
 
   async getSession(sessionId: string): Promise<ChatSession | null> {
@@ -175,7 +177,7 @@ export class OctoStorageAdapter {
       `SELECT FROM AppSession WHERE key = '${sqlEscape(sessionId)}' LIMIT 1`
     );
     const r = res.rows[0];
-    if (!r) return null;
+    if (!r || r.deleted === true || r.deleted === "true" || Boolean(r.deletedAt)) return null;
     return {
       id: String(r.key),
       title: String(r.title ?? "Untitled session"),
@@ -242,6 +244,7 @@ export class OctoStorageAdapter {
           ),
           factsJson: JSON.stringify(session.facts),
           selectedLocationsJson: JSON.stringify(session.selectedLocations),
+          deleted: false,
           createdAt: session.createdAt,
           updatedAt: session.updatedAt,
         },
@@ -263,12 +266,24 @@ export class OctoStorageAdapter {
       );
       return;
     }
-    await this.client.queryGraph(
+    await this.client.executeGraph(
       `DELETE VERTEX AppMessage WHERE sessionId = '${sqlEscape(sessionId)}'`
     );
-    await this.client.queryGraph(
+    const sessionDel = await this.client.executeGraph(
       `DELETE VERTEX AppSession WHERE key = '${sqlEscape(sessionId)}'`
     );
+    if (!sessionDel.ok) {
+      await this.client.upsertGraph([
+        {
+          type: "AppSession",
+          key: sessionId,
+          properties: {
+            deleted: true,
+            deletedAt: new Date().toISOString(),
+          },
+        },
+      ]);
+    }
   }
 
   // ---------- Messages ----------

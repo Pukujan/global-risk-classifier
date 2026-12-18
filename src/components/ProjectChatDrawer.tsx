@@ -167,7 +167,10 @@ export function ProjectChatDrawer({
                       <button
                         type="button"
                         aria-label={`Delete ${s.title}`}
-                        onClick={() => onDeleteSession(s.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteSession(s.id);
+                        }}
                         className={`h-7 w-7 rounded-[6px] flex items-center justify-center cursor-pointer shrink-0 ${
                           isClarity
                             ? "text-[#5B677A] hover:text-[#DC2626] hover:bg-[#FEF2F2]"

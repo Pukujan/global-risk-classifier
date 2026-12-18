@@ -1194,11 +1194,19 @@ export default function App() {
   };
 
   const handleDeleteSession = async (sessionId: string) => {
-    await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    const res = await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    if (!res.ok) {
+      setGestureCue("Could not delete saved chat");
+      window.setTimeout(() => setGestureCue((cur) => (cur === "Could not delete saved chat" ? null : cur)), 2400);
+      return;
+    }
     if (activeSessionId === sessionId) {
       handleStartNewGuide();
     }
-    queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    await queryClient.refetchQueries({ queryKey: ["sessions"] });
+    setGestureCue("Deleted saved chat");
+    window.setTimeout(() => setGestureCue((cur) => (cur === "Deleted saved chat" ? null : cur)), 2000);
   };
 
   const handleCopyShareBrief = async () => {
