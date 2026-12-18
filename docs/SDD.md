@@ -9,18 +9,38 @@ Per the OctoDB adopter policy, no secondary SQLite, Redis, or external triple-st
 
 ```mermaid
 flowchart TD
-    UI["Three-Panel React UI (Sessions · Chat · Interactive Map)"] --> API["Express API + SSE Server"]
+    UI["React Workspace (TanStack Router · Query · XState v5 · Semantic Tokens)"] --> API["Express API + SSE + /v1 Open API Server"]
     API --> ORCH["Role 1: Orchestrator (OctoDB Graph + RAG + Ledger + Live TinyFish)"]
     ORCH --> RULES["Role 2: Deterministic Rules + Jev Decision Checker"]
-    RULES --> SUM["Role 3: OpenRouter Chat Summarizer"]
+    RULES --> SUM["Role 3: LiteLLM vibe/glm-5.3 + Vault Fallback Summarizer"]
     RULES --> OBS["Role 4: Phoenix Eval Annotations + BI Events"]
+    API --> FC["Walk-Forward Online Logistic Corridor Forecaster (Brier Skill)"]
 
     ORCH <--> OCTO["OctoDB Workspace (geopolicy-checker)"]
     ORCH -- "Vault Proxy (tinyfish_api)" --> TF["TinyFish Web Research API"]
     RULES -- "Vault Proxy (openrouter-jev)" --> JEV["OpenRouter Jev Decisions API"]
-    SUM -- "Vault Proxy (OPENROUTER_API_KEY)" --> LLM["OpenRouter Chat Completions"]
+    SUM -- "Private Tailscale Gateway" --> LLM["LiteLLM Router (vibe/glm-5.3)"]
+    SUM -. "Vault Fallback" .-> MIST["Mistral / OpenRouter"]
     OBS --> OCTO
 ```
+
+### 1.1 Frontend 3-Tier State Ownership & Global Design System
+- **URL — TanStack Router (`src/router.tsx`):** Owns active route (`/`, `/globe`, `/blueprint`, `/graph`, `/analytics`, `/vr`) and saved session (`?session=<id>`).
+- **Server Cache — TanStack Query (`src/App.tsx`):** Owns remote API payloads (`locations`, `sessions`, `location-metrics`, `compliance-analytics`, `supply-chain`, `ontology`, `analytics`). `supply-chain` queries stay disabled when in `blank` state.
+- **Workflow Engine — XState v5 (`src/state/appMachine.ts`):** Instantiated once at root; owns lifecycle (`blank` → `researching` → `active`), `selectedProducts`, `routeStops`, `previewStops`, `hubOverrides`, `requestSeq` race guards, and panel/walk orchestration.
+- **Global Theme Tokens (`src/index.css`):** `:root` defines dark **Technical** tokens (`--background`, `--card`, `--secondary`, `--popover`, `--foreground`, `--muted-foreground`, `--border`, `--accent`), and `.surface-clarity` scopes light **Friendly** tokens. Enforced by `scripts/check-state-guards.ts` Rule 10 (`no-raw-stateful-light-hex`) across `src/components/spatial/**`.
+
+### 1.2 AI Streaming, Structured Metadata & Honesty Guards
+- **Streaming endpoint (`POST /api/chat/stream`):** Uses `server/tanstackAiStream.ts` and `server/spatialPrompt.ts` on **`vibe/glm-5.3`** with `X-Accel-Buffering: no`, passing `audienceMode` (`"friendly" | "technical"`) and `explainOnly` guard flags.
+- **Structured metadata directives (stripped before display, held back mid-stream):**
+  - `[[AGENT_UI: {...}]]` — `takeaway`, `metrics` (`source: "verified" | "estimate"`), `comparison` (with `riskScore`), and interactive `checklist` rendered by `src/components/spatial/ChatVisualWidgets.tsx`.
+  - `[[A2UI_CHOICES: [...]]]` — Exploratory 3D hardware concept cards rendered by `src/components/spatial/A2UICards.tsx`.
+  - `[[WORKSPACE_ACTION: {...}]]` — Validated workspace navigation, product/stop updates, `hubTab`, `surfaceMode`, `openReportExport`, and `startWalk`.
+- **Anti-hijack guard:** When `explainOnly: true` (e.g., clicking **Explain in Chat** on a country-drawer notice), server and client block any `product` or `stops` mutations.
+
+### 1.3 Five-Role Route Model & Corridor Forecasting
+- **`RouteStopRole`:** `"origin" | "assemble" | "transit" | "use" | "sell"` — shared across server engines, Globe pins/badges, Blueprint, 3D Graph, Guided Walk (`/api/graph-walk/script`), and 360° VR glass displays (`src/components/spatial/LabEquipment.tsx`).
+- **Corridor Forecaster (`/v1/corridors/forecasts`, `/v1/benchmarks`):** Uses walk-forward online logistic regression with strictly matured 30-day delayed outcomes graded against a cold-start prior and historical rolling average via **Brier Skill Score** (preventing future leakage).
 
 ---
 
@@ -105,13 +125,23 @@ All external vendor calls go through OctoDB's Vault Proxy:
 
 ## 7. API Endpoints
 
-- `GET /api/health` — Live OctoDB health, active storage mode (`octo-postgres` | `octo-graph`), RAG mode, and Vault lease readiness.
-- `GET /api/sessions`, `POST /api/sessions`, `GET /api/sessions/:id` — Persist and reload research sessions.
-- `POST /api/chat/intake` — Parse product intent, return draggable SVG product cards and clarifying questions.
-- `GET /api/locations/search?q=...` — Hierarchical location search across jurisdictions.
-- `POST /api/research/run` — Execute assessment (or start async SSE run) and return `runId` + results.
-- `GET /api/research/stream/:runId` — Server-Sent Events streaming per-jurisdiction progress pins and final report cards.
-- `POST /api/certificates` — Attach a product/battery certificate to a session and re-evaluate affected markets.
-- `GET /api/review-queue`, `POST /api/review-queue/:id/decision` — View and approve/reject policy gaps and Living Ontology candidate concepts.
-- `GET /api/analytics/summary` — Aggregated Business Intelligence metrics.
-- `GET /api/ontology` — Current `ontology/v1.yaml` classes/relations + pending candidate concepts.
+### App & Workspace Endpoints (`/api/*`)
+- `GET /api/health` — Live OctoDB health, active storage mode (`octo-postgres` | `octo-graph`), active `chatModel` / `blueprintModel`, and Vault readiness.
+- `GET /api/sessions`, `POST /api/sessions`, `GET /api/sessions/:id`, `DELETE /api/sessions/:id` — Persist, reload, and delete saved research sessions.
+- `POST /api/chat/stream` — Primary SSE streaming research endpoint (`vibe/glm-5.3`, `audienceMode`, `explainOnly`, `AGENT_UI` / `A2UI_CHOICES` / `WORKSPACE_ACTION`).
+- `POST /api/chat/ask`, `POST /api/chat/intake`, `POST /api/chat/alternatives` — Non-streaming Q&A, product intake, and alternative hub/route proposals.
+- `POST /api/supply-chain/analyze` — Live 3D hardware BOM, raw materials, tariffs, and hub comparisons.
+- `POST /api/graph-walk/script`, `POST /api/tts/speak` — `vibe/glm-5.3` Route Briefing Tour script generator (using chat history + live corridor forecasts) and narration.
+- `POST /api/projects/ingest` — Upload BOM/CSV/PDF/ZIP project files for structured extraction and grounding.
+- `GET /api/locations/search?q=...`, `GET /api/analytics/locations`, `GET /api/analytics/compliance`, `GET /api/analytics/summary`, `GET /api/sources/feed` — Jurisdiction search, scoped metrics, official source readers, and analytics.
+- `POST /api/research/run`, `GET /api/research/stream/:runId`, `POST /api/certificates` — Assessment execution, SSE progress pins, and certificate attachment.
+- `GET /api/ontology`, `POST /api/ontology/promote/:id` *(admin)*, `GET /api/review-queue`, `POST /api/review-queue/:id/decision` *(admin)*, `POST /api/pipeline/prefetch` *(admin)*, `POST /api/elt/run` *(admin)* — Living Ontology, review queue, and guarded pipeline controls.
+
+### Open Risk Data API & MCP (`/v1/*`)
+- `POST /v1/routes/evaluate` — Multi-stop product & route compliance scoring.
+- `GET /v1/tariffs/lookup` — Stacked duties, Chapter 99 overlays, and FTA lookups.
+- `GET /v1/entities/screen` — Restricted party + corporate ownership screening.
+- `GET /v1/corridors/pulse`, `GET /v1/corridors/forecasts`, `GET /v1/corridors/forecast` — 30-day calibrated corridor disruption forecasts.
+- `GET /v1/regulations/search` — Domain-filtered regulatory search.
+- `GET /v1/datasets/manifests`, `GET /v1/benchmarks` — Dataset freshness, corpus scale, compression, and Brier Skill metrics.
+- `GET /v1/openapi.json`, `POST /v1/mcp` — Machine-readable OpenAPI specification and MCP tool interface.
