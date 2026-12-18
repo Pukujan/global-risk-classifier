@@ -909,6 +909,11 @@ nav.workshop-menu button {border-radius: 99px}
 [data-hub-tone="telemetry"] .recharts-polar-grid path {
   stroke: #1E2936 !important;
 }
+[data-hub-tone="telemetry"] [data-state="on"],
+[data-hub-tone="telemetry"] button[aria-pressed="true"] {
+  background-color: var(--surface-raised);
+  color: var(--accent);
+}
 
 /* ============================================================================
    Swiss Editorial PDF Print Styles (#grc-printable-briefing)

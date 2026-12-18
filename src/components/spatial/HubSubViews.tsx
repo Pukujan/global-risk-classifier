@@ -47,7 +47,7 @@ import {
 } from "@/components/ui/chart";
 
 const CARD_CLS =
-  "rounded-xl border border-[#DCE3EE] bg-[#FFFFFF] p-4 sm:p-5 text-[#0F172A]";
+  "rounded-xl border border-border bg-card p-4 sm:p-5 text-card-foreground";
 
 const SAMPLE_FILES: Array<{
   id: string;

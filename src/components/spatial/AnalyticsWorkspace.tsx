@@ -105,10 +105,14 @@ const activityConfig = {
   guides: { label: "Guides updated", color: "#15368a" },
 } satisfies ChartConfig;
 
-const overviewCard = "min-w-0 rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] p-4 sm:p-5 grid grid-cols-1 gap-4 content-start";
-const chartFrame = "min-w-0 rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] p-2.5";
-const toggleGroupClass = "w-fit max-w-full flex-wrap gap-0.5 rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] p-0.5";
-const toggleItemClass = "h-9 cursor-pointer px-2.5 text-xs font-semibold text-[#5B677A] hover:text-[#15368A] data-[state=on]:bg-[#EEF2F7] data-[state=on]:text-[#15368A]";
+const overviewCard =
+  "min-w-0 rounded-lg border border-border bg-card p-4 sm:p-5 grid grid-cols-1 gap-4 content-start";
+const chartFrame =
+  "min-w-0 rounded-lg border border-border bg-background p-2.5";
+const toggleGroupClass =
+  "w-fit max-w-full flex-wrap gap-0.5 rounded-lg border border-border bg-card p-0.5";
+const toggleItemClass =
+  "h-9 cursor-pointer px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground data-[state=on]:bg-secondary data-[state=on]:text-[var(--accent)] data-[state=on]:ring-1 data-[state=on]:ring-[var(--line-strong)]";
 const axisStyle = { axisLine: false, tickLine: false, tick: { fontSize: 11, fill: "#5b677a" } };
 const gridStyle = { stroke: "#dce3ee", strokeOpacity: 0.9, vertical: false };
 
@@ -145,7 +149,15 @@ const PILLAR_SHORT_NAMES: Record<FivePillarScorecardItem["key"], string> = {
   geopolitical: "LOGISTICS",
 };
 
-function PillarRow({ pillar, indexNum }: { pillar: FivePillarScorecardItem; indexNum: number }) {
+function PillarRow({
+  pillar,
+  indexNum,
+  audienceMode = "friendly",
+}: {
+  pillar: FivePillarScorecardItem;
+  indexNum: number;
+  audienceMode?: "friendly" | "technical";
+}) {
   const [detail, setDetail] = useState<"closed" | "preview" | "expanded">("closed");
   const expanded = detail === "expanded";
   const isAlert = pillar.riskLevel === "Elevated";
@@ -223,10 +235,12 @@ function PillarRow({ pillar, indexNum }: { pillar: FivePillarScorecardItem; inde
       <HoverCardContent
         side="top"
         collisionPadding={16}
-        className="surface-clarity w-72 max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] border-[#DCE3EE] bg-[#FFFFFF] p-3 text-xs leading-relaxed text-[#0F172A] shadow-xl"
+        className={`${
+          audienceMode === "friendly" ? "surface-clarity " : ""
+        }w-72 max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] border-border bg-popover p-3 text-xs leading-relaxed text-popover-foreground shadow-xl`}
       >
         <strong className="mb-1 block">{pillar.label}</strong>
-        <p className="m-0 mb-1 text-[#15368A] font-medium">{pillar.headline}</p>
+        <p className="m-0 mb-1 text-[var(--accent)] font-medium">{pillar.headline}</p>
         {pillar.detail}
       </HoverCardContent>
     </HoverCard>
@@ -672,7 +686,11 @@ export function AnalyticsWorkspace({
   const activeHubMeta = HUB_ITEMS.find((h) => h.id === activeHubTab) ?? HUB_ITEMS[0];
 
   const workspace = (
-    <div className="surface-clarity fixed inset-0 overflow-y-auto overscroll-contain bg-[#F5F7FA] px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-24 text-[#0F172A] tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#15368A]">
+    <div
+      className={`${
+        audienceMode === "friendly" ? "surface-clarity " : ""
+      }fixed inset-0 overflow-y-auto overscroll-contain bg-background px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-24 text-foreground tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--accent)]`}
+    >
       <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-1">
           <div className="grid min-w-0 grid-cols-1 gap-2">
@@ -906,7 +924,12 @@ export function AnalyticsWorkspace({
         <section aria-label="5-Pillar Risk Scorecard" className="grid min-w-0 grid-cols-1">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 has-[button[aria-expanded=true]]:items-start">
             {orderedScorecard.map((pillar, idx) => (
-              <PillarRow key={pillar.key} pillar={pillar} indexNum={idx + 1} />
+              <PillarRow
+                key={pillar.key}
+                pillar={pillar}
+                indexNum={idx + 1}
+                audienceMode={audienceMode}
+              />
             ))}
           </div>
         </section>
@@ -928,7 +951,11 @@ export function AnalyticsWorkspace({
                     <Info size={14} />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent className="surface-clarity max-w-64 border-[#DCE3EE] bg-[#FFFFFF] text-xs text-[#0F172A]">
+                <TooltipContent
+                  className={`${
+                    audienceMode === "friendly" ? "surface-clarity " : ""
+                  }max-w-64 border-border bg-popover text-xs text-popover-foreground`}
+                >
                   Walk-forward probabilistic estimates from GDELT news sentiment and IMF PortWatch shipping flow.
                 </TooltipContent>
               </Tooltip>
@@ -970,7 +997,11 @@ export function AnalyticsWorkspace({
                         </span>
                       </div>
                     </TooltipTrigger>
-                    <TooltipContent className="surface-clarity border-[#DCE3EE] bg-[#FFFFFF] text-xs text-[#0F172A] shadow-md">
+                    <TooltipContent
+                      className={`${
+                        audienceMode === "friendly" ? "surface-clarity " : ""
+                      }border-border bg-popover text-xs text-popover-foreground shadow-md`}
+                    >
                       <strong>{c.name}</strong>: {c.disruptionPct}% 30-day risk · {c.baselinePct}% historical baseline
                       {c.portwatchDelta != null && ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ship traffic`}
                     </TooltipContent>
@@ -1100,15 +1131,17 @@ export function AnalyticsWorkspace({
               >
                 <SelectTrigger
                   aria-label="Filter regulations by domain"
-                  className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-[#DCE3EE] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#0F172A] tabular-nums"
+                  className="h-10 w-auto max-w-full cursor-pointer gap-2 rounded-lg border-border bg-card px-3 text-xs font-semibold text-foreground tabular-nums"
                 >
-                  <span className="shrink-0 font-medium text-[#5B677A]">Topic</span>
+                  <span className="shrink-0 font-medium text-muted-foreground">Topic</span>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent
                   collisionPadding={12}
                   onKeyDown={(event) => event.stopPropagation()}
-                  className="surface-clarity z-[200] [&_[role=option]:focus]:text-[#15368A] border-[#DCE3EE] bg-[#FFFFFF] text-[#0F172A] tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-[#EEF2F7] [&_[data-state=checked]]:text-[#15368A]"
+                  className={`${
+                    audienceMode === "friendly" ? "surface-clarity " : ""
+                  }z-[200] [&_[role=option]:focus]:text-[var(--accent)] border-border bg-popover text-popover-foreground tabular-nums shadow-xl [&_[role=option]]:cursor-pointer [&_[role=option]]:text-xs [&_[role=option]:focus]:bg-secondary [&_[data-state=checked]]:text-[var(--accent)]`}
                 >
                   <SelectItem value="all">All {SCORE_DOMAIN_META.length} Domains</SelectItem>
                   {SCORE_DOMAIN_META.map((domain) => (
@@ -1625,7 +1658,7 @@ export function AnalyticsWorkspace({
                       type="button"
                       aria-pressed={densityView === id}
                       onClick={() => setDensityView((previous) => previous === id ? "none" : id)}
-                      className="cursor-pointer rounded-lg py-2 px-1 text-xs text-[#5B677A] hover:bg-[#FFFFFF] aria-pressed:bg-[#FFFFFF] aria-pressed:text-[#15368A] aria-pressed:ring-1 aria-pressed:ring-[#DCE3EE]"
+                      className="cursor-pointer rounded-lg py-2 px-1 text-xs text-muted-foreground hover:bg-card aria-pressed:bg-secondary aria-pressed:text-[var(--accent)] aria-pressed:ring-1 aria-pressed:ring-[var(--line-strong)]"
                     >
                       {label}
                       <span className={`block text-lg font-semibold tabular-nums ${accentCls}`}>{value}</span>
@@ -2039,7 +2072,9 @@ export function AnalyticsWorkspace({
               event.preventDefault();
               readerTrigger.current?.focus();
             }}
-            className="surface-clarity fixed text-[#0F172A] tabular-nums [overflow-wrap:anywhere] z-[151] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] max-w-3xl max-h-[84dvh] rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden"
+            className={`${
+              audienceMode === "friendly" ? "surface-clarity " : ""
+            }fixed text-popover-foreground tabular-nums [overflow-wrap:anywhere] z-[151] top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[95vw] max-w-3xl max-h-[84dvh] rounded-lg border border-border bg-popover shadow-2xl flex flex-col overflow-hidden`}
           >
             <header className="px-4 py-3 border-b border-[#DCE3EE] bg-[#FFFFFF] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">

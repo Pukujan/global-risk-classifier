@@ -1099,10 +1099,8 @@ export function BlueprintWorkspace({
                     }
                   }}
                   className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${
-                    isPaper
-                      ? "text-[#475569] hover:bg-[#EEF2F7] hover:text-[#0F172A] aria-pressed:bg-[#EEF2F7] aria-pressed:text-[#15368A]"
-                      : "text-[#94A3B8] hover:bg-[#1E2936] hover:text-[#F1F5F9] aria-pressed:bg-[#1E2936] aria-pressed:text-[#78D5E3]"
-                  }`}
+                    isPaper ? "surface-clarity " : ""
+                  }text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-[var(--accent)]`}
                 >
                   <Wrench size={13} />
                   <span className="hidden @3xl:inline whitespace-nowrap">Assembly ({assemblySteps.length})</span>
