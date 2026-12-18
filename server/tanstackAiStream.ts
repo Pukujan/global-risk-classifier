@@ -14,6 +14,40 @@ export interface A2UIChoiceCard {
   suggestedOriginId?: string;
 }
 
+export interface AgentUiMetric {
+  label: string;
+  value: string;
+  tone?: "neutral" | "good" | "warn" | "risk";
+  source?: "verified" | "estimate";
+}
+
+export interface AgentUiChecklistItem {
+  title: string;
+  detail?: string;
+  priority?: "must" | "recommended" | "optional";
+  action?: "blueprint" | "globe" | "walk" | "hub" | "export";
+}
+
+export interface AgentUiComparisonOption {
+  name: string;
+  badge?: string;
+  verdict: string;
+  pros: string[];
+  tradeoff?: string;
+  riskScore?: number;
+}
+
+export interface AgentUiPayload {
+  takeaway?: {
+    title: string;
+    body: string;
+    tone?: "info" | "warn" | "success";
+  };
+  metrics?: AgentUiMetric[];
+  checklist?: AgentUiChecklistItem[];
+  comparison?: AgentUiComparisonOption[];
+}
+
 export type HubTabId =
   | "overview"
   | "suppliers"
@@ -130,6 +164,7 @@ export async function streamWithTanStackAI(params: {
   provider: string;
   choices: A2UIChoiceCard[];
   directive: StreamedSpatialDirective;
+  agentUi?: AgentUiPayload | null;
 }> {
   const model = params.fleetModel;
   const created = model ? {
@@ -194,6 +229,7 @@ export async function streamWithTanStackAI(params: {
     provider: created.provider,
     choices: parsed.choices,
     directive: parsed.directive,
+    agentUi: parsed.agentUi ?? null,
   };
 }
 
@@ -358,6 +394,157 @@ function normalizeStopRole(rawRole: string | undefined, fallback: RouteStopRole)
   return VALID_STOP_ROLES.has(cleaned) ? cleaned : fallback;
 }
 
+function extractTaggedJsonBlock(
+  text: string,
+  tagName: string
+): { rawBlock: string; jsonText: string } | null {
+  const openRe = new RegExp(`\\[\\[${tagName}\\s*:`, "i");
+  const match = openRe.exec(text);
+  if (!match) return null;
+  let i = match.index + match[0].length;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  const openCh = text[i];
+  if (openCh !== "{" && openCh !== "[") return null;
+
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  const jsonStart = i;
+  let jsonEnd = -1;
+  for (; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escape) {
+        escape = false;
+      } else if (ch === "\\") {
+        escape = true;
+      } else if (ch === "\"") {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") depth += 1;
+    else if (ch === "}" || ch === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        jsonEnd = i + 1;
+        break;
+      }
+    }
+  }
+  if (jsonEnd < 0) return null;
+
+  let blockEnd = jsonEnd;
+  const rest = text.slice(jsonEnd);
+  const closeMatch = rest.match(/^\s*\]\]/);
+  if (!closeMatch) return null;
+  blockEnd += closeMatch[0].length;
+  return {
+    rawBlock: text.slice(match.index, blockEnd),
+    jsonText: text.slice(jsonStart, jsonEnd),
+  };
+}
+
+function sanitizeAgentUiPayload(rawObj: unknown): AgentUiPayload | null {
+  if (!rawObj || typeof rawObj !== "object") return null;
+  const obj = rawObj as Record<string, unknown>;
+  const out: AgentUiPayload = {};
+
+  if (obj.takeaway && typeof obj.takeaway === "object") {
+    const t = obj.takeaway as Record<string, unknown>;
+    const title = String(t.title ?? "").trim();
+    const body = String(t.body ?? "").trim();
+    const toneRaw = String(t.tone ?? "info").toLowerCase();
+    const tone = toneRaw === "warn" || toneRaw === "success" ? toneRaw : "info";
+    if (title || body) {
+      out.takeaway = { title: title || "Key takeaway", body, tone };
+    }
+  }
+
+  if (Array.isArray(obj.metrics)) {
+    const metrics: AgentUiMetric[] = [];
+    for (const entry of obj.metrics.slice(0, 4)) {
+      if (!entry || typeof entry !== "object") continue;
+      const m = entry as Record<string, unknown>;
+      const label = String(m.label ?? "").trim();
+      const value = String(m.value ?? "").trim();
+      if (!label || !value) continue;
+      const toneRaw = String(m.tone ?? "neutral").toLowerCase();
+      const tone =
+        toneRaw === "good" || toneRaw === "warn" || toneRaw === "risk"
+          ? toneRaw
+          : "neutral";
+      const srcRaw = String(m.source ?? "estimate").toLowerCase();
+      metrics.push({
+        label,
+        value,
+        tone,
+        source: srcRaw === "verified" ? "verified" : "estimate",
+      });
+    }
+    if (metrics.length > 0) out.metrics = metrics;
+  }
+
+  if (Array.isArray(obj.checklist)) {
+    const checklist: AgentUiChecklistItem[] = [];
+    for (const entry of obj.checklist.slice(0, 4)) {
+      if (!entry || typeof entry !== "object") continue;
+      const c = entry as Record<string, unknown>;
+      const title = String(c.title ?? "").trim();
+      if (!title) continue;
+      const detail = typeof c.detail === "string" ? c.detail.trim() : undefined;
+      const prRaw = String(c.priority ?? "recommended").toLowerCase();
+      const priority =
+        prRaw === "must" || prRaw === "optional" ? prRaw : "recommended";
+      const actRaw = String(c.action ?? "").toLowerCase();
+      const action =
+        actRaw === "blueprint" ||
+        actRaw === "globe" ||
+        actRaw === "walk" ||
+        actRaw === "hub" ||
+        actRaw === "export"
+          ? actRaw
+          : undefined;
+      checklist.push({ title, detail, priority, action });
+    }
+    if (checklist.length > 0) out.checklist = checklist;
+  }
+
+  if (Array.isArray(obj.comparison)) {
+    const comparison: AgentUiComparisonOption[] = [];
+    for (const entry of obj.comparison.slice(0, 3)) {
+      if (!entry || typeof entry !== "object") continue;
+      const o = entry as Record<string, unknown>;
+      const name = String(o.name ?? "").trim();
+      const verdict = String(o.verdict ?? "").trim();
+      if (!name || !verdict) continue;
+      const badge = typeof o.badge === "string" ? o.badge.trim() : undefined;
+      const pros = Array.isArray(o.pros)
+        ? o.pros.map((p) => String(p).trim()).filter(Boolean).slice(0, 3)
+        : [];
+      const tradeoff =
+        typeof o.tradeoff === "string" && o.tradeoff.trim()
+          ? o.tradeoff.trim()
+          : undefined;
+      const scoreNum = typeof o.riskScore === "number" ? o.riskScore : Number(o.riskScore);
+      const riskScore =
+        Number.isFinite(scoreNum) && scoreNum >= 0 && scoreNum <= 100
+          ? Math.round(scoreNum)
+          : undefined;
+      comparison.push({ name, badge, verdict, pros, tradeoff, riskScore });
+    }
+    if (comparison.length > 0) out.comparison = comparison;
+  }
+
+  return out.takeaway || out.metrics || out.checklist || out.comparison
+    ? out
+    : null;
+}
+
 export function extractDirectivesAndChoices(
   raw: string,
   validAtlasIds?: Set<string>
@@ -365,10 +552,23 @@ export function extractDirectivesAndChoices(
   cleanText: string;
   choices: A2UIChoiceCard[];
   directive: StreamedSpatialDirective;
+  agentUi?: AgentUiPayload | null;
 } {
   let cleanText = raw;
   const directive: StreamedSpatialDirective = {};
   const choices: A2UIChoiceCard[] = [];
+  let agentUi: AgentUiPayload | null = null;
+
+  // 0. Parse structured visual [[AGENT_UI: {...}]]
+  const agentUiBlock = extractTaggedJsonBlock(cleanText, "AGENT_UI");
+  if (agentUiBlock) {
+    cleanText = cleanText.replace(agentUiBlock.rawBlock, "").trim();
+    try {
+      agentUi = sanitizeAgentUiPayload(JSON.parse(agentUiBlock.jsonText));
+    } catch {
+      // Ignore malformed AGENT_UI JSON safely
+    }
+  }
 
   // 1a. Parse structured JSON [[WORKSPACE_ACTION: {...}]]
   const actionMatch = cleanText.match(/\[\[WORKSPACE_ACTION:\s*(\{[\s\S]*?\})\s*\]\]/i);
@@ -502,8 +702,8 @@ export function extractDirectivesAndChoices(
 
   // Strip any incomplete trailing [[ block if truncated at token limit
   cleanText = cleanText
-    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES)[\s\S]*$/i, "")
+    .replace(/\[\[(?:WORKSPACE_ACTION|UI_CONTEXT|A2UI_CHOICES|AGENT_UI)[\s\S]*$/i, "")
     .trim();
 
-  return { cleanText, choices, directive };
+  return { cleanText, choices, directive, agentUi };
 }

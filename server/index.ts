@@ -1,6 +1,6 @@
 import { workshopAgent } from "./workshopAgent.js";
 import {chatRoute,blueprintRoute,fleetBlueprint} from "./fleetModels.js";
-import {spatialInstructions} from "./spatialPrompt.js";
+import { buildAudienceInstruction, spatialInstructions } from "./spatialPrompt.js";
 import dotenv from "dotenv";
 dotenv.config({ override: true });
 import fs from "node:fs";
@@ -1719,8 +1719,11 @@ app.post("/api/chat/ask", async (req, res) => {
       ].join("\n")
     : "";
 
+  const audienceMode: "friendly" | "technical" =
+    req.body?.audienceMode === "technical" ? "technical" : "friendly";
   const systemPrompt = [
     "You are a calm, deeply knowledgeable global trade and product regulations guide.",
+    buildAudienceInstruction(audienceMode),
     "The user has set up:",
     `- Product(s): ${effectiveProducts.map((p) => p.name).join(", ")}`,
     `- Sales channel: ${facts.salesChannel}, Condition: ${facts.isRefurbished ? "refurbished" : "new"}`,
@@ -1962,6 +1965,7 @@ app.post("/api/chat/ask", async (req, res) => {
     effectiveProducts: finalProducts,
     supplyChain: finalSupplyChain,
     choices: a2uiChoices,
+    agentUi: parsedMeta.agentUi ?? null,
     uiActions,
   });
 });
@@ -2111,10 +2115,13 @@ app.post("/api/chat/stream", async (req, res) => {
       ? req.body.documentContext.trim().slice(0, 12_000)
       : "";
 
+  const audienceMode: "friendly" | "technical" =
+    req.body?.audienceMode === "technical" ? "technical" : "friendly";
   const ragContextBlock = formatRagContextBlock(ragChunks);
 
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
+    buildAudienceInstruction(audienceMode),
     `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — if suggesting an example, label it clearly as a starting example assumed (not your confirmed setup yet)"}, uploadedFilesAttached=${documentContext ? "yes" : "no (NO suppliers or certificates uploaded — NEVER claim suppliers or certs were screened)"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
     "",
     documentContext
@@ -2318,6 +2325,7 @@ app.post("/api/chat/stream", async (req, res) => {
     effectiveProducts: finalProducts,
     supplyChain: finalSupplyChain,
     choices: parsedDirectives.choices,
+    agentUi: parsedDirectives.agentUi ?? null,
     uiActions,
   });
   res.end();

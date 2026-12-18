@@ -23,7 +23,7 @@ export function lightStudio(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 
 const lensGlass = "#194966";
 const reservoir = "#2c4050";
-const clarityTank = "#d8e3f0";
+const clarityTank = "#e2edf8";
 
 export function dronePartVerticalRank(label: string): number {
   const s = label.toLowerCase();
@@ -38,7 +38,7 @@ export function dronePartVerticalRank(label: string): number {
 // fins and contacts don't each require an extra pair of draw calls.
 export function machineLayer(
   part: Pick<ComponentOriginItem, "shape" | "component" | "family" | "solids">,
-  options?: { isDroneAssembly?: boolean; clarityPalette?: boolean },
+  options?: { isDroneAssembly?: boolean; hasSeparatePropulsion?: boolean; clarityPalette?: boolean },
 ) {
   const clarity = Boolean(options?.clarityPalette);
   const steel = clarity ? "#94a3b8" : "#7f93a6",
@@ -190,63 +190,62 @@ export function machineLayer(
   }
 
   function airframe() {
-    // Stealth faceted matte-carbon industrial drone center body + 4 X-arms & motor pods
-    const outline = new THREE.Shape();
-    outline.moveTo(-0.22, -0.44);
-    for (const [x, z] of [
-      [0.22, -0.44],
-      [0.36, -0.2],
-      [0.36, 0.2],
-      [0.22, 0.44],
-      [-0.22, 0.44],
-      [-0.36, 0.2],
-      [-0.36, -0.2],
-    ]) {
-      outline.lineTo(x, z);
-    }
-    outline.closePath();
-    function deck(scale: number, h: number, y: number, color: string) {
-      const shell = new THREE.ExtrudeGeometry(outline, {
-        depth: h,
-        bevelSize: 0.018,
-        bevelThickness: 0.014,
-        bevelSegments: 2,
-      });
-      place(shell.rotateX(-quarterTurn).scale(scale, 1, scale), color, 0, y - h / 2);
-    }
-    deck(0.84, 0.075, -0.055, graphite);
-    deck(1.0, 0.095, 0.03, dark);
-    deck(0.92, 0.065, 0.11, dark);
-    deck(0.72, 0.045, 0.17, graphite);
+    // Sculpted single-piece swept cobalt-blue X-frame unibody with beveled arms, motor rings & center bay
+    const armTips: [number, number][] = [
+      [-0.86, -0.86],
+      [0.86, -0.86],
+      [0.86, 0.86],
+      [-0.86, 0.86],
+    ];
+    const contour = new THREE.Shape();
+    contour.moveTo(-0.24, -0.36);
+    contour.lineTo(-0.78, -0.94);
+    contour.lineTo(-0.94, -0.78);
+    contour.lineTo(-0.36, -0.24);
+    contour.lineTo(-0.36, 0.24);
+    contour.lineTo(-0.94, 0.78);
+    contour.lineTo(-0.78, 0.94);
+    contour.lineTo(-0.24, 0.36);
+    contour.lineTo(0.24, 0.36);
+    contour.lineTo(0.78, 0.94);
+    contour.lineTo(0.94, 0.78);
+    contour.lineTo(0.36, 0.24);
+    contour.lineTo(0.36, -0.24);
+    contour.lineTo(0.94, -0.78);
+    contour.lineTo(0.78, -0.94);
+    contour.lineTo(0.24, -0.36);
+    contour.closePath();
+
+    const frameBody = new THREE.ExtrudeGeometry(contour, {
+      depth: 0.085,
+      bevelEnabled: true,
+      bevelSize: 0.022,
+      bevelThickness: 0.018,
+      bevelSegments: 2,
+    });
+    place(frameBody.rotateX(-quarterTurn), dark, 0, -0.025);
+
+    // Sculpted top canopy bridge & recessed central avionics hatch
+    slab(0.48, 0.048, 0.56, graphite, 0, 0.075);
+    slab(0.34, 0.032, 0.4, steel, 0, 0.105);
+    studs(0, 0.125, 0, 4, 0.16, 0.014);
     for (const s of sides) {
-      for (let i = -2; i <= 2; i++) slab(0.05, 0.018, 0.018, steel, s * 0.18, 0.2, i * 0.055);
+      for (let i = -2; i <= 2; i++) slab(0.036, 0.016, 0.018, steel, s * 0.13, 0.122, i * 0.055);
     }
 
-    // Dual RTK GNSS mast on top deck
-    disk(0.022, 0.11, graphite, 0.24, 0, -0.14, 14);
-    disk(0.078, 0.026, dark, 0.305, 0, -0.14, 24);
-    disk(0.056, 0.012, steel, 0.32, 0, -0.14, 24);
-
-    // 4 swept carbon-fiber tubular arms + CNC clamps + open brushless motors + blades
-    for (const sx of sides) {
-      for (const sz of sides) {
-        const x = sx * 0.86;
-        const z = sz * 0.86;
-        const yaw = (sx * sz * Math.PI) / 4;
-        const hand = sx * sz;
-        rod([sx * 0.28, 0.025, sz * 0.28], [x, 0.045, z], 0.034, graphite);
-        for (const offset of [0.42, 0.62]) {
-          slab(0.11, 0.082, 0.032, dark, sx * offset, 0.032, sz * offset, yaw);
-        }
-        // CNC motor mount pod + ventilated carbon motor bell
-        disk(0.115, 0.038, dark, 0.04, x, z, 28);
-        disk(0.095, 0.072, copper, 0.085, x, z, 24);
-        disk(0.106, 0.024, graphite, 0.118, x, z, 28);
-        disk(0.052, 0.034, steel, 0.142, x, z, 16);
+    // 4 brushed circular motor-mount collars & cooling pockets at arm tips
+    for (const [x, z] of armTips) {
+      place(collar(0.145, 0.092, 0.075, 28), dark, x, 0.032, z);
+      place(collar(0.115, 0.076, 0.028, 24), steel, x, 0.078, z);
+      disk(0.075, 0.025, graphite, 0.035, x, z, 20);
+      if (!options?.hasSeparatePropulsion) {
+        const hand = Math.sign(x * z) || 1;
+        disk(0.095, 0.068, copper, 0.11, x, z, 24);
+        disk(0.104, 0.022, steel, 0.148, x, z, 24);
         for (const theta of [0, Math.PI]) {
-          place(blade(hand), propBlade, x, 0.155, z, theta + hand * 0.54);
+          place(blade(hand), propBlade, x, 0.175, z, theta + hand * 0.54);
         }
-        disk(0.042, 0.028, graphite, 0.17, x, z, 16);
+        disk(0.042, 0.026, graphite, 0.19, x, z, 16);
       }
     }
   }
@@ -273,92 +272,90 @@ export function machineLayer(
   }
 
   function propulsion() {
-    // Clean carbon X-frame cross-hub + 4 long carbon arms + open brushless outrunners + long swept propellers
-    slab(0.46, 0.055, 0.46, graphite, 0, -0.02);
-    slab(0.36, 0.028, 0.36, dark, 0, 0.018);
-    studs(0, 0.036, 0, 4, 0.12, 0.016);
+    // 4 brushed silver/copper brushless outrunner motors + long swept propellers aligned cleanly over arm tips
+    if (!options?.hasSeparatePropulsion) {
+      slab(0.46, 0.055, 0.46, graphite, 0, -0.02);
+    }
     for (const sx of sides) {
       for (const sz of sides) {
         const x = sx * 0.86;
         const z = sz * 0.86;
         const hand = sx * sz;
-        rod([sx * 0.18, -0.01, sz * 0.18], [x, 0.01, z], 0.032, graphite);
-        disk(0.112, 0.036, dark, 0.01, x, z, 28);
-        disk(0.094, 0.075, copper, 0.058, x, z, 24);
-        radial(12, 0.098, (dx, dz, a) => slab(0.024, 0.07, 0.02, dark, x + dx, 0.058, z + dz, a));
-        disk(0.105, 0.024, steel, 0.098, x, z, 24);
-        studs(x, 0.112, z, 6, 0.078, 0.01);
-        disk(0.055, 0.038, steel, 0.122, x, z, 14);
-        for (const theta of [0, Math.PI]) {
-          place(blade(hand), propBlade, x, 0.145, z, theta + hand * 0.54);
+        if (!options?.hasSeparatePropulsion) {
+          rod([sx * 0.18, -0.01, sz * 0.18], [x, 0.01, z], 0.032, graphite);
         }
-        disk(0.044, 0.028, graphite, 0.16, x, z, 16);
-        place(new THREE.CylinderGeometry(0.01, 0.042, 0.065, 20), steel, x, 0.198, z);
+        disk(0.114, 0.034, graphite, 0.008, x, z, 28);
+        disk(0.096, 0.078, copper, 0.058, x, z, 24);
+        radial(12, 0.099, (dx, dz, a) => slab(0.022, 0.072, 0.018, steel, x + dx, 0.058, z + dz, a));
+        disk(0.108, 0.026, steel, 0.1, x, z, 24);
+        studs(x, 0.114, z, 6, 0.078, 0.01);
+        disk(0.056, 0.038, steel, 0.125, x, z, 16);
+        for (const theta of [0, Math.PI]) {
+          place(blade(hand), propBlade, x, 0.15, z, theta + hand * 0.54);
+        }
+        disk(0.044, 0.028, graphite, 0.168, x, z, 16);
+        place(new THREE.CylinderGeometry(0.012, 0.042, 0.062, 20), steel, x, 0.204, z);
       }
     }
   }
 
   function droneFlightController() {
-    // Precision compact central avionics PCB stack scaled to nest inside the drone center bay
-    slab(0.86, 0.048, 0.86, graphite, 0, 0);
-    slab(0.76, 0.022, 0.76, dark, 0, 0.032);
-    slab(0.32, 0.042, 0.32, steel, 0, 0.058);
-    slab(0.22, 0.024, 0.22, dark, 0, 0.088);
+    // Precision compact central avionics PCB stack with processor IC, SMD caps & downward pin header row
+    const pcbBase = clarity ? "#1e293b" : dark;
+    slab(0.84, 0.048, 0.84, pcbBase, 0, 0);
+    slab(0.76, 0.018, 0.76, graphite, 0, 0.03);
+    // Central microcontroller package + silver lead pads
+    slab(0.32, 0.038, 0.32, "#0f172a", 0, 0.054);
+    slab(0.22, 0.018, 0.22, steel, 0, 0.078);
+    // Gold standoff pads at 4 corners
     for (const sx of sides) {
       for (const sz of sides) {
-        disk(0.024, 0.085, brass, 0.02, sx * 0.35, sz * 0.35, 8);
+        disk(0.028, 0.082, brass, 0.02, sx * 0.34, sz * 0.34, 12);
       }
     }
     for (const s of sides) {
       for (let i = -4; i <= 4; i++) {
-        slab(0.09, 0.018, 0.018, copper, s * 0.24, 0.052, i * 0.042);
-        slab(0.018, 0.018, 0.09, copper, i * 0.042, 0.052, s * 0.24);
+        slab(0.08, 0.014, 0.016, brass, s * 0.24, 0.048, i * 0.042);
+        slab(0.016, 0.014, 0.08, brass, i * 0.042, 0.048, s * 0.24);
       }
       for (let i = -1; i <= 1; i++) {
-        slab(0.09, 0.052, 0.075, steel, s * 0.34, 0.062, i * 0.14);
+        slab(0.08, 0.046, 0.07, steel, s * 0.34, 0.058, i * 0.14);
       }
+    }
+    // Downward male header pin row matching carrier socket
+    for (let i = -3; i <= 3; i++) {
+      disk(0.012, 0.095, brass, -0.068, i * 0.058, 0.32, 8);
     }
   }
 
   function spraySystem() {
-    // Smoked dark molded tank, angled carbon landing skids & wide horizontal spray boom
-    slab(0.78, 0.055, 0.62, dark, 0, 0.19);
-    slab(0.72, 0.31, 0.56, tankShell, 0, 0.03);
-    slab(0.62, 0.065, 0.48, tankShell, 0, -0.14);
-    for (const x of [-0.26, 0.26]) {
-      slab(0.032, 0.33, 0.58, clarity ? "#94a3b8" : graphite, x, 0.03);
+    // Sculpted frosted translucent spray tank with liquid graduation marks & warm brass horizontal spray boom
+    place(
+      new RoundedBoxGeometry(0.68, 0.34, 0.52, 4, 0.08),
+      tankShell,
+      0,
+      0.06,
+      0,
+    );
+    // Threaded filler neck collar + neutral slate tank cap
+    place(collar(0.145, 0.1, 0.048, 28), tankShell, 0, 0.245, 0);
+    disk(0.125, 0.046, clarity ? "#94a3b8" : steel, 0.28, 0, 0, 28);
+    // Front graduation volume tick marks
+    for (let i = -2; i <= 1; i++) {
+      slab(0.11, 0.012, 0.016, clarity ? "#64748b" : steel, 0.02, 0.03 + i * 0.062, 0.262);
     }
-    place(collar(0.14, 0.1, 0.042), steel, 0, 0.225, -0.04);
-    disk(0.098, 0.052, clarity ? "#64748b" : graphite, 0.245, 0, -0.04);
+    slab(0.014, 0.22, 0.016, clarity ? "#64748b" : steel, -0.06, 0.02, 0.262);
 
-    // Twin angled tubular landing skids + dampened foot tubes
-    for (const s of sides) {
-      rod([s * 0.22, 0.18, -0.24], [s * 0.48, -0.34, -0.34], 0.022, propBlade);
-      rod([s * 0.22, 0.18, 0.24], [s * 0.48, -0.34, 0.34], 0.022, propBlade);
-      rod([s * 0.48, -0.34, -0.46], [s * 0.48, -0.34, 0.46], 0.026, rubber);
-    }
-
-    // Wide horizontal spray boom + pump manifold + 4 atomizing spray nozzles
-    slab(0.36, 0.11, 0.24, dark, 0, -0.18);
-    disk(0.068, 0.09, copper, -0.19, -0.08, 0.1, 16);
-    for (const y of [-0.24, -0.31]) {
-      rod([-1.28, y, 0.08], [1.28, y, 0.08], 0.02, boomRod);
-    }
+    // Compact pump feed stem + warm brushed-brass horizontal spray boom & 4 nozzles
+    disk(0.052, 0.12, brass, -0.16, 0, 0.02, 16);
+    slab(0.14, 0.085, 0.11, brass, 0, -0.25, 0.02);
+    rod([-1.24, -0.26, 0.02], [1.24, -0.26, 0.02], 0.024, brass);
     for (const sx of sides) {
-      pipe(
-        [
-          [sx * 0.16, -0.19, 0.09],
-          [sx * 0.42, -0.24, 0.09],
-          [sx * 1.12, -0.24, 0.09],
-        ],
-        0.011,
-        copper,
-      );
-      for (const x of [sx * 0.62, sx * 1.16]) {
-        slab(0.065, 0.11, 0.065, dark, x, -0.275, 0.08);
-        disk(0.032, 0.065, brass, -0.355, x, 0.08, 12);
-        place(new THREE.CylinderGeometry(0.024, 0.056, 0.058, 16), steel, x, -0.41, 0.08);
-        disk(0.022, 0.022, copper, -0.445, x, 0.08, 12);
+      for (const x of [sx * 0.58, sx * 1.12]) {
+        slab(0.06, 0.075, 0.06, graphite, x, -0.26, 0.02);
+        disk(0.028, 0.072, brass, -0.325, x, 0.02, 14);
+        place(new THREE.CylinderGeometry(0.016, 0.046, 0.052, 16), brass, x, -0.375, 0.02);
+        disk(0.022, 0.022, copper, -0.408, x, 0.02, 12);
       }
     }
   }
@@ -771,7 +768,7 @@ function addWirePart(
   rot: [number, number, number] = [0, 0, 0],
 ) {
   geos.push(geo);
-  const edges = new THREE.EdgesGeometry(geo, 12);
+  const edges = new THREE.EdgesGeometry(geo, 16);
   geos.push(edges);
   const mat = new THREE.LineBasicMaterial({
     color: "#83d9ff",
@@ -787,12 +784,13 @@ function addWirePart(
   parent.add(wire);
 
   // Use the picking surface for the lit shell, keeping technical edges visible.
+  const isTranslucent = color === reservoir || color === clarityTank || color === lensGlass;
   const hitMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(color),
     emissive: color,
-    emissiveIntensity: 0.035,
-    metalness: color === reservoir || color === clarityTank || color === lensGlass ? 0.12 : 0.78,
-    roughness: color === lensGlass ? 0.085 : 0.29,
+    emissiveIntensity: color === clarityTank ? 0.06 : 0.03,
+    metalness: isTranslucent ? 0.06 : 0.72,
+    roughness: color === lensGlass ? 0.085 : color === clarityTank ? 0.16 : 0.3,
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
@@ -801,7 +799,7 @@ function addWirePart(
     depthWrite: false,
   });
   hitMat.userData.shellOpacity =
-    color === reservoir ? 0.68 : color === clarityTank ? 0.56 : color === lensGlass ? 0.39 : 1;
+    color === reservoir ? 0.68 : color === clarityTank ? 0.44 : color === lensGlass ? 0.39 : 1;
   const hit = new THREE.Mesh(geo, hitMat);
   if (hitMat.userData.shellOpacity < 1) hit.renderOrder = 1;
   hit.position.set(pos[0], pos[1], pos[2]);
@@ -1139,6 +1137,13 @@ export function buildBlueprintModel(
         c.component,
       ),
     );
+    const hasSeparatePropulsion =
+      isDroneAssembly &&
+      components.some((c) =>
+        /propeller|lift rotor|rotor array|brushless (?:quad ?rotor )?(?:propulsion|motor)|quad ?rotor propulsion/i.test(
+          c.component.replace(/[-_]+/g, " "),
+        ),
+      );
     const orderedEntries = components.map((comp, idx) => ({
       comp,
       idx,
@@ -1155,6 +1160,7 @@ export function buildBlueprintModel(
       const hits: THREE.Mesh[] = [];
       const layers = machineLayer(comp, {
         isDroneAssembly,
+        hasSeparatePropulsion,
         clarityPalette: options?.clarityPalette,
       });
       halfHeights.push(
@@ -1239,6 +1245,7 @@ export function renderPart(
   finish: Finish,
   focused: string | null,
   lineHex = "#78D5E3",
+  clarity = false,
 ) {
   const active = focused === part.id;
   const dim = Boolean(focused && !active);
@@ -1256,10 +1263,14 @@ export function renderPart(
       : active
         ? 0.85
         : wire
-          ? 0.72
+          ? 0.78
           : finish === "Studio"
-            ? 0
-            : 0.24;
+            ? clarity
+              ? 0.22
+              : 0
+            : clarity
+              ? 0.54
+              : 0.36;
     line.visible = line.opacity > 0;
   }
 }

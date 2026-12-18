@@ -360,6 +360,7 @@ export function AnalyticsWorkspace({
   locations,
   activeProducts = [],
   routeStops = [],
+  audienceMode = "friendly",
   activeTopicLabel,
   selectedDomain,
   activeHubTab = "overview",
@@ -378,6 +379,7 @@ export function AnalyticsWorkspace({
   locations: LocationAnalyticsItem[];
   activeProducts?: ProductSpec[];
   routeStops?: RouteStop[];
+  audienceMode?: "friendly" | "technical";
   activeTopicLabel?: string;
   selectedDomain?: ScoreDomain;
   activeHubTab?: HubTabId;
@@ -428,12 +430,24 @@ export function AnalyticsWorkspace({
     [supplyChain, analytics, corridorForecasts, routeStops]
   );
 
+  const [deepDiveOverride, setDeepDiveOverride] = useState<boolean | null>(null);
+  const showDeepDive = deepDiveOverride ?? audienceMode === "technical";
+
   const orderedScorecard = useMemo(() => {
     const byKey = new Map(scorecard.map((item) => [item.key, item]));
     return PILLAR_DISPLAY_ORDER.map((k) => byKey.get(k)).filter(
       (item): item is FivePillarScorecardItem => Boolean(item)
     );
   }, [scorecard]);
+
+  const topAttentionPillar = useMemo(
+    () =>
+      orderedScorecard.reduce<FivePillarScorecardItem | null>(
+        (lowest, item) => (!lowest || item.score < lowest.score ? item : lowest),
+        null
+      ),
+    [orderedScorecard]
+  );
 
   const corridorChartData = useMemo(
     () =>
@@ -782,7 +796,7 @@ export function AnalyticsWorkspace({
         )}
 
         {activeHubTab === "benchmarks" && (
-          <DataBenchmarksView onAskRule={onAskRule} />
+          <DataBenchmarksView onAskRule={onAskRule} audienceMode={audienceMode} />
         )}
 
         {activeHubTab === "overview" && (
@@ -1018,6 +1032,32 @@ export function AnalyticsWorkspace({
           </section>
         </div>
 
+        {/* Friendly-Mode Plain-English Summary Callout */}
+        {audienceMode === "friendly" && topAttentionPillar && (
+          <section className="rounded-[10px] border border-[#15368A]/20 border-l-[3px] border-l-[#15368A] bg-[#FFFFFF] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 grid gap-1">
+              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#15368A]">
+                Plain-English Bottom Line
+              </div>
+              <p className="m-0 text-sm text-[#0F172A] leading-relaxed">
+                <strong>{topAttentionPillar.label}</strong> needs the closest look right now:{" "}
+                <span className="text-[#5B677A]">{topAttentionPillar.headline}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onAskRule(
+                  `Give me a simple plain-English action plan for "${topAttentionPillar.label}" on my current project.`
+                )
+              }
+              className="shrink-0 px-3 py-1.5 rounded-[7px] border border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B] text-xs font-semibold cursor-pointer"
+            >
+              Explain in Chat
+            </button>
+          </section>
+        )}
+
         {/* Below-the-Fold Utility Strip + Deep Dive Analytics */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#DCE3EE]">
           <div className="flex flex-wrap items-center gap-2">
@@ -1027,6 +1067,13 @@ export function AnalyticsWorkspace({
             <Badge className="border-[#DCE3EE] bg-[#FFFFFF] font-mono-code text-[#15368A]">
               Avg {Math.round(scorecard.reduce((sum, item) => sum + item.score, 0) / scorecard.length)}/100
             </Badge>
+            <button
+              type="button"
+              onClick={() => setDeepDiveOverride((prev) => !(prev ?? audienceMode === "technical"))}
+              className="px-2.5 py-1 rounded-[7px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-xs font-medium text-[#15368A] cursor-pointer"
+            >
+              {showDeepDive ? "Hide detailed charts" : "Show detailed charts & scores"}
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {hasActiveResearch && (
@@ -1073,6 +1120,8 @@ export function AnalyticsWorkspace({
           </div>
         </div>
 
+        {showDeepDive && (
+        <>
         <section className={`${overviewCard} grid-rows-[auto_1fr]`}>
           <div className="grid gap-0.5">
             <h2 className="m-0 text-base font-semibold tracking-tight">Regulatory readiness</h2>
@@ -1974,6 +2023,8 @@ export function AnalyticsWorkspace({
             )}
           </section>
         </div>
+        </>
+        )}
         </>
         )}
       </div>

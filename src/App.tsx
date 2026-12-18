@@ -79,6 +79,10 @@ import type {
   ScoreDomain,
 } from "../server/dataModel.js";
 import { A2UIChoiceDeck } from "./components/spatial/A2UICards.js";
+import {
+  ChatVisualWidgets,
+  type ChatQuickAction,
+} from "./components/spatial/ChatVisualWidgets.js";
 import { filterLocationMetricsForResearch } from "./lib/analyticsPivot.js";
 import type { StationId } from "./components/spatial/VRRoom360.js";
 import type {
@@ -86,7 +90,7 @@ import type {
   VRLiveDashboardData,
 } from "./components/spatial/VRStationDashboards.js";
 import { useGyroscope } from "./components/spatial/useGyroscope.js";
-import type { A2UIChoiceCard } from "../server/tanstackAiStream.js";
+import type { A2UIChoiceCard, AgentUiPayload } from "../server/tanstackAiStream.js";
 import type {
   CopilotTourStep,
   IngestedFileSummary,
@@ -158,6 +162,7 @@ interface FollowUpTurn {
   streaming?: boolean;
   visual?: VisualBlock;
   choices?: A2UIChoiceCard[];
+  agentUi?: AgentUiPayload | null;
   sources?: Array<{ title: string; url: string }>;
   uploadedFiles?: IngestedFileSummary[];
   tourSteps?: CopilotTourStep[];
@@ -1248,6 +1253,7 @@ export default function App() {
           history: historyPayload,
           cachedReports,
           explainOnly: Boolean(askOptions?.explainOnly),
+          audienceMode: isClaritySurface ? "friendly" : "technical",
           documentContext: uploadedDocContext || undefined,
           spatialState: {
             workspace,
@@ -1277,6 +1283,7 @@ export default function App() {
         productsInferred?: boolean;
         effectiveProducts?: ProductSpec[];
         choices?: A2UIChoiceCard[];
+        agentUi?: AgentUiPayload | null;
         uiActions?: {
           setStops?: RouteStop[];
           setProducts?: ProductSpec[];
@@ -1387,6 +1394,7 @@ export default function App() {
                     "Could not reach the assistant right now. Try again in a moment.",
                   visual: json.visual,
                   choices: json.choices,
+                  agentUi: json.agentUi ?? null,
                   roleStops: json.roleStops,
                   sources: json.sources,
                   reports: json.reports,
@@ -2183,6 +2191,7 @@ export default function App() {
                 locations={locationMetrics}
                 activeProducts={effectiveProducts}
                 routeStops={routeStops}
+                audienceMode={isClaritySurface ? "friendly" : "technical"}
                 activeTopicLabel={cockpitStats.productName}
                 selectedDomain={urlScoreDomain}
                 onSelectDomain={setUrlScoreDomain}
@@ -2604,12 +2613,7 @@ export default function App() {
                               <button
                                 key={`${st.id}-${sIdx}`}
                                 type="button"
-                                onClick={() =>
-                                  send({
-                                    type: "LOCATE_ON_GLOBE",
-                                    locationId: st.id,
-                                  })
-                                }
+                                onClick={() => locateOnGlobe(st.id)}
                                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-[6px] border text-[11px] font-semibold cursor-pointer hover:opacity-85 ${
                                   drawerTone === "clarity"
                                     ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#15368A] hover:border-[#15368A]"
@@ -2652,6 +2656,29 @@ export default function App() {
                               text={turn.answer}
                               sources={turn.sources}
                               streaming={Boolean(turn.streaming)}
+                            />
+                            <ChatVisualWidgets
+                              agentUi={turn.agentUi}
+                              tone={drawerTone}
+                              hasSources={Boolean(turn.sources && turn.sources.length > 0)}
+                              hasActiveProduct={hasProduct}
+                              streaming={Boolean(turn.streaming)}
+                              onNavigateAction={(action: ChatQuickAction) => {
+                                if (action === "blueprint") {
+                                  goToWorkspace("blueprint");
+                                  if (isCompact) send({ type: "CLOSE_PANEL" });
+                                } else if (action === "globe") {
+                                  goToWorkspace("globe");
+                                  if (isCompact) send({ type: "CLOSE_PANEL" });
+                                } else if (action === "hub") {
+                                  goToWorkspace("analytics");
+                                  if (isCompact) send({ type: "CLOSE_PANEL" });
+                                } else if (action === "walk") {
+                                  void handleStartWalk();
+                                } else if (action === "export") {
+                                  setReportModalOpen(true);
+                                }
+                              }}
                             />
                             {turn.tourSteps && turn.tourSteps.length > 0 && (
                               <button
@@ -3692,7 +3719,13 @@ export default function App() {
 
       {/* Floating Preview Route Controls on Globe */}
       {workspace === "globe" && !overviewOpen && previewStops && previewStops.length > 0 && !chatFullscreen && (
-        <div className="fixed top-[84px] md:top-[90px] left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in">
+        <div
+          className={`fixed top-[84px] md:top-[90px] ${
+            activePanel !== "none" && panelSide === "left"
+              ? "left-1/2 -translate-x-1/2 md:left-[calc(50%+246px)]"
+              : "left-1/2 -translate-x-1/2"
+          } z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in`}
+        >
           <GitBranch size={13} className="text-[#F59E0B] shrink-0" />
           <span className="text-xs font-semibold text-[#FDE68A] truncate">
             Comparing:{" "}

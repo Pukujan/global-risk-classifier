@@ -280,11 +280,19 @@ export function BlueprintWorkspace({
     const height = Math.max(260, container.clientHeight || 560);
 
     const scene = new THREE.Scene();
-    const keyLight = new THREE.DirectionalLight("#e1f5ff", 2.4);
+    const keyLight = new THREE.DirectionalLight(isPaper ? "#ffffff" : "#e1f5ff", isPaper ? 2.55 : 2.4);
     keyLight.position.set(3, 6, 4);
-    const rimLight = new THREE.DirectionalLight("#67c6ff", 3.1);
+    const rimLight = new THREE.DirectionalLight(isPaper ? "#dbeafe" : "#67c6ff", isPaper ? 1.65 : 3.1);
     rimLight.position.set(-4, 2, -3);
-    scene.add(new THREE.HemisphereLight("#c3e7ff", "#234964", 1.35), keyLight, rimLight);
+    scene.add(
+      new THREE.HemisphereLight(
+        isPaper ? "#ffffff" : "#c3e7ff",
+        isPaper ? "#cbd5e1" : "#234964",
+        isPaper ? 1.55 : 1.35,
+      ),
+      keyLight,
+      rimLight,
+    );
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const onMotionChange = () => {
       if (motion.matches) setSpinning(false);
@@ -297,7 +305,7 @@ export function BlueprintWorkspace({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = .78;
+      renderer.toneMappingExposure = isPaper ? 0.96 : 0.8;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
       container.innerHTML = "";
@@ -545,7 +553,13 @@ export function BlueprintWorkspace({
           p.group.scale.setScalar(
             p.group.scale.x + (targetScale - p.group.scale.x) * 0.16
           );
-          renderPart(p, finishRef.current, focusId, isPaperRef.current ? "#15368A" : "#78D5E3");
+          renderPart(
+            p,
+            finishRef.current,
+            focusId,
+            isPaperRef.current ? "#1E293B" : "#78D5E3",
+            isPaperRef.current,
+          );
         }
 
         renderer.render(scene, camera);
@@ -726,8 +740,8 @@ export function BlueprintWorkspace({
             ? {
                 backgroundColor: "#F8FAFC",
                 backgroundImage:
-                  "linear-gradient(to right, rgba(21,54,138,0.065) 1px, transparent 1px), linear-gradient(to bottom, rgba(21,54,138,0.065) 1px, transparent 1px)",
-                backgroundSize: "28px 28px",
+                  "linear-gradient(to right, rgba(21,54,138,0.085) 1px, transparent 1px), linear-gradient(to bottom, rgba(21,54,138,0.085) 1px, transparent 1px), linear-gradient(to right, rgba(21,54,138,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(21,54,138,0.035) 1px, transparent 1px)",
+                backgroundSize: "140px 140px, 140px 140px, 28px 28px, 28px 28px",
               }
             : { background: "radial-gradient(ellipse at center, #0B1119 0%, #070A0E 100%)" }
         }
@@ -935,11 +949,19 @@ export function BlueprintWorkspace({
               <span className="truncate">{c.label}</span>
               <span className={`hidden @lg:inline shrink-0 ${isPaper ? "text-[#5B677A]" : "text-[#94A3B8]"}`}>· {c.code}</span>
               {c.lockedRisk && (
-                <span className="shrink-0 rounded-[3px] bg-[#E53935] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] leading-none text-[#FFFFFF]">
-                  <span className="sr-only">Risk Lock</span>
-                  <span className="hidden @3xl:inline" aria-hidden>LOCK</span>
-                  <span className="@3xl:hidden" aria-hidden>!</span>
-                </span>
+                isPaper ? (
+                  <span
+                    aria-label="Needs attention"
+                    title="Higher risk or tariff component — click for details"
+                    className="shrink-0 size-2 rounded-full bg-[#E53935]"
+                  />
+                ) : (
+                  <span className="shrink-0 rounded-[3px] bg-[#E53935] px-1.5 py-0.5 text-[10px] font-bold tracking-[0.08em] leading-none text-[#FFFFFF]">
+                    <span className="sr-only">Risk Lock</span>
+                    <span className="hidden @3xl:inline" aria-hidden>LOCK</span>
+                    <span className="@3xl:hidden" aria-hidden>!</span>
+                  </span>
+                )
               )}
             </button>
           );

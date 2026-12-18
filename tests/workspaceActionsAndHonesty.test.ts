@@ -17,6 +17,7 @@ import {
   filterLocationMetricsForResearch,
 } from "../src/lib/analyticsPivot.js";
 import { appMachine } from "../src/state/appMachine.js";
+import { buildBlueprintModel } from "../src/components/spatial/machinery.js";
 import type { ComplianceAnalyticsData } from "../src/components/AnalyticsDropdown.js";
 import type { ProductSpec, RouteStop } from "../server/types.js";
 
@@ -343,5 +344,96 @@ describe("Structured AI actions, 5-role stops, anti-hijack & location drawer fil
     expect(ctx.routeStops).toEqual(candidateStops);
     expect(ctx.previewStops).toBeNull();
     actor.stop();
+  });
+
+  it("parses and strips nested AGENT_UI cards alongside A2UI choices and WORKSPACE_ACTION", () => {
+    const raw = [
+      "Here is the clean takeaway on assembling in Vietnam vs Mexico.",
+      "",
+      '[[AGENT_UI: {"takeaway":{"title":"Vietnam wins on electronics ecosystem","body":"Component supply chain is mature, though US duty vetting is needed.","tone":"info"},"metrics":[{"label":"Est. Duty","value":"~7.5%","tone":"warn","source":"estimate"},{"label":"Transit","value":"~24d","tone":"good","source":"estimate"}],"comparison":[{"name":"Vietnam","badge":"Balanced","verdict":"Strong electrical cluster","pros":["Mature PCB cluster","Port capacity"],"tradeoff":"Rule-of-origin audits","riskScore":42}],"checklist":[{"title":"Confirm HTS classification","detail":"Check rotor & controller subheadings","priority":"must","action":"blueprint"}]}]]',
+      '[[A2UI_CHOICES: [{"title":"Autonomous Sprayer","tag":"Drone","summary":"High-payload agricultural sprayer.","keyAngle":"Export dual-use checks","productName":"Agricultural Drone Sprayer"}]]]',
+      '[[WORKSPACE_ACTION: {"product":"Agricultural Drone Sprayer","switchWorkspace":"blueprint"}]]',
+    ].join("\n");
+
+    const parsed = extractDirectivesAndChoices(raw, new Set(["vn", "mx", "nl", "cn"]));
+    expect(parsed.cleanText).toBe(
+      "Here is the clean takeaway on assembling in Vietnam vs Mexico."
+    );
+    expect(parsed.agentUi?.takeaway?.title).toBe("Vietnam wins on electronics ecosystem");
+    expect(parsed.agentUi?.metrics).toHaveLength(2);
+    expect(parsed.agentUi?.comparison?.[0]?.riskScore).toBe(42);
+    expect(parsed.agentUi?.checklist?.[0]?.action).toBe("blueprint");
+    expect(parsed.choices).toHaveLength(1);
+    expect(parsed.directive.switchWorkspace).toBe("blueprint");
+  });
+
+  it("builds a 4-layer sculpted Agricultural Drone Sprayer blueprint without errors in both palettes", () => {
+    const droneParts = [
+      {
+        id: "comp-rotors",
+        component: "Brushless Propulsion Motor & Propellers",
+        shape: "rotors",
+        family: "propulsion",
+        solids: [],
+        primaryOriginId: "cn",
+        primaryOriginName: "China",
+        primaryTariffPct: 25,
+        primaryTariffSource: "estimate",
+        primaryTransitDays: 22,
+        alternateHubs: [],
+        rawMaterials: [],
+      },
+      {
+        id: "comp-airframe",
+        component: "Carbon X-Frame Airframe",
+        shape: "chassis",
+        family: "airframe",
+        solids: [],
+        primaryOriginId: "cn",
+        primaryOriginName: "China",
+        primaryTariffPct: 25,
+        primaryTariffSource: "estimate",
+        primaryTransitDays: 22,
+        alternateHubs: [],
+        rawMaterials: [],
+      },
+      {
+        id: "comp-fc",
+        component: "Flight Controller PCB",
+        shape: "pcb",
+        family: "avionics",
+        solids: [],
+        primaryOriginId: "tw",
+        primaryOriginName: "Taiwan",
+        primaryTariffPct: 5,
+        primaryTariffSource: "estimate",
+        primaryTransitDays: 18,
+        alternateHubs: [],
+        rawMaterials: [],
+      },
+      {
+        id: "comp-spray",
+        component: "Liquid Spray Tank & Brass Boom",
+        shape: "tank",
+        family: "sprayer",
+        solids: [],
+        primaryOriginId: "cn",
+        primaryOriginName: "China",
+        primaryTariffPct: 25,
+        primaryTariffSource: "estimate",
+        primaryTransitDays: 22,
+        alternateHubs: [],
+        rawMaterials: [],
+      },
+    ];
+
+    for (const clarityPalette of [true, false]) {
+      const model = buildBlueprintModel("procedural", droneParts as never, {
+        clarityPalette,
+      });
+      expect(model.parts).toHaveLength(4);
+      expect(model.hitObjects.length).toBeGreaterThan(0);
+      model.dispose();
+    }
   });
 });
