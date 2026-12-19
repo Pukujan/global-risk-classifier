@@ -3,7 +3,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   FolderOpen,
   Plus,
   Share2,
@@ -236,19 +235,6 @@ export function ProjectChatDrawer({
           <span>Sources &amp; Ontology</span>
           <ChevronRight size={14} className={isClarity ? "text-[#5B677A]" : "text-[#90A8BC]"} />
         </button>
-        <a
-          href="/moodboard.html"
-          target="_blank"
-          rel="noreferrer"
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-[8px] border text-xs font-semibold ${
-            isClarity
-              ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#15368A] hover:border-[#15368A]"
-              : "border-[#94C5E8]/18 bg-[#0D1924]/75 text-[#00F59B] hover:border-[#00F59B]/45"
-          }`}
-        >
-          <span>Brand Board</span>
-          <ExternalLink size={14} />
-        </a>
       </div>
     </div>
   );

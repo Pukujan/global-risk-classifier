@@ -516,7 +516,12 @@ export default function App() {
   const [isCompact, setIsCompact] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 960 : false
   );
-  const chatFullscreen = requestedChatFullscreen || (isCompact && activePanel === "chat" && !overviewOpen);
+  const [isPhone, setIsPhone] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  );
+  const isCornerChat = activePanel === "chat" && !isPhone && !requestedChatFullscreen;
+  const chatFullscreen =
+    requestedChatFullscreen || (isPhone && activePanel === "chat" && !overviewOpen);
   const railWidthPx = overviewOpen || chatFullscreen ? 0 : railExpanded ? 220 : 56;
   const [uploadedDocContext, setUploadedDocContext] = useState<string>("");
   const [uploadingFiles, setUploadingFiles] = useState<boolean>(false);
@@ -587,9 +592,15 @@ export default function App() {
   const panelPlacement: PanelPlacement = isCompact ? mobileEdge : panelSide;
   const drawerTone: "clarity" | "telemetry" = isClaritySurface ? "clarity" : "telemetry";
   const drawerPlacement: PanelPlacement =
-    !isCompact && workspace === "analytics" ? "right" : panelPlacement;
+    activePanel === "chat"
+      ? isPhone
+        ? mobileEdge
+        : "corner"
+      : !isCompact && workspace === "analytics"
+      ? "right"
+      : panelPlacement;
   const globeShift: "none" | "left" | "right" | "up" | "down" =
-    activePanel === "none" || chatFullscreen
+    activePanel === "none" || chatFullscreen || isCornerChat
       ? "none"
       : isCompact
       ? mobileEdge === "bottom"
@@ -601,10 +612,18 @@ export default function App() {
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 959px)");
-    const update = () => setIsCompact(mq.matches);
+    const mqPhone = window.matchMedia("(max-width: 639px)");
+    const update = () => {
+      setIsCompact(mq.matches);
+      setIsPhone(mqPhone.matches);
+    };
     update();
     mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
+    mqPhone.addEventListener("change", update);
+    return () => {
+      mq.removeEventListener("change", update);
+      mqPhone.removeEventListener("change", update);
+    };
   }, []);
 
   const locationsQuery = useQuery<{ atlas: JurisdictionSummary[] }>({
@@ -2025,8 +2044,8 @@ export default function App() {
     followUps,
   ]);
 
-  const leftOccupied = activePanel !== "none" && !isCompact && panelSide === "left";
-  const rightOccupied = activePanel !== "none" && !isCompact && panelSide === "right";
+  const leftOccupied = activePanel !== "none" && !isCompact && !isCornerChat && panelSide === "left";
+  const rightOccupied = activePanel !== "none" && !isCompact && !isCornerChat && panelSide === "right";
 
   const vrLiveData: VRLiveDashboardData = useMemo(
     () => ({
@@ -2531,7 +2550,7 @@ export default function App() {
           placement={drawerPlacement}
           tone={drawerTone}
           fullscreen={chatFullscreen}
-          canFullscreen={!isCompact}
+          canFullscreen={!isPhone}
           headerExtra={
             <div className="flex items-center gap-1">
               {hasProduct && (
@@ -2567,7 +2586,7 @@ export default function App() {
           onFlip={() =>
             send({ type: isCompact ? "FLIP_MOBILE_EDGE" : "FLIP_PANEL_SIDE" })
           }
-          onToggleFullscreen={() => send(isCompact ? {type:"CLOSE_PANEL"} : { type: "TOGGLE_FULLSCREEN" })}
+          onToggleFullscreen={() => send(isPhone ? { type: "CLOSE_PANEL" } : { type: "TOGGLE_FULLSCREEN" })}
           onClose={() => send({ type: "CLOSE_PANEL" })}
         >
           <input
@@ -3795,6 +3814,7 @@ export default function App() {
               onCopyShareBrief={handleCopyShareBrief}
               onOpenOntology={() => {
                 setSourcesTab("sources");
+                send({ type: "CLOSE_PANEL" });
                 send({ type: "TOGGLE_OVERLAY", overlay: "ontology" });
               }}
             />

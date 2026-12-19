@@ -431,9 +431,9 @@ export function TariffsView({
   const defaultOrigin =
     routeStops.find((s) => s.role === "origin")?.id ??
     supplyChain?.components?.[0]?.primaryOriginId ??
-    "cn";
+    "";
   const defaultDest =
-    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "us";
+    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ?? "";
   const defaultHsCode = supplyChain?.components?.[0]?.hs6Code ?? "";
 
   const [origin, setOrigin] = useState(defaultOrigin);
@@ -455,9 +455,9 @@ export function TariffsView({
     ApiEnvelope<{ origin: string; destination: string; hsCode: string | null; tariffs: EffectiveLaneTariff[] }>
   >({
     queryKey: ["v1-tariff-hub", origin, destination, hsCode],
-    enabled: Boolean(origin && destination),
+    enabled: Boolean(origin.trim() && destination.trim()),
     queryFn: async () => {
-      const sp = new URLSearchParams({ origin, destination });
+      const sp = new URLSearchParams({ origin: origin.trim(), destination: destination.trim() });
       if (hsCode.trim()) sp.set("hsCode", hsCode.trim());
       const res = await fetch(`/v1/tariffs/lookup?${sp.toString()}`);
       return res.json();
@@ -540,6 +540,24 @@ export function TariffsView({
                 })}
               </tbody>
             </table>
+          </div>
+        ) : !origin.trim() || !destination.trim() ? (
+          <div className="rounded-[10px] border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="grid gap-1">
+              <strong className="text-sm font-semibold text-[#0F172A]">
+                No trade route searched yet
+              </strong>
+              <p className="m-0 text-xs text-[#5B677A] leading-relaxed">
+                Ask Chat about a product and trade route to view matching duties and tariff schedules here — no pre-filled sample rows.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onAskRule("Compare import duties for my product and route")}
+              className="shrink-0 h-8 px-3 rounded-[8px] border border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B] text-xs font-semibold cursor-pointer"
+            >
+              Ask Chat
+            </button>
           </div>
         ) : (
           <div className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA] p-3 text-xs text-[#5B677A]">
