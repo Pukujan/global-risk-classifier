@@ -3864,7 +3864,7 @@ export default function App() {
             workspace === "blueprint"
               ? "bottom-[136px] md:bottom-[78px]"
               : "bottom-[74px] md:bottom-4"
-          } left-3 right-3 md:left-[calc(50%+var(--workspace-rail-w,56px)/2)] md:right-auto md:-translate-x-1/2 md:w-[540px] md:max-w-[calc(100vw-var(--workspace-rail-w,56px)-140px)] z-30`}
+          } left-3 right-3 md:left-[calc(var(--workspace-rail-w,56px)+16px)] md:right-[124px] md:mx-auto md:max-w-[520px] z-30`}
         >
           <form
             onSubmit={handleSubmitAsk}
@@ -3910,6 +3910,24 @@ export default function App() {
             </button>
           </form>
         </div>
+      )}
+
+      {/* Bottom-Right Floating Chat Launcher (Desktop & Split-Screen; Mobile uses bottom nav tab) */}
+      {!overviewOpen && activePanel !== "chat" && (
+        <button
+          type="button"
+          aria-label="Research chat"
+          title="Open research chat"
+          onClick={() => send({ type: "TOGGLE_PANEL", panel: "chat" })}
+          className={`hidden md:inline-flex fixed right-4 bottom-4 z-[65] h-11 px-4 rounded-full text-xs font-semibold items-center gap-2 cursor-pointer transition-all shadow-[0_10px_30px_rgba(15,23,42,0.24)] ${
+            isClaritySurface
+              ? "bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
+              : "border border-[#78D5E3]/45 bg-[#78D5E3] text-[#070A0E] hover:bg-[#F1F5F9]"
+          }`}
+        >
+          <MessageSquare size={15} />
+          <span>Chat</span>
+        </button>
       )}
 
       {/* Graph Walk Audio Narration Player (Visible while loading or actively walking on Globe) */}

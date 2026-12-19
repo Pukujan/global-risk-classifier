@@ -455,9 +455,7 @@ export function AnalyticsWorkspace({
     }
     prevHasResearchRef.current = hasActiveResearch;
   }, [hasActiveResearch]);
-  const scope: AnalyticsScope = hasActiveResearch
-    ? scopeOverride ?? "active"
-    : "global";
+  const scope: AnalyticsScope = scopeOverride ?? "active";
   const analytics = useMemo(
     () =>
       filterAnalyticsForResearch(rawAnalytics, {
