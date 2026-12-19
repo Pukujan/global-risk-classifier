@@ -317,8 +317,9 @@ export function BriefingReportModal({
         filteredAnalytics,
         corridorForecasts,
         routeStops,
+        hasUploadedDocs,
       }),
-    [supplyChain, filteredAnalytics, corridorForecasts, routeStops]
+    [supplyChain, filteredAnalytics, corridorForecasts, routeStops, hasUploadedDocs]
   );
 
   const sortedCorridors = useMemo(
@@ -355,8 +356,10 @@ export function BriefingReportModal({
       } · Official Feeds = Verified live lists`,
       "",
       "## 1. Five-Pillar Risk Summary",
-      ...scorecard.map(
-        (p) => `- **${p.label}**: ${p.score}/100 readiness (${p.riskLevel}) — ${p.headline}`
+      ...scorecard.map((p) =>
+        p.score == null
+          ? `- **${p.label}**: — (${p.provenanceLabel}) — ${p.headline}`
+          : `- **${p.label}**: ${p.score}/100 readiness (${p.directionLabel} · ${p.provenanceLabel}) — ${p.headline}`
       ),
       "",
       "## 2. 30-Day Maritime Corridor Forecasts",
@@ -505,13 +508,31 @@ export function BriefingReportModal({
                       : "border-[#DCE3EE] bg-[#F8FAFC]"
                   }`}
                 >
-                  <div className="text-[11px] font-semibold text-[#475569]">{pillar.label}</div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#475569]">
+                    <span>{pillar.label}</span>
+                    <span className="text-[10px] font-medium text-[#64748B]">
+                      {pillar.provenanceLabel}
+                    </span>
+                  </div>
                   <div
                     className={`text-xl font-semibold tabular-nums ${
-                      pillar.riskLevel === "Elevated" ? "text-[#E53935]" : "text-[#0F172A]"
+                      pillar.riskLevel === "Elevated"
+                        ? "text-[#E53935]"
+                        : pillar.score == null
+                        ? "text-[#64748B]"
+                        : "text-[#0F172A]"
                     }`}
                   >
-                    {pillar.score}/100
+                    {pillar.score == null ? (
+                      <span>— · {pillar.directionLabel}</span>
+                    ) : (
+                      <span>
+                        {pillar.score}/100{" "}
+                        <span className="text-xs font-medium text-[#64748B]">
+                          · {pillar.directionLabel}
+                        </span>
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-[#5B677A] leading-snug">{pillar.headline}</div>
                 </div>

@@ -386,9 +386,13 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
     });
     expect(scorecard).toHaveLength(5);
     for (const item of scorecard) {
-      expect(item.score).toBeGreaterThanOrEqual(10);
-      expect(item.score).toBeLessThanOrEqual(100);
-      expect(["Low", "Watch", "Elevated"]).toContain(item.riskLevel);
+      if (item.score == null) {
+        expect(item.riskLevel).toBe("Unscreened");
+      } else {
+        expect(item.score).toBeGreaterThanOrEqual(10);
+        expect(item.score).toBeLessThanOrEqual(100);
+        expect(["Low", "Watch", "Elevated"]).toContain(item.riskLevel);
+      }
     }
   });
 
@@ -609,9 +613,13 @@ describe("Synthetic BOM PDD Fixtures & Randomized Verification", () => {
           });
           expect(scorecard).toHaveLength(5);
           for (const pillar of scorecard) {
-            expect(Number.isFinite(pillar.score)).toBe(true);
-            expect(pillar.score).toBeGreaterThanOrEqual(10);
-            expect(pillar.score).toBeLessThanOrEqual(100);
+            if (pillar.score == null) {
+              expect(pillar.riskLevel).toBe("Unscreened");
+            } else {
+              expect(Number.isFinite(pillar.score)).toBe(true);
+              expect(pillar.score).toBeGreaterThanOrEqual(10);
+              expect(pillar.score).toBeLessThanOrEqual(100);
+            }
           }
         }
       ),

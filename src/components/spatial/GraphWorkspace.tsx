@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { registerTarget } from "../../hands/targets.js";
-import { MapPin, MessageSquare, Network, RotateCcw, Pause, Play, ChevronRight } from "lucide-react";
+import { MapPin, MessageSquare, Network, RotateCcw, Pause, Play, ChevronRight, SlidersHorizontal } from "lucide-react";
 import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
@@ -61,6 +61,7 @@ export function GraphWorkspace({
   loading,
   onOpenResearch,
   onAskAboutNode,
+  onInspectorOpenChange,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   routeStops: RouteStop[];
@@ -83,6 +84,7 @@ export function GraphWorkspace({
   productPicker?: React.ReactNode;
   onOpenResearch: () => void;
   onAskAboutNode: (question: string) => void;
+  onInspectorOpenChange?: (open: boolean) => void;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const labelsLayerRef = useRef<HTMLDivElement | null>(null);
@@ -104,6 +106,8 @@ export function GraphWorkspace({
   const [graphViewMode, setGraphViewMode] = useState<"3d" | "2d">("3d");
   const [layerFilter, setLayerFilter] = useState<GraphLayerFilter>("all");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement | null>(null);
   const [inspectorFullscreenDefault, setInspectorFullscreenDefault] =
     useState(false);
   const [inspectorSide, setInspectorSide] = useState<"left" | "right">("right");
@@ -321,6 +325,46 @@ export function GraphWorkspace({
 
   const activeNode =
     nodes.find((n) => n.id === selectedId) ?? nodes[0] ?? null;
+  const hasActiveNode = Boolean(activeNode);
+
+  const onInspectorOpenChangeRef = useRef(onInspectorOpenChange);
+  onInspectorOpenChangeRef.current = onInspectorOpenChange;
+
+  useEffect(() => {
+    onInspectorOpenChangeRef.current?.(hasNetwork && inspectorOpen && hasActiveNode);
+  }, [hasNetwork, inspectorOpen, hasActiveNode]);
+
+  useEffect(() => {
+    return () => {
+      onInspectorOpenChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (filtersRef.current && !filtersRef.current.contains(e.target as Node)) {
+        setFiltersOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setFiltersOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [filtersOpen]);
+
+  useEffect(() => {
+    if (graphViewMode !== "3d" || !hasNetwork) setFiltersOpen(false);
+  }, [graphViewMode, hasNetwork]);
   const hoveredNode = hoveredId
     ? nodes.find((n) => n.id === hoveredId) ?? null
     : null;
@@ -1014,88 +1058,141 @@ export function GraphWorkspace({
           })}
         </div>
 
-        {/* Clean 3D / 2D Multi-Chain Toggle + Layer Filter Capsule (Top-Left) */}
+        {/* Clean Single-Row 3D / 2D Toggle + Product Picker + Filters Popover */}
         {!hasNetwork && <div className="absolute top-3 left-3 z-30">{productPicker}</div>}
-        {hasNetwork && <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center gap-1.5 pointer-events-none [&>*]:pointer-events-auto">
-          <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
-            {(
-              [
-                { id: "3d", label: "3D Orbit" },
-                { id: "2d", label: "2D Chain" },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                aria-pressed={graphViewMode === m.id}
-                onClick={() => { setHoveredId(null); setGraphViewMode(m.id); }}
-                className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
-                  graphViewMode === m.id
-                    ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/50"
-                    : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          {productPicker}
-          {graphViewMode === "3d" && (
-            <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1">
+        {hasNetwork && (
+          <div className="absolute top-3 left-3 right-3 z-20 flex items-center gap-1.5 pointer-events-none [&>*]:pointer-events-auto">
+            <div className="rounded-[9px] spatial-glass p-1 flex items-center gap-1 shrink-0">
               {(
                 [
-                  { id: "all", label: "All" },
-                  { id: "route", label: "Route" },
-                  { id: "parts", label: "Parts" },
-                  { id: "materials", label: "Materials" },
+                  { id: "3d", label: "3D Orbit" },
+                  { id: "2d", label: "2D Chain" },
                 ] as const
-              ).map((f) => (
+              ).map((m) => (
                 <button
-                  key={f.id}
+                  key={m.id}
                   type="button"
-                  aria-pressed={layerFilter === f.id}
-                  onClick={() => { setHoveredId(null); setLayerFilter(f.id); }}
-                  className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
-                    layerFilter === f.id
-                      ? "bg-[#78D5E3]/16 text-[#78D5E3] border border-[#78D5E3]/45"
-                      : "text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent"
+                  aria-pressed={graphViewMode === m.id}
+                  onClick={() => { setHoveredId(null); setGraphViewMode(m.id); }}
+                  className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    graphViewMode === m.id
+                      ? "bg-[#38BDF8]/18 text-[#7DD3FC] border border-[#38BDF8]/50"
+                      : "text-[#90A8BC] hover:text-[#EBF4FA] border border-transparent"
                   }`}
                 >
-                  {f.label}
+                  {m.label}
                 </button>
               ))}
             </div>
-          )}
-          {graphViewMode === "3d" && hasNetwork && (
-            <div className="rounded-xl spatial-glass p-1 flex items-center gap-1 text-sky-100">
-              <select
-                aria-label="Inspect a graph node"
-                className="w-32 text-xs px-2 h-8 rounded-lg bg-[#0C2033] cursor-pointer"
-                value={inspectorOpen ? selectedId : ""}
-                onChange={e => {
-                  setSelectedId(e.target.value);
-                  setInspectorFullscreenDefault(false);
-                  setInspectorOpen(true);
-                }}
-              >
-                <option disabled value="">Inspect node</option>
-                {nodes.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
-              </select>
-              <button type="button" title={orbiting ? "Pause orbit" : "Resume orbit"}
-                aria-label={orbiting ? "Pause orbit" : "Resume orbit"}
-                onClick={() => setOrbiting(v => !v)}
-                className="size-8 grid place-items-center rounded-lg hover:bg-sky-300/15 cursor-pointer">
-                {orbiting ? <Pause size={15}/> : <Play size={15}/>}
-              </button>
-              <button type="button" title="Reset view" aria-label="Reset graph view"
-                onClick={() => resetView.current?.()}
-                className="size-8 grid place-items-center rounded-lg hover:bg-sky-300/15 cursor-pointer">
-                <RotateCcw size={15}/>
-              </button>
-            </div>
-          )}
-        </div>}
+
+            {productPicker}
+
+            {graphViewMode === "3d" && hasNetwork && (
+              <div ref={filtersRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-label="Graph view filters"
+                  aria-expanded={filtersOpen}
+                  title="Graph view filters"
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  className={`relative size-9 rounded-[9px] spatial-glass border flex items-center justify-center cursor-pointer transition-colors ${
+                    filtersOpen
+                      ? "border-[#78D5E3]/55 bg-[#78D5E3]/14 text-[#78D5E3]"
+                      : "border-[#1E2936] text-[#94A3B8] hover:text-[#F1F5F9] hover:border-[#78D5E3]/40"
+                  }`}
+                >
+                  <SlidersHorizontal size={15} />
+                  {layerFilter !== "all" && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[#38BDF8]"
+                    />
+                  )}
+                </button>
+
+                {filtersOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Graph view filters"
+                    className="absolute top-full right-0 sm:left-0 sm:right-auto mt-1.5 z-30 w-64 max-w-[calc(100vw-24px)] rounded-[11px] spatial-glass border border-[#1E2936] p-3 shadow-2xl grid gap-3 text-sky-100 fade-slide-in"
+                  >
+                    <div className="grid gap-1.5">
+                      <span className="text-[11px] font-medium text-[#94A3B8]">Layer</span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "all", label: "All" },
+                            { id: "route", label: "Route" },
+                            { id: "parts", label: "Parts" },
+                            { id: "materials", label: "Materials" },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            aria-pressed={layerFilter === f.id}
+                            onClick={() => { setHoveredId(null); setLayerFilter(f.id); }}
+                            className={`px-2.5 py-1.5 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
+                              layerFilter === f.id
+                                ? "bg-[#78D5E3]/16 text-[#78D5E3] border border-[#78D5E3]/45"
+                                : "bg-[#0C141D] text-[#94A3B8] hover:text-[#F1F5F9] border border-[#1E2936]"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid gap-1.5">
+                      <label htmlFor="graph-inspect-node" className="text-[11px] font-medium text-[#94A3B8]">
+                        Inspect node
+                      </label>
+                      <select
+                        id="graph-inspect-node"
+                        aria-label="Inspect a graph node"
+                        className="w-full text-xs px-2.5 h-8 rounded-[8px] border border-[#1E2936] bg-[#0C2033] text-[#F1F5F9] cursor-pointer"
+                        value={inspectorOpen ? selectedId : ""}
+                        onChange={(e) => {
+                          setSelectedId(e.target.value);
+                          setInspectorFullscreenDefault(false);
+                          setInspectorOpen(true);
+                          setFiltersOpen(false);
+                        }}
+                      >
+                        <option disabled value="">Inspect node</option>
+                        {nodes.map((n) => (
+                          <option key={n.id} value={n.id}>{n.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#1E2936]">
+                      <button
+                        type="button"
+                        aria-label={orbiting ? "Pause orbit" : "Resume orbit"}
+                        onClick={() => setOrbiting((v) => !v)}
+                        className="h-8 px-2 rounded-[8px] border border-[#1E2936] bg-[#0C141D] hover:border-[#78D5E3]/45 hover:bg-sky-300/10 text-xs font-medium text-[#E2E8F0] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        {orbiting ? <Pause size={13} /> : <Play size={13} />}
+                        <span>{orbiting ? "Pause orbit" : "Resume orbit"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Reset graph view"
+                        onClick={() => resetView.current?.()}
+                        className="h-8 px-2 rounded-[8px] border border-[#1E2936] bg-[#0C141D] hover:border-[#78D5E3]/45 hover:bg-sky-300/10 text-xs font-medium text-[#E2E8F0] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <RotateCcw size={13} />
+                        <span>Reset view</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Hover-First Floating Telemetry Preview (3D Orbit Mode Only) */}
         {graphViewMode === "3d" && hoveredNode && !inspectorOpen && !dropNotice && (
@@ -1136,7 +1233,7 @@ export function GraphWorkspace({
               <button
                 type="button"
                 onClick={() => onLocateOrigin(activeNode.originId!)}
-                className="h-8 px-2.5 rounded-[7px] border border-[#1E2936] bg-[#0E141C] text-[#78D5E3] text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:border-[#78D5E3]/50 shrink-0"
+                className="h-8 px-2 rounded-[8px] border border-transparent bg-transparent text-[#78D5E3] hover:bg-[#78D5E3]/12 text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <MapPin size={12} />
                 <span>Locate</span>
