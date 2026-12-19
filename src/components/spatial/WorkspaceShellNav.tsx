@@ -433,30 +433,6 @@ export function WorkspaceShellNav({
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              aria-label="Research chat"
-              title="Open research chat"
-              aria-pressed={activePanel === "chat"}
-              onClick={() => {
-                setMoreOpen(false);
-                onTogglePanel("chat");
-              }}
-              className={`h-9 px-3.5 rounded-[8px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                isClarity
-                  ? activePanel === "chat"
-                    ? "bg-[#0F296B] text-[#FFFFFF]"
-                    : "bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                  : activePanel === "chat"
-                    ? "bg-[#78D5E3] text-[#070A0E]"
-                    : "bg-[#F1F5F9] text-[#070A0E] hover:bg-[#FFFFFF]"
-              }`}
-            >
-              <MessageSquare size={14} />
-              <span>Chat</span>
-              <ArrowUpRight size={13} className="opacity-85" />
-            </button>
           </div>
 
           {routePopover}

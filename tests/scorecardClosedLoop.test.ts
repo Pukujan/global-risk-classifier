@@ -302,5 +302,9 @@ describe("Scorecard accuracy, route scoping, and closed-loop validation (#58 #59
     const analytics = readFileSync("src/components/spatial/AnalyticsWorkspace.tsx", "utf8");
     expect(analytics).toContain("Start a search in Chat to map your route");
     expect(analytics).toContain("Browse global rule catalog");
+
+    const shellNav = readFileSync("src/components/spatial/WorkspaceShellNav.tsx", "utf8");
+    expect(shellNav).not.toContain('aria-label="Research chat"');
+    expect(app).toContain("hidden md:inline-flex fixed right-4 bottom-4");
   });
 });
