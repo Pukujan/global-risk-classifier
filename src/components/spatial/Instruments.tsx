@@ -441,7 +441,7 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         </div>
 
         <div
-          className="flex items-center gap-1.5 shrink-0"
+          className="flex items-center gap-1 shrink-0"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {headerExtra}
@@ -452,31 +452,40 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
               aria-label={isFullscreen ? "Exit focus mode" : "Enter focus mode"}
               aria-pressed={isFullscreen}
               title={isFullscreen ? "Exit focus mode (Esc)" : "Focus mode"}
-              className={`h-8 px-2 rounded-[8px] border flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+              className={`h-8 rounded-[8px] border border-transparent bg-transparent flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                isFullscreen ? "px-2.5" : "w-8"
+              } ${
                 isClarity
                   ? isFullscreen
-                    ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                    : "border-[#DCE3EE] bg-[#FFFFFF] text-[#334155] hover:border-[#15368A] hover:text-[#15368A]"
+                    ? "text-[#15368A] hover:bg-[#15368A]/10"
+                    : "text-[#475569] hover:bg-[#0F172A]/8 hover:text-[#0F172A]"
                   : isFullscreen
-                    ? "border-[#78D5E3]/65 bg-[#78D5E3]/18 text-[#78D5E3] hover:bg-[#78D5E3]/26"
-                    : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:border-[#78D5E3]/60 hover:text-[#78D5E3]"
+                    ? "text-[#78D5E3] hover:bg-[#78D5E3]/15"
+                    : "text-[#94A3B8] hover:bg-[#78D5E3]/12 hover:text-[#F1F5F9]"
               }`}
             >
-              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              <span className="hidden sm:inline">{isFullscreen ? "Exit focus" : "Focus"}</span>
+              {isFullscreen ? (
+                <>
+                  <Minimize2 size={14} />
+                  <span>Exit focus</span>
+                </>
+              ) : (
+                <Maximize2 size={14} />
+              )}
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
-            className={`h-8 px-2 rounded-[8px] border flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+            title="Close"
+            className={`h-8 w-8 rounded-[8px] border border-transparent bg-transparent flex items-center justify-center cursor-pointer transition-colors ${
               isClarity
-                ? "border-[#DCE3EE] bg-[#FFFFFF] text-[#5B677A] hover:text-[#DC2626] hover:border-[#FCA5A5] hover:bg-[#FEF2F2]"
-                : "border-[#94C5E8]/24 bg-[#0D1924]/85 text-[#C2D6E6] hover:text-[#FECACA] hover:border-[#F87171]/55 hover:bg-[#3F1215]/60"
+                ? "text-[#475569] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
+                : "text-[#94A3B8] hover:bg-[#F87171]/15 hover:text-[#FECACA]"
             }`}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       </header>

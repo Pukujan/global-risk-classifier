@@ -97,6 +97,7 @@ import {
   loadOntologySchema,
 } from "../ontology/validator.js";
 import type {
+  BiEvent,
   CertificateRecord,
   ChatMessage,
   ChatSession,
@@ -3279,6 +3280,151 @@ app.get("/api/analytics/summary", async (_req, res) => {
     byMarket,
     recentEvents: events.slice(0, 15),
   });
+});
+
+const SCORECARD_ANOMALY_RING_LIMIT = 100;
+const scorecardAnomalySignatureSet = new Set<string>();
+const scorecardAnomalySignatureOrder: string[] = [];
+const scorecardAnomalyMemoryEvents: BiEvent[] = [];
+
+const ALLOWED_ANOMALY_CODES = new Set([
+  "duty_contradiction",
+  "us_law_leak",
+  "wrong_ocean_chokepoint",
+  "unscreened_fake_score",
+  "empty_rules_unlabeled_high_score",
+]);
+const ALLOWED_PILLAR_KEYS = new Set(["legal", "tariff", "esg", "geopolitical", "sanctions"]);
+const ALLOWED_GAP_DOMAINS = new Set(["legal", "tariffs", "sanctions"]);
+const ALLOWED_STOP_ROLES = new Set(["origin", "assemble", "transit", "use", "sell"]);
+
+function sanitizeTelemetryText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted]")
+    .trim()
+    .slice(0, maxLen);
+}
+
+app.post("/api/scorecard-anomalies", async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const signature = sanitizeTelemetryText(body.signature, 80);
+  const rawAnomalies = Array.isArray(body.anomalies) ? body.anomalies : [];
+  const rawGaps = Array.isArray(body.missingCoverage) ? body.missingCoverage : [];
+
+  const anomalies = rawAnomalies.slice(0, 20).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const rec = item as Record<string, unknown>;
+    const code = sanitizeTelemetryText(rec.code, 64);
+    const pillarKey = sanitizeTelemetryText(rec.pillarKey, 32);
+    if (!ALLOWED_ANOMALY_CODES.has(code) || !ALLOWED_PILLAR_KEYS.has(pillarKey)) return [];
+    const severity = rec.severity === "error" ? "error" : "warning";
+    const message = sanitizeTelemetryText(rec.message, 240);
+    return [{ code, severity, pillarKey, message }];
+  });
+
+  const missingCoverage = rawGaps.slice(0, 12).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const rec = item as Record<string, unknown>;
+    const domain = sanitizeTelemetryText(rec.domain, 24);
+    if (!ALLOWED_GAP_DOMAINS.has(domain)) return [];
+    const destinationId = sanitizeTelemetryText(rec.destinationId, 32).toLowerCase() || "global";
+    const productName = sanitizeTelemetryText(rec.productName, 120) || "unspecified_product";
+    const reason = sanitizeTelemetryText(rec.reason, 220);
+    return [{ domain, destinationId, productName, reason }];
+  });
+
+  if (anomalies.length === 0 && missingCoverage.length === 0) {
+    res.json({ recorded: false, reason: "no_anomalies_or_gaps" });
+    return;
+  }
+
+  const routeStops = (Array.isArray(body.routeStops) ? body.routeStops : [])
+    .slice(0, 10)
+    .flatMap((s) => {
+      if (!s || typeof s !== "object") return [];
+      const rec = s as Record<string, unknown>;
+      const id = sanitizeTelemetryText(rec.id, 32).toLowerCase();
+      const role = sanitizeTelemetryText(rec.role, 16).toLowerCase();
+      if (!id || !ALLOWED_STOP_ROLES.has(role)) return [];
+      return [{ id, role }];
+    });
+
+  const productName = sanitizeTelemetryText(body.productName, 120) || "unspecified_product";
+  const productId = sanitizeTelemetryText(body.productId, 64) || null;
+  const sessionId = sanitizeTelemetryText(body.sessionId, 80) || null;
+  const jurisdictionId =
+    routeStops.find((s) => s.role === "sell" || s.role === "use")?.id ??
+    routeStops[routeStops.length - 1]?.id ??
+    missingCoverage[0]?.destinationId ??
+    null;
+
+  const dedupeKey =
+    signature ||
+    `${jurisdictionId ?? "global"}::${productName.toLowerCase()}::${anomalies
+      .map((a) => a.code)
+      .sort()
+      .join(",")}::${missingCoverage
+      .map((g) => g.domain)
+      .sort()
+      .join(",")}`.slice(0, 160);
+
+  if (scorecardAnomalySignatureSet.has(dedupeKey)) {
+    res.json({ recorded: false, deduplicated: true, signature: dedupeKey });
+    return;
+  }
+
+  scorecardAnomalySignatureSet.add(dedupeKey);
+  scorecardAnomalySignatureOrder.push(dedupeKey);
+  if (scorecardAnomalySignatureOrder.length > SCORECARD_ANOMALY_RING_LIMIT) {
+    const oldest = scorecardAnomalySignatureOrder.shift();
+    if (oldest) scorecardAnomalySignatureSet.delete(oldest);
+  }
+
+  const event: BiEvent = {
+    id: `bi-sca-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    eventType: "scorecard_gap_or_anomaly" as BiEvent["eventType"],
+    sessionId,
+    jurisdictionId,
+    productId,
+    outcome: anomalies.length > 0 ? "anomaly" : "coverage_gap",
+    metadata: {
+      signature: dedupeKey,
+      anomalies,
+      missingCoverage,
+      productName,
+      routeStops,
+    },
+    createdAt: new Date().toISOString(),
+  };
+
+  scorecardAnomalyMemoryEvents.unshift(event);
+  if (scorecardAnomalyMemoryEvents.length > SCORECARD_ANOMALY_RING_LIMIT) {
+    scorecardAnomalyMemoryEvents.length = SCORECARD_ANOMALY_RING_LIMIT;
+  }
+
+  try {
+    await storage.recordBiEvent(event);
+    res.json({ recorded: true, persisted: true, id: event.id, signature: dedupeKey });
+  } catch {
+    res.json({ recorded: true, persisted: false, id: event.id, signature: dedupeKey });
+  }
+});
+
+app.get("/api/scorecard-anomalies", async (_req, res) => {
+  try {
+    const all = await storage.listBiEvents();
+    const events = all.filter(
+      (ev) => (ev.eventType as string) === "scorecard_gap_or_anomaly"
+    );
+    res.json({ events, count: events.length });
+  } catch {
+    res.json({
+      events: scorecardAnomalyMemoryEvents,
+      count: scorecardAnomalyMemoryEvents.length,
+    });
+  }
 });
 
 // ============================================================================

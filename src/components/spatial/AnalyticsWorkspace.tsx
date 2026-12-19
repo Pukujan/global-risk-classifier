@@ -50,9 +50,11 @@ import type { ProductSpec, RouteStop } from "../../../server/types.js";
 import {
   buildFivePillarScorecard,
   filterAnalyticsForResearch,
+  filterCorridorsForRoute,
   type AnalyticsScope,
   type FivePillarScorecardItem,
 } from "../../lib/analyticsPivot.js";
+import { validateScorecardConsistency } from "../../lib/scorecardValidator.js";
 import { HUB_ITEMS, type HubTabId } from "./WorkspaceShellNav.js";
 import {
   DataBenchmarksView,
@@ -161,11 +163,18 @@ function PillarRow({
   const [detail, setDetail] = useState<"closed" | "preview" | "expanded">("closed");
   const expanded = detail === "expanded";
   const isAlert = pillar.riskLevel === "Elevated";
+  const isUnscreened = pillar.score == null;
   const barTone = isAlert
     ? "bg-[#E53935]"
     : pillar.key === "geopolitical"
     ? "bg-[#5E7088]"
     : "bg-[#15368A]";
+  const provenanceTone =
+    pillar.provenance === "verified"
+      ? "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+      : pillar.provenance === "estimated"
+      ? "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]"
+      : "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]";
 
   return (
     <HoverCard
@@ -187,41 +196,69 @@ function PillarRow({
           type="button"
           aria-expanded={expanded}
           onClick={() => setDetail(expanded ? "closed" : "expanded")}
-          className={`flex w-full min-w-0 cursor-pointer flex-col justify-between gap-4 rounded-[10px] border bg-[#FFFFFF] px-5 py-5 text-left transition-colors ${
-            expanded ? "min-h-[142px]" : "min-h-[142px]"
-          } ${
+          className={`flex w-full min-w-0 cursor-pointer flex-col justify-between gap-4 rounded-[10px] border bg-[#FFFFFF] px-5 py-5 text-left transition-colors min-h-[148px] ${
             isAlert
               ? "border-[#E53935]/40 border-t-[3px] border-t-[#E53935] hover:border-[#E53935]"
-              : "border-[#E2E8F0] hover:border-[#15368A]/50 aria-expanded:border-[#15368A]"
+              : expanded
+              ? "border-[#15368A]"
+              : "border-[#E2E8F0] hover:border-[#15368A]/50"
           }`}
         >
-          <span className="flex items-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5B677A]">
-            <span>{String(indexNum).padStart(2, "0")}</span>
-            <span>{PILLAR_SHORT_NAMES[pillar.key]}</span>
+          <span className="flex items-center justify-between gap-2 min-w-0">
+            <span className="flex items-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5B677A] truncate">
+              <span>{String(indexNum).padStart(2, "0")}</span>
+              <span>{PILLAR_SHORT_NAMES[pillar.key]}</span>
+            </span>
+            <span
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${provenanceTone}`}
+            >
+              {pillar.provenanceLabel}
+            </span>
           </span>
 
-          <div className="flex items-baseline gap-1.5">
-            <strong
-              className={`text-[32px] xl:text-[36px] leading-none font-semibold tracking-tight tabular-nums ${
-                isAlert ? "text-[#E53935]" : "text-[#0F172A]"
+          <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
+            {isUnscreened ? (
+              <strong className="text-[28px] xl:text-[32px] leading-none font-semibold tracking-tight text-[#64748B]">
+                —
+              </strong>
+            ) : (
+              <strong
+                className={`text-[32px] xl:text-[36px] leading-none font-semibold tracking-tight tabular-nums ${
+                  isAlert ? "text-[#E53935]" : "text-[#0F172A]"
+                }`}
+              >
+                {pillar.score}
+                <span className="ml-0.5 text-[13px] font-medium text-[#64748B]">/100</span>
+              </strong>
+            )}
+            <span
+              className={`text-xs font-semibold ${
+                isAlert
+                  ? "text-[#E53935]"
+                  : isUnscreened
+                  ? "text-[#64748B]"
+                  : pillar.riskLevel === "Watch"
+                  ? "text-[#B45309]"
+                  : "text-[#15368A]"
               }`}
             >
-              {pillar.score}
-              <span className="sr-only">/100</span>
-            </strong>
-            {isAlert && (
-              <span className="text-[18px] xl:text-[20px] font-semibold tracking-tight text-[#E53935]">
-                · Alert
-              </span>
-            )}
+              · {pillar.directionLabel}
+            </span>
           </div>
 
-          <span aria-hidden className="block h-[6px] w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+          {isUnscreened ? (
             <span
-              className={`block h-full rounded-full transition-all ${barTone}`}
-              style={{ width: `${Math.min(100, Math.max(4, pillar.score))}%` }}
+              aria-hidden
+              className="block h-[6px] w-full rounded-full border border-dashed border-[#CBD5E1] bg-[#F8FAFC]"
             />
-          </span>
+          ) : (
+            <span aria-hidden className="block h-[6px] w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+              <span
+                className={`block h-full rounded-full transition-all ${barTone}`}
+                style={{ width: `${Math.min(100, Math.max(4, pillar.score ?? 0))}%` }}
+              />
+            </span>
+          )}
 
           {expanded && (
             <span className="border-t border-[#E2E8F0] pt-3 text-xs leading-relaxed text-[#5B677A]">
@@ -382,6 +419,7 @@ export function AnalyticsWorkspace({
   onUploadFiles,
   uploadingFiles = false,
   hasUploadedDocs = false,
+  sessionId = null,
   onOpenProjects,
   onSelectDomain,
   onOpenApiPanel: _onOpenApiPanel,
@@ -401,6 +439,7 @@ export function AnalyticsWorkspace({
   onUploadFiles?: (files: File[], note?: string) => void;
   uploadingFiles?: boolean;
   hasUploadedDocs?: boolean;
+  sessionId?: string | null;
   onOpenProjects?: () => void;
   onSelectDomain?: (domain?: ScoreDomain) => void;
   onOpenApiPanel?: () => void;
@@ -447,9 +486,39 @@ export function AnalyticsWorkspace({
         filteredAnalytics: analytics,
         corridorForecasts,
         routeStops,
+        hasUploadedDocs,
       }),
-    [supplyChain, analytics, corridorForecasts, routeStops]
+    [supplyChain, analytics, corridorForecasts, routeStops, hasUploadedDocs]
   );
+
+  // Closed-loop consistency validation & privacy-safe gap logging (once per unique signature)
+  const lastLoggedSigRef = useRef<string>("");
+  useEffect(() => {
+    if (!hasActiveResearch || scope !== "active") return;
+    const productName = activeProducts[0]?.name || activeTopicLabel || "";
+    const report = validateScorecardConsistency({
+      scorecard,
+      routeStops,
+      productName,
+      hasUploadedDocs,
+      screenedSupplierCount: 0,
+    });
+    if (report.anomalies.length === 0 && report.missingCoverage.length === 0) return;
+    if (lastLoggedSigRef.current === report.signature) return;
+    lastLoggedSigRef.current = report.signature;
+    fetch("/api/scorecard-anomalies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: sessionId ?? undefined,
+        productName,
+        routeStops: routeStops.map((s) => ({ id: s.id, role: s.role })),
+        anomalies: report.anomalies,
+        missingCoverage: report.missingCoverage,
+        signature: report.signature,
+      }),
+    }).catch(() => {});
+  }, [hasActiveResearch, scope, scorecard, routeStops, activeProducts, activeTopicLabel, hasUploadedDocs, sessionId]);
 
   const [deepDiveOverride, setDeepDiveOverride] = useState<boolean | null>(null);
   const showDeepDive = deepDiveOverride ?? audienceMode === "technical";
@@ -461,36 +530,43 @@ export function AnalyticsWorkspace({
     );
   }, [scorecard]);
 
-  const topAttentionPillar = useMemo(
-    () =>
-      orderedScorecard.reduce<FivePillarScorecardItem | null>(
-        (lowest, item) => (!lowest || item.score < lowest.score ? item : lowest),
-        null
-      ),
-    [orderedScorecard]
-  );
+  const topAttentionPillar = useMemo(() => {
+    const scored = orderedScorecard.filter(
+      (item): item is FivePillarScorecardItem & { score: number } => item.score != null
+    );
+    if (scored.length === 0) {
+      return orderedScorecard.find((item) => item.riskLevel === "Unscreened") ?? null;
+    }
+    return scored.reduce<FivePillarScorecardItem | null>(
+      (lowest, item) => (!lowest || lowest.score == null || item.score < lowest.score ? item : lowest),
+      null
+    );
+  }, [orderedScorecard]);
 
-  const corridorChartData = useMemo(
-    () =>
-      [...corridorForecasts]
-        .sort((a, b) => b.disruptionProb30d - a.disruptionProb30d)
-        .slice(0, 5)
-        .map((c) => ({
-          id: c.corridorId,
-          name: c.corridorId
-            .replace("red_sea_suez", "Red Sea / Suez")
-            .replace("taiwan_strait", "Taiwan Strait")
-            .replace("panama_canal", "Panama Canal")
-            .replace("strait_of_hormuz", "Strait of Hormuz")
-            .replace("bab_el_mandeb", "Bab el-Mandeb")
-            .replace("strait_of_malacca", "Strait of Malacca"),
-          isElevated: c.disruptionProb30d >= 0.4,
-          disruptionPct: Math.round(c.disruptionProb30d * 100),
-          baselinePct: Math.round(c.baselineRate30d * 100),
-          portwatchDelta: c.portwatchTransitDeltaPct,
-        })),
-    [corridorForecasts]
-  );
+  const corridorChartData = useMemo(() => {
+    const scoped =
+      hasActiveResearch && scope === "active" && routeStops.length > 0
+        ? filterCorridorsForRoute(corridorForecasts, routeStops)
+        : corridorForecasts;
+    const displayList = scoped.length > 0 ? scoped : corridorForecasts;
+    return [...displayList]
+      .sort((a, b) => b.disruptionProb30d - a.disruptionProb30d)
+      .slice(0, 5)
+      .map((c) => ({
+        id: c.corridorId,
+        name: c.corridorId
+          .replace("red_sea_suez", "Red Sea / Suez")
+          .replace("taiwan_strait", "Taiwan Strait")
+          .replace("panama_canal", "Panama Canal")
+          .replace("strait_of_hormuz", "Strait of Hormuz")
+          .replace("bab_el_mandeb", "Bab el-Mandeb")
+          .replace("strait_of_malacca", "Strait of Malacca"),
+        isElevated: c.disruptionProb30d >= 0.4,
+        disruptionPct: Math.round(c.disruptionProb30d * 100),
+        baselinePct: Math.round(c.baselineRate30d * 100),
+        portwatchDelta: c.portwatchTransitDeltaPct,
+      }));
+  }, [corridorForecasts, hasActiveResearch, scope, routeStops]);
 
   const verifiedFeedAlerts = useMemo(() => {
     const items: Array<{
@@ -696,7 +772,7 @@ export function AnalyticsWorkspace({
     <div
       className={`${
         audienceMode === "friendly" ? "surface-clarity " : ""
-      }fixed inset-0 overflow-y-auto overscroll-contain bg-background px-4 pt-[76px] pb-24 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-24 text-foreground tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--accent)]`}
+      }fixed inset-0 overflow-y-auto overscroll-contain bg-background px-4 pt-[76px] pb-36 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-36 text-foreground tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--accent)]`}
     >
       <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-1">
@@ -1105,7 +1181,12 @@ export function AnalyticsWorkspace({
               Deep-Dive Breakdown
             </span>
             <Badge className="border-[#DCE3EE] bg-[#FFFFFF] font-mono-code text-[#15368A]">
-              Avg {Math.round(scorecard.reduce((sum, item) => sum + item.score, 0) / scorecard.length)}/100
+              {(() => {
+                const scored = scorecard.filter((i): i is FivePillarScorecardItem & { score: number } => i.score != null);
+                if (scored.length === 0) return "Avg —";
+                const avg = Math.round(scored.reduce((sum, item) => sum + item.score, 0) / scored.length);
+                return `Avg ${avg}/100 (${scored.length}/5)`;
+              })()}
             </Badge>
             <button
               type="button"

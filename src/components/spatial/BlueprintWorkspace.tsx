@@ -107,6 +107,7 @@ export function BlueprintWorkspace({
   productPicker,
   onOpenResearch,
   surfaceTone = "telemetry",
+  onInspectorOpenChange,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   loading?: boolean;
@@ -125,6 +126,7 @@ export function BlueprintWorkspace({
   productPicker?: React.ReactNode;
   onOpenResearch?: () => void;
   surfaceTone?: "clarity" | "telemetry";
+  onInspectorOpenChange?: (open: boolean) => void;
 }) {
   const isPaper = surfaceTone === "clarity";
   const isPaperRef = useRef(isPaper);
@@ -208,6 +210,19 @@ export function BlueprintWorkspace({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inspectorOpen]);
+
+  const onInspectorOpenChangeRef = useRef(onInspectorOpenChange);
+  onInspectorOpenChangeRef.current = onInspectorOpenChange;
+
+  useEffect(() => {
+    onInspectorOpenChangeRef.current?.(inspectorOpen);
+  }, [inspectorOpen]);
+
+  useEffect(() => {
+    return () => {
+      onInspectorOpenChangeRef.current?.(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (components.length > 0 && !components.some((c) => c.id === selectedId)) {

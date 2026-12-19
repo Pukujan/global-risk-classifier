@@ -671,23 +671,37 @@ export function buildSupplyChainPromptContext(params: {
       ? relevantRules.map((r) => `${r.jurisdictionName}: ${r.title}`)
       : [`${destinationName}: verify local product conformity, customs tariff heading, and import licensing.`];
 
-  const ASIA_ORIGIN_IDS = new Set(["cn", "tw", "kr", "jp", "vn", "my", "sg", "in", "osaka"]);
+  const EAST_ASIA_IDS = new Set(["cn", "jp", "tokyo", "osaka", "kr", "tw", "hk"]);
+  const ASIA_ORIGIN_IDS = new Set(["cn", "tw", "kr", "jp", "vn", "my", "sg", "in", "osaka", "tokyo", "hk", "th", "id", "ph"]);
+  const EUROPE_IDS = new Set(["de", "fr", "nl", "london", "uk", "gb", "eu", "es", "it", "pl"]);
+  const isEastAsiaOnly =
+    params.stops.length > 0 && params.stops.every((s) => EAST_ASIA_IDS.has(s.id.toLowerCase()));
+  const isNaOverland =
+    params.stops.length > 0 && params.stops.every((s) => NORTH_AMERICA_IDS.has(s.id.toLowerCase()));
   const hasAsiaStop = params.stops.some((s) => ASIA_ORIGIN_IDS.has(s.id.toLowerCase()));
   const isWestCoastUs = destinationId === "ca";
-  const primaryCorridor = isWestCoastUs && hasAsiaStop
+  const primaryCorridor = isEastAsiaOnly
+    ? "taiwan_strait"
+    : isNaOverland
+    ? "overland_north_america"
+    : isWestCoastUs && hasAsiaStop
     ? "trans_pacific_west_coast"
     : isNorthAmericaDestination
     ? "panama_canal"
-    : ["in", "sg", "my", "vn", "cn", "tw", "kr", "jp"].includes(destinationId)
+    : ["in", "sg", "my", "vn", "cn", "tw", "kr", "jp", "tokyo", "osaka"].includes(destinationId)
     ? "strait_of_malacca"
+    : ["ae", "sa", "om", "qa", "eg", "il", "tr"].includes(destinationId)
+    ? "strait_of_hormuz"
     : "red_sea_suez";
   const corridorEvents =
-    primaryCorridor === "trans_pacific_west_coast"
+    primaryCorridor === "trans_pacific_west_coast" || primaryCorridor === "overland_north_america"
       ? []
       : getCorridorEventsForTarget(primaryCorridor);
   const corridorRiskSummary =
     primaryCorridor === "trans_pacific_west_coast"
       ? "Direct Trans-Pacific container shipping to US West Coast ports (Los Angeles / Long Beach / Oakland) — NEVER via Panama Canal."
+      : primaryCorridor === "overland_north_america"
+      ? "Direct North American overland/rail corridor with low maritime chokepoint exposure."
       : corridorEvents.length > 0
       ? `Active corridor signals (${primaryCorridor.replace(/_/g, " ")}): ${corridorEvents.length} recorded advisories/observations.`
       : isNorthAmericaDestination
@@ -695,9 +709,23 @@ export function buildSupplyChainPromptContext(params: {
       : `Primary maritime risk: ${primaryCorridor.replace(/_/g, " ")} & regional port congestion.`;
 
   const hasCn = params.stops.some((s) => s.id.toLowerCase() === "cn");
+  const isJapanDest = ["jp", "tokyo", "osaka"].includes(destinationId);
+  const isEuropeDest = EUROPE_IDS.has(destinationId);
   const esgSanctionsContext = hasCn
-    ? "Screen sub-tier metals, polymers, and electronics for forced-labor traceability (UFLPA / OECD due diligence) and dual-use export controls (BIS / MOFCOM / EU FSF)."
-    : `Apply restricted-party screening (CSL / UK FCDO / EU FSF) and mineral/chemical traceability across ${routeLabels.join(" -> ") || destinationName}.`;
+    ? isNorthAmericaDestination
+      ? "Screen sub-tier metals, polymers, and electronics for forced-labor traceability (UFLPA / OECD due diligence) and dual-use export controls (BIS / MOFCOM / EU FSF)."
+      : isJapanDest
+      ? "Screen sub-tier metals, polymers, and electronics under OECD due diligence, Japan METI human-rights supply-chain guidelines, and dual-use export controls (METI / FEFTA / MOFCOM)."
+      : isEuropeDest
+      ? "Screen sub-tier metals, polymers, and electronics under EU CSDDD / CSRD due diligence and dual-use export controls (EU Dual-Use / EU FSF / UK FCDO / MOFCOM)."
+      : "Screen sub-tier metals, polymers, and electronics under OECD due diligence and dual-use export controls (destination customs / MOFCOM / EU FSF)."
+    : isNorthAmericaDestination
+    ? `Apply restricted-party screening (CSL / UK FCDO / EU FSF) and mineral/chemical traceability across ${routeLabels.join(" -> ") || destinationName}.`
+    : isJapanDest
+    ? `Apply restricted-party screening (Japan METI / FEFTA / EU FSF) and OECD mineral/chemical traceability across ${routeLabels.join(" -> ") || destinationName}.`
+    : isEuropeDest
+    ? `Apply restricted-party screening (EU FSF / UK FCDO) and EU CSDDD mineral/chemical traceability across ${routeLabels.join(" -> ") || destinationName}.`
+    : `Apply restricted-party screening (destination lists / EU FSF / UK FCDO) and OECD mineral/chemical traceability across ${routeLabels.join(" -> ") || destinationName}.`;
 
   return {
     destinationId,
@@ -880,6 +908,40 @@ function selectFallbackBucket(destinationId: string, isNorthAmerica: boolean): R
   return REGION_FALLBACK_HUBS.india_asia;
 }
 
+function parseZeroSafePct(raw: unknown, fallback: number): number {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+
+function parseOptionalFinite(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function scrubUsOnlyEsgTerms(text: string, destinationId: string, isNorthAmerica: boolean): string {
+  if (!text || isNorthAmerica) return text;
+  if (!/\b(UFLPA|US CBP|U\.S\. CBP)\b/i.test(text)) return text;
+  const lowerDest = destinationId.toLowerCase();
+  const esgReplacement = ["jp", "tokyo", "osaka"].includes(lowerDest)
+    ? "Japan METI human-rights due diligence"
+    : ["de", "fr", "nl", "uk", "gb", "london", "eu", "es", "it", "pl"].includes(lowerDest)
+    ? "EU CSDDD/CSRD due diligence"
+    : "OECD supply-chain due diligence";
+  const customsReplacement = ["jp", "tokyo", "osaka"].includes(lowerDest)
+    ? "Japan Customs"
+    : ["de", "fr", "nl", "uk", "gb", "london", "eu", "es", "it", "pl"].includes(lowerDest)
+    ? "EU/UK customs"
+    : "destination customs";
+  return text
+    .replace(/\bUFLPA\b/gi, esgReplacement)
+    .replace(/\bU\.?S\.?\s+CBP\b/gi, customsReplacement);
+}
+
 export function applyFivePillarHubGuardrails(params: {
   hubComparisons: AssemblyHubScore[];
   stops: RouteStop[];
@@ -923,8 +985,8 @@ export function applyFivePillarHubGuardrails(params: {
         esgRiskScore: replacement.esgRiskScore,
         geopoliticalRiskScore: replacement.geoRiskScore,
         sanctionsExposure: replacement.sanctionsExposure,
-        legalNotes: replacement.legalNotes,
-        esgNotes: replacement.esgNotes,
+        legalNotes: scrubUsOnlyEsgTerms(replacement.legalNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
+        esgNotes: scrubUsOnlyEsgTerms(replacement.esgNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
         geopoliticalNotes: replacement.geopoliticalNotes,
         overallScore: Math.round(
           (replacement.costEfficiency + replacement.regulatoryEase + replacement.esgRiskScore + replacement.geoRiskScore) / 4
@@ -936,9 +998,9 @@ export function applyFivePillarHubGuardrails(params: {
 
     usedIds.add(jId);
     const transitDest =
-      typeof raw.transitDaysToDestination === "number" && raw.transitDaysToDestination > 0
+      typeof raw.transitDaysToDestination === "number" && Number.isFinite(raw.transitDaysToDestination) && raw.transitDaysToDestination > 0
         ? Math.round(raw.transitDaysToDestination)
-        : raw.transitDaysToUs > 0
+        : typeof raw.transitDaysToUs === "number" && Number.isFinite(raw.transitDaysToUs) && raw.transitDaysToUs > 0
         ? Math.round(raw.transitDaysToUs)
         : jId === ctx.destinationId
         ? 3
@@ -963,24 +1025,28 @@ export function applyFivePillarHubGuardrails(params: {
         ? "medium"
         : "low";
 
+    const rawLegalNotes =
+      raw.legalNotes?.trim() ||
+      `${ctx.legalHighlights[0] ?? `${ctx.destinationName} product compliance & origin filing required`}`;
+    const rawEsgNotes =
+      raw.esgNotes?.trim() ||
+      (isCn
+        ? "Higher supply-chain traceability diligence for forced-labor & dual-use material rules."
+        : "Moderate ESG verification; document sub-tier raw materials and labor compliance.");
+
     sanitized.push({
       ...raw,
       jurisdictionId: jId,
       destinationId: ctx.destinationId,
       destinationName: ctx.destinationName,
+      estimatedTariffPct: parseZeroSafePct(raw.estimatedTariffPct, 8),
       transitDaysToDestination: transitDest,
       transitDaysToUs: transitDest,
       esgRiskScore: esgScore,
       geopoliticalRiskScore: geoScore,
       sanctionsExposure,
-      legalNotes:
-        raw.legalNotes?.trim() ||
-        `${ctx.legalHighlights[0] ?? `${ctx.destinationName} product compliance & origin filing required`}`,
-      esgNotes:
-        raw.esgNotes?.trim() ||
-        (isCn
-          ? "Higher supply-chain traceability diligence for forced-labor & dual-use material rules."
-          : "Moderate ESG verification; document sub-tier raw materials and labor compliance."),
+      legalNotes: scrubUsOnlyEsgTerms(rawLegalNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
+      esgNotes: scrubUsOnlyEsgTerms(rawEsgNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
       geopoliticalNotes:
         raw.geopoliticalNotes?.trim() || ctx.corridorRiskSummary,
     });
@@ -1004,8 +1070,8 @@ export function applyFivePillarHubGuardrails(params: {
       esgRiskScore: fb.esgRiskScore,
       geopoliticalRiskScore: fb.geoRiskScore,
       sanctionsExposure: fb.sanctionsExposure,
-      legalNotes: fb.legalNotes,
-      esgNotes: fb.esgNotes,
+      legalNotes: scrubUsOnlyEsgTerms(fb.legalNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
+      esgNotes: scrubUsOnlyEsgTerms(fb.esgNotes, ctx.destinationId, ctx.isNorthAmericaDestination),
       geopoliticalNotes: fb.geopoliticalNotes,
       overallScore: Math.round((fb.costEfficiency + fb.regulatoryEase + fb.esgRiskScore + fb.geoRiskScore) / 4),
       tradeoff: fb.tradeoff,
@@ -1400,30 +1466,32 @@ export async function analyzeSupplyChainDynamic(params: {
     const rawHubs = Array.isArray(parsed.hubComparisons) ? parsed.hubComparisons : [];
     const mappedHubs: AssemblyHubScore[] = rawHubs.slice(0, 4).map((h, idx) => {
       const ho = (h ?? {}) as Record<string, unknown>;
-      const td = Number(ho.transitDaysToDestination ?? ho.transitDaysToUs ?? 16) || 16;
+      const rawTd = parseOptionalFinite(ho.transitDaysToDestination ?? ho.transitDaysToUs);
+      const td = rawTd !== null && rawTd > 0 ? Math.round(rawTd) : 16;
       const sx = String(ho.sanctionsExposure ?? "").toLowerCase();
+      const rawCost = parseOptionalFinite(ho.costEfficiency);
+      const rawReg = parseOptionalFinite(ho.regulatoryEase);
+      const rawEsg = parseOptionalFinite(ho.esgRiskScore);
+      const rawGeo = parseOptionalFinite(ho.geopoliticalRiskScore);
+      const rawOverall = parseOptionalFinite(ho.overallScore);
       return {
         id: String(ho.id ?? `hub-${idx + 1}`),
         name: String(ho.name ?? `Hub ${idx + 1}`),
         jurisdictionId: safeOriginId(ho.jurisdictionId, promptCtx.destinationId || "vn"),
         destinationId: promptCtx.destinationId,
         destinationName: promptCtx.destinationName,
-        estimatedTariffPct: Number(ho.estimatedTariffPct ?? 8) || 8,
+        estimatedTariffPct: parseZeroSafePct(ho.estimatedTariffPct, 8),
         transitDaysToUs: td,
         transitDaysToDestination: td,
-        costEfficiency: Math.min(100, Math.max(20, Number(ho.costEfficiency ?? 75) || 75)),
-        regulatoryEase: Math.min(100, Math.max(20, Number(ho.regulatoryEase ?? 75) || 75)),
-        esgRiskScore:
-          Number.isFinite(Number(ho.esgRiskScore)) ? Math.min(100, Math.max(15, Number(ho.esgRiskScore))) : undefined,
-        geopoliticalRiskScore:
-          Number.isFinite(Number(ho.geopoliticalRiskScore))
-            ? Math.min(100, Math.max(15, Number(ho.geopoliticalRiskScore)))
-            : undefined,
+        costEfficiency: Math.min(100, Math.max(20, rawCost ?? 75)),
+        regulatoryEase: Math.min(100, Math.max(20, rawReg ?? 75)),
+        esgRiskScore: rawEsg !== null ? Math.min(100, Math.max(15, rawEsg)) : undefined,
+        geopoliticalRiskScore: rawGeo !== null ? Math.min(100, Math.max(15, rawGeo)) : undefined,
         sanctionsExposure: sx === "high" || sx === "medium" || sx === "low" ? sx : undefined,
         legalNotes: typeof ho.legalNotes === "string" ? ho.legalNotes.trim() : undefined,
         esgNotes: typeof ho.esgNotes === "string" ? ho.esgNotes.trim() : undefined,
         geopoliticalNotes: typeof ho.geopoliticalNotes === "string" ? ho.geopoliticalNotes.trim() : undefined,
-        overallScore: Math.min(100, Math.max(20, Number(ho.overallScore ?? 78) || 78)),
+        overallScore: Math.min(100, Math.max(20, rawOverall ?? 78)),
         tradeoff: String(ho.tradeoff ?? ""),
       };
     });

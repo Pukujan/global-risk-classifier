@@ -423,6 +423,10 @@ export default function App() {
   } = machineState.context;
 
   const [railOverride, setRailOverride] = useState<boolean | null>(null);
+  const [subInspectorOpen, setSubInspectorOpen] = useState(false);
+  useEffect(() => {
+    setSubInspectorOpen(false);
+  }, [workspace]);
   const [activeHubTab, setActiveHubTab] = useState<HubTabId>("overview");
   const [surfaceMode, setSurfaceMode] = useState<"auto" | "friendly" | "technical">("auto");
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -2218,6 +2222,7 @@ export default function App() {
               onOverridePartHub={handleOverridePartHub}
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
               externalPanelSide={panelSide}
+              onInspectorOpenChange={setSubInspectorOpen}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onPreviewAlternateOrigin={(altOriginId) => {
                 const nonOriginStops = routeStops.filter(
@@ -2256,6 +2261,7 @@ export default function App() {
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
               externalPanelSide={panelSide}
               preferredViewMode={graphViewRequest}
+              onInspectorOpenChange={setSubInspectorOpen}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onAskAboutNode={(q) => handleAsk("llm", q)}
             />
@@ -2278,6 +2284,7 @@ export default function App() {
                 onUploadFiles={(files, note) => void handleUploadProjectFiles(files, note)}
                 uploadingFiles={uploadingFiles}
                 hasUploadedDocs={Boolean(uploadedDocContext.trim())}
+                sessionId={activeSessionId}
                 onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
                 onOpenApiPanel={() => selectHubTab("benchmarks")}
                 onLocateOrigin={(id) => locateOnGlobe(id)}
@@ -2526,16 +2533,16 @@ export default function App() {
           fullscreen={chatFullscreen}
           canFullscreen={!isCompact}
           headerExtra={
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               {hasProduct && (
                 <button
                   type="button"
                   aria-label="Start guided room tour"
                   onClick={() => startCopilotTour()}
-                  className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  className={`h-8 px-2 rounded-[8px] border border-transparent bg-transparent text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
                     drawerTone === "clarity"
-                      ? "border-[#DCE3EE] bg-[#F5F7FA] text-[#15368A] hover:border-[#15368A]"
-                      : "border-[#1E2936] bg-[#0E141C] text-[#F1F5F9] hover:border-[#78D5E3] hover:text-[#78D5E3]"
+                      ? "text-[#15368A] hover:bg-[#15368A]/10"
+                      : "text-[#C2D6E6] hover:bg-[#78D5E3]/14 hover:text-[#78D5E3]"
                   }`}
                 >
                   <Sparkles size={12} />
@@ -2546,10 +2553,10 @@ export default function App() {
                 type="button"
                 aria-label="New research chat"
                 onClick={handleStartNewGuide}
-                className={`h-8 px-2.5 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`h-8 px-2 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                   drawerTone === "clarity"
                     ? "border-[#15368A] bg-[#15368A] text-[#FFFFFF] hover:bg-[#0F296B]"
-                    : "border-[#78D5E3]/50 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24"
+                    : "border-[#78D5E3]/45 bg-[#78D5E3]/14 text-[#78D5E3] hover:bg-[#78D5E3]/24"
                 }`}
               >
                 <Plus size={13} />
@@ -3831,7 +3838,7 @@ export default function App() {
       )}
 
       {/* Persistent Quick Ask Bar Across All Non-VR Views */}
-      {!overviewOpen && activePanel === "none" && !walkActive && !walkLoading && (
+      {!overviewOpen && activePanel === "none" && !subInspectorOpen && !walkActive && !walkLoading && (
         <div
           className={`fixed ${
             workspace === "blueprint"
