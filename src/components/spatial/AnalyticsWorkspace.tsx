@@ -902,7 +902,50 @@ export function AnalyticsWorkspace({
           <DataBenchmarksView onAskRule={onAskRule} audienceMode={audienceMode} />
         )}
 
-        {activeHubTab === "overview" && (
+        {activeHubTab === "overview" && !hasActiveResearch && scope === "active" && !selectedDomain && (
+          <section
+            aria-label="Start a research search"
+            className="rounded-[12px] border border-[#E2E8F0] bg-[#FFFFFF] px-6 py-8 sm:px-8 sm:py-10 grid gap-5"
+          >
+            <div className="grid gap-2 max-w-2xl">
+              <div className="inline-flex items-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em] text-[#15368A]">
+                <MessageSquare size={13} />
+                <span>Ready when you are</span>
+              </div>
+              <h2 className="m-0 text-xl sm:text-2xl font-semibold tracking-tight text-[#0F172A]">
+                Start a search in Chat to map your route
+              </h2>
+              <p className="m-0 text-sm text-[#5B677A] leading-relaxed">
+                Your Risk Overview, suppliers, duties, and 3D views stay empty until you tell Chat what product or trade route you want to explore — no pre-loaded sample scores or unrelated country rules.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onAskRule("Agricultural drone moving from China to India")}
+                className="h-9 px-3.5 rounded-[8px] border border-[#DCE3EE] bg-[#F8FAFC] text-xs font-medium text-[#0F172A] hover:border-[#15368A] hover:text-[#15368A] transition-colors cursor-pointer"
+              >
+                Agricultural drone · China → India
+              </button>
+              <button
+                type="button"
+                onClick={() => onAskRule("Solar freeze dryer shipped from Vietnam to Germany")}
+                className="h-9 px-3.5 rounded-[8px] border border-[#DCE3EE] bg-[#F8FAFC] text-xs font-medium text-[#0F172A] hover:border-[#15368A] hover:text-[#15368A] transition-colors cursor-pointer"
+              >
+                Solar freeze dryer · Vietnam → Germany
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeOverride("global")}
+                className="h-9 px-3.5 rounded-[8px] border border-transparent bg-transparent text-xs font-medium text-[#5B677A] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition-colors cursor-pointer"
+              >
+                Browse global rule catalog
+              </button>
+            </div>
+          </section>
+        )}
+
+        {activeHubTab === "overview" && (hasActiveResearch || scope === "global" || Boolean(selectedDomain)) && (
         <>
 
         {/* Active Domain Benchmark Expandable Card (only when a specific domain is chosen) */}

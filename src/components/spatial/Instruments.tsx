@@ -15,7 +15,7 @@ export const ORBIT_WARN = "#F59E0B";
 export const ORBIT_DANGER = "#F87171";
 export const ORBIT_NEUTRAL = "#7C8E9E";
 
-export type PanelPlacement = "left" | "right" | "top" | "bottom";
+export type PanelPlacement = "left" | "right" | "top" | "bottom" | "corner";
 
 export const MetricGauge = memo(function MetricGauge({
   value,
@@ -220,6 +220,7 @@ const PANEL_SHELL: Record<PanelPlacement, string> = {
   right: "right-3 top-[64px] bottom-[72px] md:bottom-3 w-[440px] xl:w-[480px] max-w-[calc(100vw-24px)] slide-in-right",
   top: "inset-x-3 md:left-[calc(var(--workspace-rail-w,56px)+12px)] top-[62px] h-[min(52vh,440px)] slide-in-top",
   bottom: "inset-x-3 bottom-[72px] md:bottom-3 h-[min(52vh,440px)] slide-in-bottom",
+  corner: "right-3 sm:right-4 bottom-[74px] md:bottom-4 w-[380px] sm:w-[400px] max-w-[calc(100vw-24px)] h-[min(560px,calc(100vh-140px))] slide-in-bottom",
 };
 
 export const SpatialPanelHost = memo(function SpatialPanelHost({
@@ -343,6 +344,10 @@ export const SpatialPanelHost = memo(function SpatialPanelHost({
         onClose();
       } else if (inward > 120) {
         onFlip();
+      }
+    } else if (placement === "corner") {
+      if (dx > 95 || dy > 95) {
+        onClose();
       }
     } else {
       const outward = placement === "left" ? -dx : dx;

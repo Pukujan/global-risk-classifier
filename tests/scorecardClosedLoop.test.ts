@@ -278,4 +278,29 @@ describe("Scorecard accuracy, route scoping, and closed-loop validation (#58 #59
     expect(analytics).toContain("md:pb-36");
     expect(analytics).toContain("/api/scorecard-anomalies");
   });
+
+  it("keeps compact corner Chat, removes Brand Board, closes drawer before Ontology, and shows true blank states (#62)", () => {
+    const drawer = readFileSync("src/components/ProjectChatDrawer.tsx", "utf8");
+    expect(drawer).not.toContain("Brand Board");
+    expect(drawer).not.toContain("/moodboard.html");
+
+    const instruments = readFileSync("src/components/spatial/Instruments.tsx", "utf8");
+    expect(instruments).toContain('"corner"');
+    expect(instruments).toContain("corner:");
+
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain("isPhone");
+    expect(app).toContain('max-width: 639px');
+    expect(app).toContain(': "corner"');
+    expect(app).toMatch(/onOpenOntology[\s\S]{0,160}CLOSE_PANEL/);
+
+    const hubSub = readFileSync("src/components/spatial/HubSubViews.tsx", "utf8");
+    expect(hubSub).toContain("No trade route searched yet");
+    expect(hubSub).not.toMatch(/defaultOrigin[\s\S]{0,140}"cn"/);
+    expect(hubSub).not.toMatch(/defaultDest[\s\S]{0,120}"us"/);
+
+    const analytics = readFileSync("src/components/spatial/AnalyticsWorkspace.tsx", "utf8");
+    expect(analytics).toContain("Start a search in Chat to map your route");
+    expect(analytics).toContain("Browse global rule catalog");
+  });
 });
