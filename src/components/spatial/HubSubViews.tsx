@@ -479,28 +479,28 @@ export function TariffsView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-4">
-          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+          <label className="grid min-w-0 gap-1 text-[11px] font-medium text-[#5B677A]">
             Origin Country Code
             <input
               value={origin}
               onChange={(e) => setOrigin(e.target.value)}
-              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+              className="h-9 w-full min-w-0 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
             />
           </label>
-          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+          <label className="grid min-w-0 gap-1 text-[11px] font-medium text-[#5B677A]">
             Destination Market Code
             <input
               value={destination}
               onChange={(e) => setDestination(e.target.value)}
-              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+              className="h-9 w-full min-w-0 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
             />
           </label>
-          <label className="grid gap-1 text-[11px] font-medium text-[#5B677A]">
+          <label className="grid min-w-0 gap-1 text-[11px] font-medium text-[#5B677A]">
             HS6 / HS8 Code
             <input
               value={hsCode}
               onChange={(e) => setHsCode(e.target.value)}
-              className="h-9 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
+              className="h-9 w-full min-w-0 px-3 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] text-xs font-mono-code text-[#0F172A] outline-none focus:border-[#15368A]"
             />
           </label>
         </div>
