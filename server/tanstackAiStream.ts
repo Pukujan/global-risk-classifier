@@ -736,3 +736,51 @@ export function extractDirectivesAndChoices(
 
   return { cleanText, choices, directive, agentUi };
 }
+
+/**
+ * Resolves visible assistant prose without falsely displaying an "unreachable" error
+ * when the live model returned structured AGENT_UI, choice cards, or workspace actions
+ * with empty plain prose outside the metadata tags.
+ */
+export function resolveAssistantAnswerText(
+  parsed: ReturnType<typeof extractDirectivesAndChoices>,
+  fallback: string
+): string {
+  const clean = parsed.cleanText.trim();
+  if (clean) return clean;
+
+  const takeawayBody = parsed.agentUi?.takeaway?.body?.trim();
+  const takeawayTitle = parsed.agentUi?.takeaway?.title?.trim();
+  if (takeawayBody || takeawayTitle) {
+    return takeawayBody || takeawayTitle!;
+  }
+
+  if (
+    (parsed.agentUi?.metrics?.length ?? 0) > 0 ||
+    (parsed.agentUi?.checklist?.length ?? 0) > 0 ||
+    (parsed.agentUi?.comparison?.length ?? 0) > 0
+  ) {
+    return "Here is the structured breakdown for your active research—open any drawer below to review figures, steps, or sources.";
+  }
+
+  if (parsed.choices.length > 0) {
+    return "Here are concrete equipment options for your route—select any option below to load its supply chain and rules.";
+  }
+
+  const d = parsed.directive;
+  if (
+    d.product ||
+    (d.products?.length ?? 0) > 0 ||
+    (d.stops?.length ?? 0) > 0 ||
+    d.switchWorkspace ||
+    d.hubTab ||
+    d.focusLocationId ||
+    d.openVrRoom ||
+    d.openReportExport ||
+    d.startWalk
+  ) {
+    return "Updated your workspace view and active route based on your request.";
+  }
+
+  return fallback;
+}

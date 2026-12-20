@@ -2763,6 +2763,8 @@ export default function App() {
                             />
                             <ChatVisualWidgets
                               agentUi={turn.agentUi}
+                              sources={turn.sources}
+                              answerText={turn.answer}
                               tone={drawerTone}
                               hasSources={Boolean(turn.sources && turn.sources.length > 0)}
                               hasActiveProduct={hasProduct}

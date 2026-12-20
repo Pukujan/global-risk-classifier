@@ -9,7 +9,8 @@ import {
 } from "./machinery.js";
 import * as THREE from "three";
 import { registerTarget } from "../../hands/targets.js";
-import { Box, ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, Pause, Play, RotateCcw, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
+import { Box, ArrowLeftRight, CheckCircle2, ChevronDown, ChevronRight, Clock, Expand, ExternalLink, Pause, Play, RotateCcw, GitBranch, Layers, MapPin, MessageSquare, Wrench } from "lucide-react";
+import { getJurisdictionPortals } from "../../lib/sourceCatalog.js";
 import type {
   ComponentOriginItem,
 
@@ -1343,6 +1344,35 @@ export function BlueprintWorkspace({
                       {activeComp.tariffCitation}
                     </p>
                   )}
+
+                  {(() => {
+                    const portals = getJurisdictionPortals(
+                      [activeOriginId, activeComp.alternateOriginId].filter(Boolean),
+                      3
+                    );
+                    if (portals.length === 0) return null;
+                    return (
+                      <div className="grid gap-1.5 pt-0.5">
+                        <span className="text-[10.5px] font-medium text-[#94A3B8]">
+                          Official portals
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {portals.map((portal) => (
+                            <a
+                              key={portal.url}
+                              href={portal.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-[6px] border border-[#1E2936] bg-[#070A0E] px-2 py-1 text-[10.5px] font-medium text-[#CBD5E1] hover:border-[#78D5E3]/55 hover:text-[#78D5E3] transition-colors"
+                            >
+                              <span className="truncate max-w-[160px]">{portal.label}</span>
+                              <ExternalLink size={10} className="shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {compareOpen && (
                     <div className="rounded-[9px] border border-[#1E2936] bg-[#0E141C] p-3 grid gap-2.5 fade-slide-in">
