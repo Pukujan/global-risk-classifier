@@ -807,7 +807,7 @@ export function AnalyticsWorkspace({
     <div
       className={`${
         audienceMode === "friendly" ? "surface-clarity " : ""
-      }fixed inset-0 overflow-y-auto overscroll-contain bg-background px-4 pt-[76px] pb-36 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-36 text-foreground tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--accent)]`}
+      }fixed inset-0 overflow-y-auto overscroll-contain bg-background px-4 pt-[76px] pb-44 md:pl-[calc(var(--workspace-rail-w,220px)+32px)] md:pr-8 md:pb-36 text-foreground tabular-nums [overflow-wrap:anywhere] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[var(--accent)]`}
     >
       <div id="hub-overview" className="max-w-6xl mx-auto grid grid-cols-1 gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-1">

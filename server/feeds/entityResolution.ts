@@ -251,7 +251,18 @@ export function scoreEntityMatch(params: {
   let bestJw = 0;
   let matchedName = candidate.canonicalName;
 
+  const expandedLabels = new Set<string>();
   for (const label of [candidate.canonicalName, ...candidate.aliases]) {
+    if (!label) continue;
+    expandedLabels.add(label);
+    for (const m of label.matchAll(/\(([^()]{3,60})\)/g)) {
+      const inner = (m[1] ?? "").trim();
+      if (!inner || /^[a-z]{2}$/i.test(inner) || /^(?:fka|aka|formerly|alias|dba)\b/i.test(inner)) continue;
+      expandedLabels.add(inner);
+    }
+  }
+
+  for (const label of expandedLabels) {
     const cNorm = normalizeEntityTokens(label);
     const cTokens = tokenizeNormalized(cNorm);
     if (cTokens.length === 0) continue;

@@ -1808,6 +1808,78 @@ export default function App() {
     const q = askInput.trim();
     if (!q || busyQuery) return;
     setAskInput("");
+
+    // Instant client-side navigation for pure screen shortcuts (zero LLM wait, zero fake starter state)
+    const lower = q.toLowerCase();
+    const isPureNav =
+      /^(?:show|open|go\s+to|switch\s+to|take\s+me\s+to|view|export)\s+(?:the\s+)?(?:3d\s+)?(?:blueprint|globe|map|world\s+map|route\s+map|3d\s+graph|graph|suppliers?|factories|duties|tariffs?|rulings?|customs\s+rulings?|logistics|ports?|uploads?|benchmarks?|data\s*&\s*benchmarks?|overview|analytics|hub|intelligence\s+hub|vr(?:\s+lab)?|pdf|report|briefing)(?:\s+(?:tab|view|page|screen))?$/i.test(
+        lower
+      ) ||
+      /^(?:blueprint|globe|3d\s+graph|suppliers|duties|tariffs|rulings|logistics|uploads|benchmarks|overview)$/i.test(
+        lower
+      );
+    if (isPureNav) {
+      if (/\b(pdf|report|briefing)\b/.test(lower)) {
+        setReportModalOpen(true);
+        setGestureCue("Opened PDF report export");
+        return;
+      }
+      if (/\bvr\b/.test(lower)) {
+        setVrOverview(true);
+        return;
+      }
+      if (/\bblueprint\b/.test(lower)) {
+        goToWorkspace("blueprint");
+        setGestureCue("Opened Blueprint");
+        return;
+      }
+      if (/\bgraph\b/.test(lower)) {
+        goToWorkspace("graph");
+        setGestureCue("Opened 3D Graph");
+        return;
+      }
+      if (/\b(globe|map)\b/.test(lower)) {
+        goToWorkspace("globe");
+        setGestureCue("Opened Globe");
+        return;
+      }
+      if (/\b(suppliers?|factories)\b/.test(lower)) {
+        selectHubTab("suppliers");
+        setGestureCue("Opened Suppliers & Factories");
+        return;
+      }
+      if (/\b(duties|tariffs?)\b/.test(lower)) {
+        selectHubTab("tariffs");
+        setGestureCue("Opened Trade & Duties");
+        return;
+      }
+      if (/\brulings?\b/.test(lower)) {
+        selectHubTab("rulings");
+        setGestureCue("Opened Customs Rulings");
+        return;
+      }
+      if (/\b(logistics|ports?)\b/.test(lower)) {
+        selectHubTab("logistics");
+        setGestureCue("Opened Logistics & Ports");
+        return;
+      }
+      if (/\buploads?\b/.test(lower)) {
+        selectHubTab("uploads");
+        setGestureCue("Opened Uploads & Parts");
+        return;
+      }
+      if (/\bbenchmarks?\b/.test(lower)) {
+        selectHubTab("benchmarks");
+        setGestureCue("Opened Data & Benchmarks");
+        return;
+      }
+      if (/\b(overview|analytics|hub)\b/.test(lower)) {
+        selectHubTab("overview");
+        setGestureCue("Opened Risk Overview");
+        return;
+      }
+    }
+
     await handleAsk("llm", q);
   };
 

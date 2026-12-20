@@ -348,7 +348,7 @@ export function detectNavigationIntent(
     out.hubTab = "suppliers";
     return out;
   }
-  if (/\b(trade\s*&?\s*duties|duties\s+tab|tariff\s+table|tariffs?\s+view|tariffs?)\b/i.test(q)) {
+  if (/\b(trade\s*&?\s*duties|duties\s+tab|duties|tariff\s+table|tariffs?\s+view|tariffs?)\b/i.test(q)) {
     out.switchWorkspace = "analytics";
     out.hubTab = "tariffs";
     return out;

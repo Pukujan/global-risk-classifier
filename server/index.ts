@@ -1633,7 +1633,7 @@ app.post("/api/chat/ask", async (req, res) => {
   const traceStartMs = Date.now();
   const sessionId = String(req.body?.sessionId ?? "").trim();
   const question = String(req.body?.question ?? "").trim();
-  const baseStops = normalizeRouteStops(req.body?.routeStops);
+  const baseStops = normalizeRouteStops(req.body?.routeStops, { allowEmpty: true });
   const explainOnly =
     Boolean(req.body?.explainOnly) || /^explain\s+["“]/i.test(question);
   const { stops: normalizedStops, inferred: stopsInferred } = explainOnly
@@ -1650,7 +1650,9 @@ app.post("/api/chat/ask", async (req, res) => {
     return;
   }
 
-  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel);
+  const baseProducts = normalizeProductsInput(req.body?.products, facts.salesChannel, {
+    allowEmpty: true,
+  });
   const { products: effectiveProducts, inferred: productsInferred } =
     inferProductsFromQuestion(question, baseProducts, facts.salesChannel, {
       explainOnly,
@@ -3544,6 +3546,13 @@ async function executeV1RegulationsSearch(params: {
   }
 
   const qTerms = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  const termMatches = (hay: string, term: string): boolean => {
+    if (term.length <= 3) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`\\b${escaped}\\b`, "i").test(hay);
+    }
+    return hay.includes(term);
+  };
   const activeRules: V1RegulationsSearchResponse["activeRules"] = [];
   const pendingProposals: V1RegulationsSearchResponse["pendingProposals"] = [];
   const enforcementAndRecalls: V1RegulationsSearchResponse["enforcementAndRecalls"] = [];
@@ -3555,7 +3564,7 @@ async function executeV1RegulationsSearch(params: {
     if (jFilter && r.jurisdictionId.toLowerCase() !== jFilter) continue;
     if (r.id.startsWith("preview-") || r.statusText.toLowerCase().includes("quarantined")) continue;
     const hay = `${r.title} ${r.summary} ${r.requiredStandardCode ?? ""} ${r.jurisdictionName}`.toLowerCase();
-    if (qTerms.length > 0 && !qTerms.some((t) => hay.includes(t))) continue;
+    if (qTerms.length > 0 && !qTerms.some((t) => termMatches(hay, t))) continue;
     const meta = extractMultiDomainMetadata(r.summary, r.title);
     if (params.domain && meta.scoreDomain !== params.domain) continue;
     if (params.modality && meta.modality !== params.modality) continue;
@@ -3650,6 +3659,16 @@ async function executeV1RegulationsSearch(params: {
       sourceUrl: ch.sourceUrl ?? "",
       rerankScore: ch.rerankScore ?? ch.similarity ?? null,
     });
+  }
+
+  if (qTerms.length > 0) {
+    const titleScore = (title: string, standards: string[]) => {
+      const hay = `${title} ${standards.join(" ")}`.toLowerCase();
+      return qTerms.reduce((acc, t) => acc + (termMatches(hay, t) ? 1 : 0), 0);
+    };
+    activeRules.sort(
+      (a, b) => titleScore(b.title, b.standards) - titleScore(a.title, a.standards)
+    );
   }
 
   const unknownGaps: string[] = [];
