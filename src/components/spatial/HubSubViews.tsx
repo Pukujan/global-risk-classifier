@@ -1324,6 +1324,8 @@ const FEED_LABELS: Record<string, string> = {
   "grc-tariffs-usitc": "U.S. Customs Tariff Lines",
   "grc-tariffs-us-ch99-overlays": "Section 301 & Extra Duties",
   "grc-tariffs-uk-v2": "UK Trade Tariffs",
+  "grc-tariffs-eu-taric": "EU TARIC Customs Tariffs",
+  "grc-tariffs-in-cbic": "India CBIC Customs Tariffs",
   "grc-corridors-advisories": "Maritime Advisories",
   "grc-corridors-gdelt-90d": "Global News Volume & Tone",
   "grc-corridors-portwatch-nc": "Port Transit Counts (R&D)",

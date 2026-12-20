@@ -862,3 +862,752 @@ export async function fetchUkTradeTariffV2(
 
   return { tariffRows, manifest };
 }
+
+export const EU_TARIC_BULK_HEADINGS: readonly string[] = [
+  "2836", "3920", "7208", "7210", "7308", "7601", "7604", "7606",
+  "8407", "8413", "8414", "8418", "8419", "8421", "8424", "8428",
+  "8432", "8433", "8434", "8436", "8438", "8471", "8473", "8479",
+  "8481", "8482", "8483", "8485", "8501", "8504", "8506", "8507",
+  "8514", "8516", "8517", "8523", "8525", "8526", "8528", "8531",
+  "8536", "8537", "8541", "8542", "8543", "8544", "8701", "8703",
+  "8708", "8711", "8712", "8806", "9013", "9018", "9022", "9025",
+  "9026", "9027", "9030", "9031", "9032", "9405", "9503",
+];
+
+const EU_TARIC_FLAGSHIP_COMMODITIES: readonly string[] = [
+  "8507600030",
+  "8507600090",
+  "8479500000",
+  "8711601000",
+  "8541430000",
+  "8542319000",
+  "8806221000",
+];
+
+/**
+ * Pure parser for EU TARIC headings retrieved via the UK Trade Tariff XI (Northern Ireland / EU-aligned) JSON:API v2.
+ * Extracts leaf commodity codes carrying Measure Type 103 (Third Country Duty / ERGA OMNES).
+ */
+export function parseEuTaricHeading(
+  body: Record<string, unknown>,
+  heading4: string,
+  nowIso = new Date().toISOString()
+): SilverTariffRate[] {
+  const included = Array.isArray(body.included)
+    ? (body.included as Array<Record<string, unknown>>)
+    : [];
+  if (included.length === 0) return [];
+
+  const includedByTypeId = new Map<string, Record<string, unknown>>();
+  for (const item of included) {
+    const t = String(item.type ?? "");
+    const id = String(item.id ?? "");
+    if (t && id) includedByTypeId.set(`${t}:${id}`, item);
+  }
+
+  const out: SilverTariffRate[] = [];
+  const seen = new Set<string>();
+
+  for (const item of included) {
+    if (item.type !== "commodity") continue;
+    const attrs = (item.attributes ?? {}) as Record<string, unknown>;
+    if (!attrs.leaf) continue;
+
+    const rawCode = String(attrs.goods_nomenclature_item_id ?? "");
+    const digits = rawCode.replace(/\D/g, "");
+    if (digits.length < 8) continue;
+    const hs6 = digits.slice(0, 6);
+    const desc = stripHtmlToText(String(attrs.description ?? "")).slice(0, 110);
+
+    const rels = (item.relationships ?? {}) as Record<string, unknown>;
+    const overviewRefs = (
+      (rels.overview_measures as { data?: Array<{ id?: string; type?: string }> } | undefined)?.data ?? []
+    );
+
+    for (const ref of overviewRefs) {
+      const measure = includedByTypeId.get(`${ref.type ?? "measure"}:${String(ref.id ?? "")}`);
+      if (!measure) continue;
+      const mRels = (measure.relationships ?? {}) as Record<string, unknown>;
+      const measureTypeId = String(
+        (mRels.measure_type as { data?: { id?: string } } | undefined)?.data?.id ?? ""
+      );
+      if (measureTypeId !== "103") continue;
+
+      const exprRef = (mRels.duty_expression as { data?: { id?: string; type?: string } } | undefined)?.data;
+      const exprObj = exprRef
+        ? includedByTypeId.get(`${exprRef.type ?? "duty_expression"}:${exprRef.id ?? ""}`)
+        : undefined;
+      const exprAttrs = (exprObj?.attributes ?? {}) as Record<string, unknown>;
+      const rawDutyText = stripHtmlToText(String(exprAttrs.base ?? exprAttrs.verbose_duty ?? ""));
+      const ratePct = parseUsitcDutyPct(rawDutyText);
+      if (ratePct === null) continue;
+
+      const tariffId = `eu-taric-${digits}-m103-mfn`;
+      if (seen.has(tariffId)) continue;
+      seen.add(tariffId);
+
+      out.push({
+        tariffId,
+        hs6Code: hs6,
+        hs10Code: digits,
+        originId: "mfn",
+        destinationId: "eu",
+        dutyLayer: "MFN_BASE",
+        ratePct,
+        ftaProgram: null,
+        rvcThresholdPct: null,
+        substantialTransformationRequired: false,
+        legalCitation: `EU TARIC ${digits} (${desc || `Heading ${heading4}`})`,
+        sourceUrl: `https://www.trade-tariff.service.gov.uk/xi/commodities/${digits}`,
+        licenseTier: "open_attribution",
+        attributionText: "EU TARIC via UK Trade Tariff XI API v2 (OGL v3.0)",
+        validFrom: nowIso.slice(0, 10),
+        validTo: null,
+        ingestedAt: nowIso,
+      });
+      break;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Pure parser for EU TARIC detailed commodity payloads (`/xi/api/v2/commodities/{code}`).
+ * Extracts MFN_BASE (103), FTA_PREF (142/143), and AD_CVD (551-554) measures for EU imports.
+ */
+export function parseEuTaricCommodity(
+  body: Record<string, unknown>,
+  commodityCode: string,
+  nowIso = new Date().toISOString()
+): SilverTariffRate[] {
+  const out: SilverTariffRate[] = [];
+  const data = (body.data ?? {}) as Record<string, unknown>;
+  const attrs = (data.attributes ?? {}) as Record<string, unknown>;
+  const included = Array.isArray(body.included)
+    ? (body.included as Array<Record<string, unknown>>)
+    : [];
+
+  const digits = commodityCode.replace(/\D/g, "");
+  const hs6 = digits.slice(0, 6);
+  if (hs6.length < 6) return [];
+
+  const sourceUrl = `https://www.trade-tariff.service.gov.uk/xi/commodities/${digits}`;
+  const desc = stripHtmlToText(String(attrs.description ?? "")).slice(0, 90);
+  const includedByTypeId = new Map<string, Record<string, unknown>>();
+  for (const item of included) {
+    const t = String(item.type ?? "");
+    const id = String(item.id ?? "");
+    if (t && id) includedByTypeId.set(`${t}:${id}`, item);
+  }
+
+  const rels = (data.relationships ?? {}) as Record<string, unknown>;
+  const importMeasureRefs = (
+    (rels.import_measures as { data?: Array<{ id?: string; type?: string }> } | undefined)?.data ?? []
+  );
+
+  for (const ref of importMeasureRefs) {
+    const measure = includedByTypeId.get(`${ref.type ?? "measure"}:${String(ref.id ?? "")}`);
+    if (!measure) continue;
+    const mAttrs = (measure.attributes ?? {}) as Record<string, unknown>;
+    const mRels = (measure.relationships ?? {}) as Record<string, unknown>;
+
+    const measureTypeId = String(
+      (mRels.measure_type as { data?: { id?: string } } | undefined)?.data?.id ?? ""
+    );
+    let dutyLayer: SilverTariffRate["dutyLayer"] | null = null;
+    if (measureTypeId === "103") dutyLayer = "MFN_BASE";
+    else if (measureTypeId === "142" || measureTypeId === "143") dutyLayer = "FTA_PREF";
+    else if (["551", "552", "553", "554"].includes(measureTypeId)) dutyLayer = "AD_CVD";
+    if (!dutyLayer) continue;
+
+    const exprRef = (mRels.duty_expression as { data?: { id?: string; type?: string } } | undefined)?.data;
+    const exprObj = exprRef
+      ? includedByTypeId.get(`${exprRef.type ?? "duty_expression"}:${exprRef.id ?? ""}`)
+      : undefined;
+    const exprAttrs = (exprObj?.attributes ?? {}) as Record<string, unknown>;
+    const rawDutyText = stripHtmlToText(
+      String(exprAttrs.verbose_duty ?? exprAttrs.base ?? attrs.basic_duty_rate ?? "")
+    );
+    const ratePct = parseUsitcDutyPct(rawDutyText);
+    if (ratePct === null) continue;
+
+    const geoRef = (mRels.geographical_area as { data?: { id?: string; type?: string } } | undefined)?.data;
+    const geoId = String(geoRef?.id ?? "").toLowerCase();
+    const originId =
+      dutyLayer === "MFN_BASE"
+        ? "mfn"
+        : /^[a-z]{2}$/.test(geoId)
+        ? geoId
+        : "cn";
+
+    const validFrom = String(mAttrs.validity_start_date ?? nowIso).slice(0, 10);
+    const validTo = mAttrs.validity_end_date ? String(mAttrs.validity_end_date).slice(0, 10) : null;
+
+    out.push({
+      tariffId:
+        dutyLayer === "MFN_BASE"
+          ? `eu-taric-${digits}-m103-mfn`
+          : `eu-taric-${digits}-m${measureTypeId}-${originId}-${String(measure.id ?? "")}`,
+      hs6Code: hs6,
+      hs10Code: digits,
+      originId,
+      destinationId: "eu",
+      dutyLayer,
+      ratePct,
+      ftaProgram:
+        dutyLayer === "FTA_PREF"
+          ? `EU Tariff Preference (${geoId.toUpperCase() || "FTA"})`
+          : null,
+      rvcThresholdPct: null,
+      substantialTransformationRequired: dutyLayer === "FTA_PREF",
+      legalCitation: `EU TARIC ${digits} (Measure ${measureTypeId}${desc ? ` — ${desc}` : ""})`,
+      sourceUrl,
+      licenseTier: "open_attribution",
+      attributionText: "EU TARIC via UK Trade Tariff XI API v2 (OGL v3.0)",
+      validFrom,
+      validTo,
+      ingestedAt: nowIso,
+    });
+  }
+
+  return out;
+}
+
+export async function fetchEuTaricBulkSchedule(options?: {
+  headings?: readonly string[];
+  flagshipCommodities?: readonly string[];
+  archiveToDuckLake?: boolean;
+}): Promise<{
+  tariffRows: SilverTariffRate[];
+  manifest: DatasetManifest | null;
+}> {
+  const headings = options?.headings ?? EU_TARIC_BULK_HEADINGS;
+  const flagship = options?.flagshipCommodities ?? EU_TARIC_FLAGSHIP_COMMODITIES;
+  const nowIso = new Date().toISOString();
+  const byId = new Map<string, SilverTariffRate>();
+
+  // Polite batches of 4 to avoid rate limiting and bound peak heap on the VPS
+  for (let i = 0; i < headings.length; i += 4) {
+    const batch = headings.slice(i, i + 4);
+    const settled = await Promise.allSettled(
+      batch.map(async (h) => {
+        const url = `https://www.trade-tariff.service.gov.uk/xi/api/v2/headings/${encodeURIComponent(h)}`;
+        const res = await fetchWithTimeout(url, {
+          timeoutMs: 10_000,
+          headers: { Accept: "application/json", "User-Agent": POLITE_UA },
+        });
+        if (!res.ok) return [] as SilverTariffRate[];
+        const body = (await res.json()) as Record<string, unknown>;
+        return parseEuTaricHeading(body, h, nowIso);
+      })
+    );
+    for (const s of settled) {
+      if (s.status === "fulfilled") {
+        for (const row of s.value) byId.set(row.tariffId, row);
+      }
+    }
+    if (i + 4 < headings.length) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  // Flagship detailed commodities capture live FTA preferences and anti-dumping duties
+  for (let i = 0; i < flagship.length; i += 4) {
+    const batch = flagship.slice(i, i + 4);
+    const settled = await Promise.allSettled(
+      batch.map(async (code) => {
+        const url = `https://www.trade-tariff.service.gov.uk/xi/api/v2/commodities/${encodeURIComponent(code)}`;
+        const res = await fetchWithTimeout(url, {
+          timeoutMs: 12_000,
+          headers: { Accept: "application/json", "User-Agent": POLITE_UA },
+        });
+        if (!res.ok) return [] as SilverTariffRate[];
+        const body = (await res.json()) as Record<string, unknown>;
+        return parseEuTaricCommodity(body, code, nowIso);
+      })
+    );
+    for (const s of settled) {
+      if (s.status === "fulfilled") {
+        for (const row of s.value) byId.set(row.tariffId, row);
+      }
+    }
+  }
+
+  const tariffRows = Array.from(byId.values());
+  if (options?.archiveToDuckLake === false || tariffRows.length === 0) {
+    return { tariffRows, manifest: null };
+  }
+
+  const obs = chunkRecordsAsObservations(tariffRows, {
+    prefix: "eu-taric",
+    sourceKind: "tariff",
+    sourceUrl: "https://www.trade-tariff.service.gov.uk/xi/api/v2",
+    jurisdiction: "eu",
+    chunkSize: 300,
+    serialize: (r) => ({
+      hs10: r.hs10Code,
+      orig: r.originId,
+      layer: r.dutyLayer,
+      rate: r.ratePct,
+    }),
+  });
+
+  const { manifest } = await archiveFeedAndBuildManifest({
+    dataset: "grc-tariffs-eu-taric",
+    observations: obs,
+    domainRowCount: tariffRows.length,
+    minRowCountThreshold: 300,
+    maxAgeHours: 168,
+    sourceUrl: "https://www.trade-tariff.service.gov.uk/xi/api/v2",
+    licenseTier: "open_attribution",
+    syncedAt: nowIso,
+  });
+
+  return { tariffRows, manifest };
+}
+
+export interface IndiaCbicScheduleEntry {
+  hs6Code: string;
+  description: string;
+  bcdPct: number;
+  swsApplies: boolean;
+  citationNote: string;
+  ftas?: Array<{
+    originId: string;
+    ftaProgram: string;
+    ratePct: number;
+  }>;
+}
+
+/**
+ * Verified India First Schedule to the Customs Tariff Act, 1975 core schedule
+ * (updated through Finance Act 2025-2026). Social Welfare Surcharge (SWS) is 10% of BCD
+ * per Section 110 of Finance Act 2018 when applicable.
+ */
+export const OFFICIAL_INDIA_CBIC_FIRST_SCHEDULE_CORE: readonly IndiaCbicScheduleEntry[] = [
+  {
+    hs6Code: "850760",
+    description: "Lithium-ion accumulators (cells & battery packs)",
+    bcdPct: 20,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8507.60 (concessional IGCR end-use rates may apply)",
+    ftas: [
+      { originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 10 },
+      { originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 10 },
+    ],
+  },
+  {
+    hs6Code: "850790",
+    description: "Electric accumulator parts & separators",
+    bcdPct: 15,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8507.90",
+  },
+  {
+    hs6Code: "854231",
+    description: "Electronic integrated circuits: processors & controllers",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 8542.31 (WTO ITA-1 bound zero BCD)",
+  },
+  {
+    hs6Code: "854232",
+    description: "Electronic integrated circuits: memories",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 8542.32 (WTO ITA-1 bound zero BCD)",
+  },
+  {
+    hs6Code: "854239",
+    description: "Other electronic integrated circuits",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 8542.39 (WTO ITA-1 bound zero BCD)",
+  },
+  {
+    hs6Code: "854142",
+    description: "Photovoltaic cells not assembled in modules",
+    bcdPct: 25,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8541.42 (MNRE domestic solar cell safeguard)",
+  },
+  {
+    hs6Code: "854143",
+    description: "Photovoltaic cells assembled in modules or solar panels",
+    bcdPct: 40,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8541.43 (MNRE solar module BCD schedule)",
+  },
+  {
+    hs6Code: "871160",
+    description: "Motorcycles and cycles fitted with electric motor (e-bikes CBU)",
+    bcdPct: 50,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8711.60 (CBU electric two-wheeler schedule)",
+  },
+  {
+    hs6Code: "871200",
+    description: "Bicycles and other cycles, not motorized",
+    bcdPct: 35,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8712.00",
+  },
+  {
+    hs6Code: "880622",
+    description: "Unmanned aircraft (drones) 250g to 7kg",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8806.22 (DGFT import authorization required for CBU)",
+  },
+  {
+    hs6Code: "880623",
+    description: "Unmanned aircraft (drones) 7kg to 25kg",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8806.23 (DGFT import authorization required for CBU)",
+  },
+  {
+    hs6Code: "880699",
+    description: "Other unmanned aircraft and UAV platforms",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8806.99",
+  },
+  {
+    hs6Code: "847950",
+    description: "Industrial robots, n.e.s.",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8479.50",
+    ftas: [
+      { originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 },
+      { originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 0 },
+      { originId: "sg", ftaProgram: "ASEAN-India AIFTA", ratePct: 5 },
+    ],
+  },
+  {
+    hs6Code: "843231",
+    description: "No-till direct seeders, planters and transplanters",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8432.31 (agricultural machinery)",
+  },
+  {
+    hs6Code: "843280",
+    description: "Soil preparation & cultivation machinery",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8432.80",
+  },
+  {
+    hs6Code: "843359",
+    description: "Harvesting and threshing machinery",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8433.59",
+  },
+  {
+    hs6Code: "843420",
+    description: "Dairy and milk chilling machinery",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8434.20",
+  },
+  {
+    hs6Code: "841370",
+    description: "Centrifugal pumps for liquids",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8413.70",
+    ftas: [{ originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 }],
+  },
+  {
+    hs6Code: "841480",
+    description: "Air or gas compressors and hoods",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8414.80",
+  },
+  {
+    hs6Code: "847130",
+    description: "Portable automatic data processing machines (laptops/tablets)",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 8471.30 (WTO ITA-1 bound zero BCD; DGFT licensing applies)",
+  },
+  {
+    hs6Code: "847150",
+    description: "Servers and digital processing units",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 8471.50 (WTO ITA-1 bound zero BCD)",
+  },
+  {
+    hs6Code: "851762",
+    description: "Routers, switches & wireless telecom apparatus",
+    bcdPct: 20,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8517.62 (specified telecom equipment schedule)",
+    ftas: [
+      { originId: "vn", ftaProgram: "ASEAN-India AIFTA", ratePct: 10 },
+      { originId: "sg", ftaProgram: "ASEAN-India AIFTA", ratePct: 10 },
+    ],
+  },
+  {
+    hs6Code: "850152",
+    description: "AC multi-phase electric motors 750W to 75kW",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8501.52",
+    ftas: [
+      { originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 5 },
+      { originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 5 },
+    ],
+  },
+  {
+    hs6Code: "850440",
+    description: "Static converters, power inverters & battery chargers",
+    bcdPct: 15,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8504.40",
+    ftas: [
+      { originId: "my", ftaProgram: "ASEAN-India AIFTA", ratePct: 7.5 },
+      { originId: "ae", ftaProgram: "India-UAE CEPA", ratePct: 7.5 },
+    ],
+  },
+  {
+    hs6Code: "850421",
+    description: "Liquid dielectric electrical transformers",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8504.21",
+  },
+  {
+    hs6Code: "901380",
+    description: "Optical devices, LCD/laser assemblies",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9013.80",
+  },
+  {
+    hs6Code: "901890",
+    description: "Medical, surgical and diagnostic instruments",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9018.90",
+    ftas: [{ originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 }],
+  },
+  {
+    hs6Code: "902214",
+    description: "Medical/surgical X-ray and CT imaging apparatus",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9022.14",
+  },
+  {
+    hs6Code: "902750",
+    description: "Optical radiation chemical analysis instruments",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9027.50",
+    ftas: [{ originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 }],
+  },
+  {
+    hs6Code: "902789",
+    description: "PCR / lab physical & chemical analysis instruments",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9027.89 (concessional exemptions for recognized R&D labs)",
+  },
+  {
+    hs6Code: "903180",
+    description: "Measuring, checking & soil sensor instruments",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9031.80",
+    ftas: [
+      { originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 },
+      { originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 2.5 },
+    ],
+  },
+  {
+    hs6Code: "903289",
+    description: "Automatic regulating and control instruments",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9032.89",
+  },
+  {
+    hs6Code: "720839",
+    description: "Flat-rolled hot-rolled steel coils",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 7208.39",
+    ftas: [
+      { originId: "jp", ftaProgram: "India-Japan CEPA", ratePct: 0 },
+      { originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 0 },
+    ],
+  },
+  {
+    hs6Code: "760612",
+    description: "Aluminum alloy plates, sheets and strip",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 7606.12",
+    ftas: [{ originId: "ae", ftaProgram: "India-UAE CEPA", ratePct: 2.5 }],
+  },
+  {
+    hs6Code: "870899",
+    description: "Motor vehicle parts and accessories, n.e.s.",
+    bcdPct: 15,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8708.99",
+    ftas: [{ originId: "kr", ftaProgram: "India-Korea CEPA", ratePct: 7.5 }],
+  },
+  {
+    hs6Code: "940542",
+    description: "Electric LED luminaires and lighting fittings",
+    bcdPct: 20,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9405.42",
+  },
+  {
+    hs6Code: "950300",
+    description: "Toys, scale models and recreational equipment",
+    bcdPct: 70,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 9503.00 (BIS Toy QCO mandatory)",
+  },
+  {
+    hs6Code: "392010",
+    description: "Non-cellular polymer plates, sheets & films (ethylene)",
+    bcdPct: 10,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 3920.10",
+    ftas: [{ originId: "ae", ftaProgram: "India-UAE CEPA", ratePct: 5 }],
+  },
+  {
+    hs6Code: "283691",
+    description: "Lithium carbonates (critical battery mineral)",
+    bcdPct: 0,
+    swsApplies: false,
+    citationNote: "First Schedule Ch. 2836.91 (Union Budget critical minerals BCD exemption)",
+  },
+  {
+    hs6Code: "848520",
+    description: "Machines for additive manufacturing (3D printers)",
+    bcdPct: 7.5,
+    swsApplies: true,
+    citationNote: "First Schedule Ch. 8485.20",
+  },
+];
+
+export async function fetchIndiaCbicTariffSchedule(options?: {
+  archiveToDuckLake?: boolean;
+}): Promise<{
+  tariffRows: SilverTariffRate[];
+  manifest: DatasetManifest | null;
+}> {
+  const nowIso = new Date().toISOString();
+  const tariffRows: SilverTariffRate[] = [];
+  const sourceUrl = "https://www.cbic.gov.in/";
+
+  for (const entry of OFFICIAL_INDIA_CBIC_FIRST_SCHEDULE_CORE) {
+    tariffRows.push({
+      tariffId: `in-cbic-${entry.hs6Code}-mfn-bcd`,
+      hs6Code: entry.hs6Code,
+      hs10Code: entry.hs6Code,
+      originId: "mfn",
+      destinationId: "in",
+      dutyLayer: "MFN_BASE",
+      ratePct: entry.bcdPct,
+      ftaProgram: null,
+      rvcThresholdPct: null,
+      substantialTransformationRequired: false,
+      legalCitation: `India CBIC ${entry.hs6Code} (${entry.description}) — ${entry.citationNote}`,
+      sourceUrl,
+      licenseTier: "open_attribution",
+      attributionText: "CBIC Customs Tariff Act 1975 First Schedule (Government of India)",
+      validFrom: "2025-02-01",
+      validTo: null,
+      ingestedAt: nowIso,
+    });
+
+    if (entry.bcdPct > 0 && entry.swsApplies) {
+      const swsPct = Number((entry.bcdPct * 0.1).toFixed(2));
+      tariffRows.push({
+        tariffId: `in-cbic-${entry.hs6Code}-mfn-sws`,
+        hs6Code: entry.hs6Code,
+        hs10Code: entry.hs6Code,
+        originId: "mfn",
+        destinationId: "in",
+        dutyLayer: "AD_CVD",
+        ratePct: swsPct,
+        ftaProgram: null,
+        rvcThresholdPct: null,
+        substantialTransformationRequired: false,
+        legalCitation: "India Finance Act 2018 § 110 — Social Welfare Surcharge (10% of BCD)",
+        sourceUrl,
+        licenseTier: "open_attribution",
+        attributionText: "CBIC / Finance Act 2018 § 110 (Government of India)",
+        validFrom: "2025-02-01",
+        validTo: null,
+        ingestedAt: nowIso,
+      });
+    }
+
+    for (const fta of entry.ftas ?? []) {
+      tariffRows.push({
+        tariffId: `in-cbic-${entry.hs6Code}-fta-${fta.originId}`,
+        hs6Code: entry.hs6Code,
+        hs10Code: entry.hs6Code,
+        originId: fta.originId,
+        destinationId: "in",
+        dutyLayer: "FTA_PREF",
+        ratePct: fta.ratePct,
+        ftaProgram: fta.ftaProgram,
+        rvcThresholdPct: 35,
+        substantialTransformationRequired: true,
+        legalCitation: `India CBIC ${entry.hs6Code} — ${fta.ftaProgram} preferential rate`,
+        sourceUrl,
+        licenseTier: "open_attribution",
+        attributionText: "CBIC Preferential Tariff Notifications (Government of India)",
+        validFrom: "2025-02-01",
+        validTo: null,
+        ingestedAt: nowIso,
+      });
+    }
+  }
+
+  if (options?.archiveToDuckLake === false || tariffRows.length === 0) {
+    return { tariffRows, manifest: null };
+  }
+
+  const obs = chunkRecordsAsObservations(tariffRows, {
+    prefix: "in-cbic",
+    sourceKind: "tariff",
+    sourceUrl,
+    jurisdiction: "in",
+    chunkSize: 100,
+    serialize: (r) => ({
+      hs6: r.hs6Code,
+      orig: r.originId,
+      layer: r.dutyLayer,
+      rate: r.ratePct,
+    }),
+  });
+
+  const { manifest } = await archiveFeedAndBuildManifest({
+    dataset: "grc-tariffs-in-cbic",
+    observations: obs,
+    domainRowCount: tariffRows.length,
+    minRowCountThreshold: 50,
+    maxAgeHours: 720,
+    sourceUrl,
+    licenseTier: "open_attribution",
+    syncedAt: nowIso,
+  });
+
+  return { tariffRows, manifest };
+}

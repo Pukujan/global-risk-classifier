@@ -81,6 +81,7 @@ import {
   getCorridorDailyHistory,
   getCorridorEventsForTarget,
   getSanctionsCoverageStatus,
+  getTariffBridgeDirectory,
   getTariffBridgeStats,
   getTariffCoverageStatus,
   hydrateCorridorEventsFromGraph,
@@ -1192,10 +1193,153 @@ app.get("/api/ontology", async (_req, res) => {
     });
   const effectiveVersion = `1.${promotedConcepts.length}.0`;
   const tariffBridgeStats = getTariffBridgeStats();
+
+  const resolveScheduleLabel = (jId: string): string | null => {
+    const chain = resolveJurisdictionChain(jId);
+    if (chain.includes("us")) {
+      return jId === "us" ? "USITC + Ch. 99" : "USITC + Ch. 99 (inherited from US)";
+    }
+    if (chain.includes("eu")) {
+      return jId === "eu" ? "EU TARIC" : "EU TARIC (inherited from EU)";
+    }
+    if (chain.includes("uk")) {
+      return jId === "uk" ? "UK Trade Tariff" : "UK Trade Tariff (inherited from UK)";
+    }
+    if (chain.includes("in")) return "India CBIC First Schedule";
+    return null;
+  };
+
+  const directStatutesByJurisdiction = new Map<
+    string,
+    Array<{
+      id: string;
+      title: string;
+      kind: string;
+      sourceUrl: string;
+      publisher: string;
+      effectiveDate: string | null;
+    }>
+  >();
+  for (const r of SEED_REGULATORY_RECORDS) {
+    const jKey = r.jurisdictionId.toLowerCase();
+    const list = directStatutesByJurisdiction.get(jKey) ?? [];
+    list.push({
+      id: r.id,
+      title: r.title,
+      kind: r.kind,
+      sourceUrl: r.sourceUrl,
+      publisher: r.publisher,
+      effectiveDate: r.effectiveDate ?? null,
+    });
+    directStatutesByJurisdiction.set(jKey, list);
+  }
+
+  const placeNodeMap = new Map<
+    string,
+    {
+      id: string;
+      code: string;
+      name: string;
+      level: string;
+      region: string;
+      parentId: string | null;
+      statuteCount: number;
+      inheritedStatuteCount: number;
+      tariffSchedule: string | null;
+      statutes: Array<{
+        id: string;
+        title: string;
+        kind: string;
+        sourceUrl: string;
+        publisher: string;
+        effectiveDate: string | null;
+      }>;
+      children: Array<any>;
+    }
+  >();
+
+  for (const j of JURISDICTION_ATLAS) {
+    const chain = resolveJurisdictionChain(j.id);
+    const inheritedIds = chain.slice(1);
+    const direct = directStatutesByJurisdiction.get(j.id.toLowerCase()) ?? [];
+    const inheritedCount = inheritedIds.reduce(
+      (acc, pid) => acc + (directStatutesByJurisdiction.get(pid.toLowerCase())?.length ?? 0),
+      0
+    );
+    const normalizedParent =
+      j.parentId && !j.parentId.toLowerCase().endsWith("_unreviewed")
+        ? j.parentId.toLowerCase()
+        : null;
+    placeNodeMap.set(j.id.toLowerCase(), {
+      id: j.id,
+      code: j.code,
+      name: j.name,
+      level: j.level,
+      region: j.region,
+      parentId: normalizedParent,
+      statuteCount: direct.length,
+      inheritedStatuteCount: inheritedCount,
+      tariffSchedule: resolveScheduleLabel(j.id),
+      statutes: direct,
+      children: [],
+    });
+  }
+
+  // Ensure external parent nodes (UK, Canada) exist as roots for nested cities
+  const externalParents: Array<{ id: string; code: string; name: string; region: string }> = [
+    { id: "uk", code: "UK", name: "United Kingdom", region: "europe" },
+    { id: "ca_country", code: "CA", name: "Canada", region: "americas" },
+  ];
+  for (const ext of externalParents) {
+    if (!placeNodeMap.has(ext.id)) {
+      const direct = directStatutesByJurisdiction.get(ext.id) ?? [];
+      placeNodeMap.set(ext.id, {
+        id: ext.id,
+        code: ext.code,
+        name: ext.name,
+        level: "country",
+        region: ext.region,
+        parentId: null,
+        statuteCount: direct.length,
+        inheritedStatuteCount: 0,
+        tariffSchedule: resolveScheduleLabel(ext.id),
+        statutes: direct,
+        children: [],
+      });
+    }
+  }
+
+  const placeTreeRoots: Array<any> = [];
+  for (const node of placeNodeMap.values()) {
+    if (node.parentId && placeNodeMap.has(node.parentId)) {
+      placeNodeMap.get(node.parentId)!.children.push(node);
+    } else {
+      placeTreeRoots.push(node);
+    }
+  }
+
+  const sortTree = (nodes: Array<any>) => {
+    nodes.sort((a, b) => {
+      if (b.children.length !== a.children.length) return b.children.length - a.children.length;
+      if (b.statuteCount + b.inheritedStatuteCount !== a.statuteCount + a.inheritedStatuteCount) {
+        return (
+          b.statuteCount + b.inheritedStatuteCount - (a.statuteCount + a.inheritedStatuteCount)
+        );
+      }
+      return a.name.localeCompare(b.name);
+    });
+    for (const n of nodes) {
+      if (n.children.length > 0) sortTree(n.children);
+    }
+  };
+  sortTree(placeTreeRoots);
+
   const modularSummary = buildModularOntologySummary(cleanCandidates, schema.version, {
     jurisdictionHierarchy: getJurisdictionHierarchyLadders(),
     bridgedHs6Count: tariffBridgeStats.bridgedHs6Count,
     activeTariffLanesCount: tariffBridgeStats.activeTariffLanesCount,
+    tariffByDestination: tariffBridgeStats.byDestination,
+    placeTree: placeTreeRoots,
   });
 
   res.json({
@@ -1225,6 +1369,15 @@ app.get("/api/ontology", async (_req, res) => {
     storedFilesCount: files.length,
     officialSources: OFFICIAL_SOURCE_REGISTRY,
   });
+});
+
+app.get("/api/ontology/hs6-bridges", (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q : undefined;
+  const destinationId =
+    typeof req.query.dest === "string" ? req.query.dest : undefined;
+  const limit =
+    typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+  res.json(getTariffBridgeDirectory({ q, destinationId, limit }));
 });
 
 app.post("/api/ontology/auto-promote", requireAdminAuth, async (_req, res) => {

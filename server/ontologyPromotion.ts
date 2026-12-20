@@ -374,6 +374,29 @@ export interface JurisdictionHierarchyLadder {
   children: string[];
 }
 
+export interface PlaceTreeStatuteSummary {
+  id: string;
+  title: string;
+  kind: string;
+  sourceUrl: string;
+  publisher: string;
+  effectiveDate: string | null;
+}
+
+export interface PlaceTreeNode {
+  id: string;
+  code: string;
+  name: string;
+  level: string;
+  region: string;
+  parentId: string | null;
+  statuteCount: number;
+  inheritedStatuteCount: number;
+  tariffSchedule: string | null;
+  statutes: PlaceTreeStatuteSummary[];
+  children: PlaceTreeNode[];
+}
+
 export interface ModularOntologySummary {
   coreSchemaVersion: string;
   geographies: Array<{ jurisdictionId: string; count: number }>;
@@ -384,6 +407,8 @@ export interface ModularOntologySummary {
   jurisdictionHierarchy?: JurisdictionHierarchyLadder[];
   bridgedHs6Count?: number;
   activeTariffLanesCount?: number;
+  tariffByDestination?: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
+  placeTree?: PlaceTreeNode[];
 }
 
 export function buildModularOntologySummary(
@@ -393,6 +418,8 @@ export function buildModularOntologySummary(
     jurisdictionHierarchy?: JurisdictionHierarchyLadder[];
     bridgedHs6Count?: number;
     activeTariffLanesCount?: number;
+    tariffByDestination?: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
+    placeTree?: PlaceTreeNode[];
   }
 ): ModularOntologySummary {
   const geoCounts = new Map<string, number>();
@@ -448,6 +475,12 @@ export function buildModularOntologySummary(
       : {}),
     ...(typeof graphContext?.activeTariffLanesCount === "number"
       ? { activeTariffLanesCount: graphContext.activeTariffLanesCount }
+      : {}),
+    ...(graphContext?.tariffByDestination
+      ? { tariffByDestination: graphContext.tariffByDestination }
+      : {}),
+    ...(graphContext?.placeTree
+      ? { placeTree: graphContext.placeTree }
       : {}),
   };
 }

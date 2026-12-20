@@ -39,6 +39,8 @@ import { syncAllSanctionsFeeds } from "./feeds/sanctionsFeeds.js";
 import {
   applyChapter99OverlaysToTariffs,
   buildChapter99OverlayIndex,
+  fetchEuTaricBulkSchedule,
+  fetchIndiaCbicTariffSchedule,
   fetchUkTradeTariffV2,
   fetchUsitcFullSchedule,
   hasVerifiedChapter99Overlay,
@@ -892,8 +894,9 @@ export function getTariffCoverageStatus(
 ): { verifiedFull: boolean; missingDatasets: string[] } {
   const dest = destinationId.trim().toLowerCase();
   const orig = originId.trim().toLowerCase();
+  const destChain = resolveJurisdictionChain(dest).map(normalizeTariffTerritory);
   const missingDatasets: string[] = [];
-  if (dest === "us") {
+  if (destChain.includes("us")) {
     const usitc = datasetManifests.get("grc-tariffs-usitc");
     if (!usitc || usitc.completenessStatus !== "verified_full") {
       missingDatasets.push(`grc-tariffs-usitc (${usitc?.completenessStatus ?? "unverified"})`);
@@ -906,10 +909,20 @@ export function getTariffCoverageStatus(
         );
       }
     }
-  } else if (dest === "uk" || dest === "gb") {
+  } else if (destChain.includes("uk")) {
     const uk = datasetManifests.get("grc-tariffs-uk-v2");
     if (!uk || uk.completenessStatus !== "verified_full") {
       missingDatasets.push(`grc-tariffs-uk-v2 (${uk?.completenessStatus ?? "unverified"})`);
+    }
+  } else if (destChain.includes("eu")) {
+    const eu = datasetManifests.get("grc-tariffs-eu-taric");
+    if (!eu || eu.completenessStatus !== "verified_full") {
+      missingDatasets.push(`grc-tariffs-eu-taric (${eu?.completenessStatus ?? "unverified"})`);
+    }
+  } else if (destChain.includes("in")) {
+    const inCbic = datasetManifests.get("grc-tariffs-in-cbic");
+    if (!inCbic || inCbic.completenessStatus !== "verified_full") {
+      missingDatasets.push(`grc-tariffs-in-cbic (${inCbic?.completenessStatus ?? "unverified"})`);
     }
   } else {
     missingDatasets.push(`national-tariff-schedule-${dest} (unverified)`);
@@ -1028,17 +1041,217 @@ export function hasVerifiedCh99CoverageForLane(
   return hasVerifiedChapter99Overlay(hs6Code, originId, cachedCh99Overlays);
 }
 
+export interface TariffBridgeDirectoryItem {
+  hs6Code: string;
+  description: string;
+  destinations: Array<{
+    destinationId: string;
+    minRatePct: number;
+    maxRatePct: number;
+    hasFta: boolean;
+    ftaPrograms: string[];
+    sampleCitation: string;
+    sampleUrl: string;
+    layers: Array<{
+      originId: string;
+      dutyLayer: SilverTariffRate["dutyLayer"];
+      ratePct: number;
+      ftaProgram: string | null;
+      citation: string;
+    }>;
+  }>;
+}
+
+function cleanTariffDescription(citation: string, hs6: string): string {
+  const parenMatch = citation.match(/\(([^)]{4,140})\)/);
+  if (parenMatch?.[1]) {
+    const inner = parenMatch[1].trim();
+    if (!/^measure\s+\d+$/i.test(inner)) {
+      return inner.replace(/^Measure\s+\d+\s*[—-]\s*/i, "").trim();
+    }
+  }
+  return citation
+    .replace(/^(USITC HTSUS|EU TARIC|UK Trade Tariff v2 Commodity|India CBIC)\s*[\d.]+\s*[—-]?\s*/i, "")
+    .trim() || `HS ${hs6} commodity`;
+}
+
 export function getTariffBridgeStats(): {
   bridgedHs6Count: number;
   activeTariffLanesCount: number;
+  byDestination: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
 } {
   const uniqueHs6 = new Set<string>();
+  const destLaneCounts = new Map<string, number>();
+  const destHs6Sets = new Map<string, Set<string>>();
   for (const row of tariffCache.values()) {
     if (row.hs6Code) uniqueHs6.add(row.hs6Code);
+    const dest = normalizeTariffTerritory(row.destinationId);
+    destLaneCounts.set(dest, (destLaneCounts.get(dest) ?? 0) + 1);
+    let set = destHs6Sets.get(dest);
+    if (!set) {
+      set = new Set<string>();
+      destHs6Sets.set(dest, set);
+    }
+    if (row.hs6Code) set.add(row.hs6Code);
   }
+  const byDestination = Array.from(destLaneCounts.entries())
+    .map(([destinationId, laneCount]) => ({
+      destinationId,
+      hs6Count: destHs6Sets.get(destinationId)?.size ?? 0,
+      laneCount,
+    }))
+    .sort((a, b) => b.laneCount - a.laneCount);
+
   return {
     bridgedHs6Count: uniqueHs6.size,
     activeTariffLanesCount: tariffCache.size,
+    byDestination,
+  };
+}
+
+export function getTariffBridgeDirectory(params?: {
+  q?: string;
+  destinationId?: string;
+  limit?: number;
+}): {
+  totalMatchingHs6: number;
+  byDestination: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
+  items: TariffBridgeDirectoryItem[];
+} {
+  const stats = getTariffBridgeStats();
+  const q = (params?.q ?? "").trim().toLowerCase();
+  const qDigits = q.replace(/\D/g, "");
+  const destFilterRaw = (params?.destinationId ?? "all").trim().toLowerCase();
+  const allowedDestSet =
+    destFilterRaw && destFilterRaw !== "all"
+      ? new Set(resolveJurisdictionChain(destFilterRaw).map(normalizeTariffTerritory))
+      : null;
+  const maxItems = Math.min(Math.max(Number(params?.limit ?? 24) || 24, 1), 60);
+
+  const grouped = new Map<
+    string,
+    { description: string; byDest: Map<string, SilverTariffRate[]> }
+  >();
+
+  for (const row of tariffCache.values()) {
+    const dest = normalizeTariffTerritory(row.destinationId);
+    if (allowedDestSet && !allowedDestSet.has(dest)) continue;
+    let bucket = grouped.get(row.hs6Code);
+    if (!bucket) {
+      bucket = {
+        description: cleanTariffDescription(row.legalCitation, row.hs6Code),
+        byDest: new Map<string, SilverTariffRate[]>(),
+      };
+      grouped.set(row.hs6Code, bucket);
+    } else if (
+      bucket.description.startsWith("HS ") &&
+      row.legalCitation.length > 10
+    ) {
+      bucket.description = cleanTariffDescription(row.legalCitation, row.hs6Code);
+    } else if (dest === "in" && row.dutyLayer === "MFN_BASE") {
+      // Prefer concise CBIC description when present
+      const clean = cleanTariffDescription(row.legalCitation, row.hs6Code);
+      if (clean && !clean.startsWith("HS ")) bucket.description = clean;
+    }
+    let arr = bucket.byDest.get(dest);
+    if (!arr) {
+      arr = [];
+      bucket.byDest.set(dest, arr);
+    }
+    arr.push(row);
+  }
+
+  const matched: Array<{ hs6Code: string; destCount: number; description: string; byDest: Map<string, SilverTariffRate[]> }> = [];
+  for (const [hs6Code, bucket] of grouped.entries()) {
+    if (q) {
+      const codeHit = qDigits.length >= 2 && hs6Code.startsWith(qDigits);
+      const descHit = bucket.description.toLowerCase().includes(q);
+      const citHit = !codeHit && !descHit
+        ? Array.from(bucket.byDest.values()).some((rows) =>
+            rows.some((r) => r.legalCitation.toLowerCase().includes(q))
+          )
+        : false;
+      if (!codeHit && !descHit && !citHit) continue;
+    }
+    matched.push({
+      hs6Code,
+      destCount: bucket.byDest.size,
+      description: bucket.description,
+      byDest: bucket.byDest,
+    });
+  }
+
+  matched.sort((a, b) => {
+    if (b.destCount !== a.destCount) return b.destCount - a.destCount;
+    return a.hs6Code.localeCompare(b.hs6Code);
+  });
+
+  const destOrder = new Map<string, number>([
+    ["us", 0],
+    ["eu", 1],
+    ["uk", 2],
+    ["in", 3],
+  ]);
+
+  const items: TariffBridgeDirectoryItem[] = matched.slice(0, maxItems).map((m) => {
+    const destinations = Array.from(m.byDest.entries())
+      .map(([destinationId, rows]) => {
+        const nonFta = rows.filter((r) => r.dutyLayer !== "FTA_PREF");
+        const fta = rows.filter((r) => r.dutyLayer === "FTA_PREF");
+        const rates = nonFta.map((r) => r.ratePct);
+        const minRatePct = rates.length > 0 ? Math.min(...rates) : 0;
+        const maxRatePct = (() => {
+          // For India / single-code entries, sum universal MFN_BASE + SWS layers
+          if (destinationId === "in") {
+            const mfn = nonFta.find((r) => r.dutyLayer === "MFN_BASE")?.ratePct ?? 0;
+            const sws = nonFta
+              .filter((r) => r.dutyLayer !== "MFN_BASE" && r.originId === "mfn")
+              .reduce((acc, r) => acc + r.ratePct, 0);
+            return Number((mfn + sws).toFixed(2));
+          }
+          const byLine = new Map<string, number>();
+          for (const r of nonFta) {
+            const k = r.hs10Code ?? r.hs6Code;
+            byLine.set(k, Number(((byLine.get(k) ?? 0) + r.ratePct).toFixed(2)));
+          }
+          const totals = Array.from(byLine.values());
+          return totals.length > 0 ? Math.max(...totals) : 0;
+        })();
+
+        const sample = nonFta[0] ?? rows[0];
+        const ftaPrograms = Array.from(
+          new Set(fta.map((r) => r.ftaProgram).filter((p): p is string => Boolean(p)))
+        );
+        return {
+          destinationId,
+          minRatePct,
+          maxRatePct,
+          hasFta: fta.length > 0,
+          ftaPrograms: ftaPrograms.slice(0, 4),
+          sampleCitation: sample?.legalCitation ?? "",
+          sampleUrl: sample?.sourceUrl ?? "",
+          layers: rows.slice(0, 8).map((r) => ({
+            originId: r.originId,
+            dutyLayer: r.dutyLayer,
+            ratePct: r.ratePct,
+            ftaProgram: r.ftaProgram,
+            citation: r.legalCitation,
+          })),
+        };
+      })
+      .sort((a, b) => (destOrder.get(a.destinationId) ?? 99) - (destOrder.get(b.destinationId) ?? 99));
+
+    return {
+      hs6Code: m.hs6Code,
+      description: m.description,
+      destinations,
+    };
+  });
+
+  return {
+    totalMatchingHs6: matched.length,
+    byDestination: stats.byDestination,
+    items,
   };
 }
 
@@ -1081,7 +1294,7 @@ export function queryEffectiveLaneTariffs(params: {
     const rOrig = normalizeTariffTerritory(r.originId);
     const rDest = normalizeTariffTerritory(r.destinationId);
     return (
-      originRank.has(rOrig) &&
+      (originRank.has(rOrig) || rOrig === "mfn") &&
       destRank.has(rDest) &&
       (!hsPrefix || r.hs6Code.startsWith(hsPrefix)) &&
       r.validFrom <= asOf &&
@@ -1089,17 +1302,30 @@ export function queryEffectiveLaneTariffs(params: {
     );
   });
 
-  const byHs6 = new Map<string, { bestScore: number; rows: SilverTariffRate[] }>();
+  const byHs6 = new Map<string, { bestDestRank: number; rows: SilverTariffRate[] }>();
   for (const r of validRows) {
-    const rOrig = normalizeTariffTerritory(r.originId);
     const rDest = normalizeTariffTerritory(r.destinationId);
-    const specificity = (originRank.get(rOrig) ?? 99) + (destRank.get(rDest) ?? 99);
+    const dRank = destRank.get(rDest) ?? 99;
     const existing = byHs6.get(r.hs6Code);
-    if (!existing || specificity < existing.bestScore) {
-      byHs6.set(r.hs6Code, { bestScore: specificity, rows: [r] });
-    } else if (specificity === existing.bestScore) {
+    if (!existing || dRank < existing.bestDestRank) {
+      byHs6.set(r.hs6Code, { bestDestRank: dRank, rows: [r] });
+    } else if (dRank === existing.bestDestRank) {
       existing.rows.push(r);
     }
+  }
+
+  // Filter out generic "mfn" MFN_BASE when an origin-specific MFN_BASE exists at the same destination rank,
+  // while preserving universal surcharges (e.g. India SWS) and exact-origin surcharges/FTA preferences.
+  for (const [hs6Code, bucket] of byHs6.entries()) {
+    const hasExactOriginMfn = bucket.rows.some(
+      (r) => r.dutyLayer === "MFN_BASE" && originRank.has(normalizeTariffTerritory(r.originId))
+    );
+    if (hasExactOriginMfn) {
+      bucket.rows = bucket.rows.filter(
+        (r) => r.dutyLayer !== "MFN_BASE" || originRank.has(normalizeTariffTerritory(r.originId))
+      );
+    }
+    byHs6.set(hs6Code, bucket);
   }
 
   const out: EffectiveLaneTariff[] = [];
@@ -1429,26 +1655,37 @@ export async function syncTariffsFromOfficialApis(
     return { synced };
   }
 
-  // Bulk Bronze -> Silver -> Gold USITC + Chapter 99 + UK Trade Tariff v2 ingestion (sequential to bound peak heap)
+  // Bulk Bronze -> Silver -> Gold USITC + Chapter 99 + UK Trade Tariff v2 + EU TARIC + India CBIC ingestion (sequential to bound peak heap)
   const usitcRes = await fetchUsitcFullSchedule();
   const ukRes = await fetchUkTradeTariffV2();
+  const euRes = await fetchEuTaricBulkSchedule();
+  const inRes = await fetchIndiaCbicTariffSchedule();
 
   if (usitcRes.usitcManifest) setDatasetManifest(usitcRes.usitcManifest);
   if (usitcRes.ch99Manifest) setDatasetManifest(usitcRes.ch99Manifest);
   if (usitcRes.ch99Overlays.length > 0) setChapter99Overlays(usitcRes.ch99Overlays);
   if (ukRes.manifest) setDatasetManifest(ukRes.manifest);
+  if (euRes.manifest) setDatasetManifest(euRes.manifest);
+  if (inRes.manifest) setDatasetManifest(inRes.manifest);
 
-  const allTariffs = [...usitcRes.tariffRows, ...ukRes.tariffRows];
+  const allTariffs = [
+    ...usitcRes.tariffRows,
+    ...ukRes.tariffRows,
+    ...euRes.tariffRows,
+    ...inRes.tariffRows,
+  ];
   if (observations && allTariffs.length > 0) {
     observations.push({
       record_id: `tariffs-bulk-summary-${Date.now()}`,
       source_kind: "tariff",
       source_url: officialUrl("hts.usitc.gov", "/reststop/exportList?format=JSON&from=0101&to=9999&styles=false"),
-      jurisdiction: "us,uk",
+      jurisdiction: "us,uk,eu,in",
       payload: JSON.stringify({
         usitcRows: usitcRes.tariffRows.length,
         ch99Overlays: usitcRes.ch99Overlays.length,
         ukV2Rows: ukRes.tariffRows.length,
+        euTaricRows: euRes.tariffRows.length,
+        inCbicRows: inRes.tariffRows.length,
       }),
     });
   }
@@ -1456,9 +1693,14 @@ export async function syncTariffsFromOfficialApis(
   if (allTariffs.length > 0) {
     upsertTariffCache(allTariffs);
   }
-  const causalSubset = allTariffs
-    .filter((r) => r.dutyLayer !== "MFN_BASE" || r.destinationId === "uk")
-    .slice(0, 120);
+  const causalSubset = [
+    ...allTariffs.filter((r) => r.destinationId === "in").slice(0, 40),
+    ...allTariffs.filter((r) => r.destinationId === "eu").slice(0, 40),
+    ...allTariffs.filter((r) => r.destinationId === "uk").slice(0, 30),
+    ...allTariffs
+      .filter((r) => r.destinationId === "us" && r.dutyLayer !== "MFN_BASE")
+      .slice(0, 50),
+  ];
   await persistGraphBatchesAndApply(
     causalSubset,
     projectTariffRuleToGraph,

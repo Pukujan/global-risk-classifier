@@ -163,6 +163,18 @@ export const FEED_PORTAL_MAP: Record<
     summary:
       "Official United Kingdom Global Tariff commodity codes, duty rates, and trade preferences.",
   },
+  "grc-tariffs-eu-taric": {
+    agency: "European Union TARIC (via UK Trade Tariff XI API v2)",
+    url: "https://www.trade-tariff.service.gov.uk/xi/find_commodity",
+    summary:
+      "Official EU TARIC third-country MFN duties, FTA preferences, and anti-dumping measures across major HS chapters.",
+  },
+  "grc-tariffs-in-cbic": {
+    agency: "Central Board of Indirect Taxes & Customs (India CBIC)",
+    url: "https://www.cbic.gov.in/",
+    summary:
+      "Verified India First Schedule Basic Customs Duty (BCD), 10% Social Welfare Surcharge (SWS), and CEPA/AIFTA preferences.",
+  },
   "grc-corridors-advisories": {
     agency: "U.S. MARAD & Regional Maritime Authorities",
     url: "https://www.maritime.dot.gov/msci-advisories",

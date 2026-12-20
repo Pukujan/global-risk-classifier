@@ -55,6 +55,8 @@ const DATASET_NAMES: Record<DatasetManifest["dataset"], string> = {
   "grc-tariffs-usitc": "US tariffs",
   "grc-tariffs-us-ch99-overlays": "US Chapter 99 duties",
   "grc-tariffs-uk-v2": "UK tariffs",
+  "grc-tariffs-eu-taric": "EU tariffs",
+  "grc-tariffs-in-cbic": "India tariffs",
   "grc-corridors-advisories": "Shipping advisories",
   "grc-corridors-gdelt-90d": "GDELT news",
   "grc-corridors-portwatch-nc": "IMF PortWatch",
