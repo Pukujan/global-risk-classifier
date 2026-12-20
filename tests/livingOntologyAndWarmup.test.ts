@@ -4,9 +4,22 @@ import { describe, expect, it } from "vitest";
 import {
   buildModularOntologySummary,
   evaluateCandidateForAutoPromotion,
+  isNoisyGenericConcept,
 } from "../server/ontologyPromotion.js";
 import { parseImfPortWatchDailyHistory } from "../server/feeds/maritimeAndStatutes.js";
-import { OFFICIAL_SOURCE_REGISTRY } from "../server/prefetchPipeline.js";
+import {
+  getTariffBridgeStats,
+  OFFICIAL_SOURCE_REGISTRY,
+  queryEffectiveLaneTariffs,
+} from "../server/prefetchPipeline.js";
+import {
+  getJurisdictionHierarchyLadders,
+  resolveJurisdictionChain,
+} from "../server/catalog.js";
+import {
+  projectJurisdictionHierarchyToGraph,
+  projectTariffRuleToGraph,
+} from "../server/graphProjectors.js";
 import type { ReviewQueueItem } from "../server/types.js";
 
 function makeCandidate(overrides: Partial<ReviewQueueItem> & { conceptName: string; sourceUrl: string }): ReviewQueueItem {
@@ -150,5 +163,141 @@ describe("multi-industry living ontology feeds & core schema protection", () => 
     expect(fs.existsSync("ontology/v1.yaml")).toBe(true);
     const diff = execSync("git diff -- ontology/v1.yaml", { encoding: "utf8" }).trim();
     expect(diff).toBe("");
+  });
+});
+
+describe("Living Ontology noise filtering, Place-Tree inheritance & HS6 bridges", () => {
+  it("blocks generic administrative labels even with multiple verified official URLs", () => {
+    const noisyLabels = ["federal", "national", "municipal", "law", "multi"];
+    const pool = noisyLabels.flatMap((label) => [
+      makeCandidate({
+        id: `cand-jlevel-${label}-1`,
+        conceptName: label,
+        jurisdictionId: "us",
+        sourceUrl: "https://www.federalregister.gov/",
+      }),
+      makeCandidate({
+        id: `cand-jlevel-${label}-2`,
+        conceptName: label,
+        jurisdictionId: "eu",
+        sourceUrl: "https://eur-lex.europa.eu/eli/reg/2023/1230/oj",
+      }),
+    ]);
+
+    for (const cand of pool) {
+      expect(isNoisyGenericConcept(String(cand.payload?.conceptName))).toBe(true);
+      const verdict = evaluateCandidateForAutoPromotion(cand, pool);
+      expect(verdict.promote).toBe(false);
+    }
+
+    const cleanApproved = makeCandidate({
+      conceptName: "export_controls",
+      jurisdictionId: "us",
+      sourceUrl: "https://www.bis.gov/",
+      status: "approved",
+      reviewerRole: "auto_verified_gate",
+    });
+    const dupApproved = makeCandidate({
+      id: "cand-tag-export_controls-us-dup",
+      conceptName: "export_controls",
+      jurisdictionId: "us",
+      sourceUrl: "https://www.bis.gov/",
+      status: "approved",
+      reviewerRole: "auto_verified_gate",
+    });
+
+    const summary = buildModularOntologySummary(
+      [...pool, cleanApproved, dupApproved],
+      "1.0.0",
+      {
+        jurisdictionHierarchy: getJurisdictionHierarchyLadders(),
+        bridgedHs6Count: 4,
+        activeTariffLanesCount: 6,
+      }
+    );
+    expect(summary.autoPromotedCount).toBe(1);
+    expect(summary.pendingCount).toBe(0);
+    expect(summary.bridgedHs6Count).toBe(4);
+    expect(summary.jurisdictionHierarchy?.some((l) => l.parentId === "us")).toBe(true);
+  });
+
+  it("resolves Place-Tree inheritance chains cleanly while keeping unreviewed Japan nodes isolated", () => {
+    expect(resolveJurisdictionChain("nyc")).toEqual(["nyc", "nys", "us"]);
+    expect(resolveJurisdictionChain("london")).toEqual(["london", "uk"]);
+    expect(resolveJurisdictionChain("de")).toEqual(["de", "eu"]);
+    expect(resolveJurisdictionChain("toronto")).toEqual(["toronto", "ca_country"]);
+    expect(resolveJurisdictionChain("tokyo")).toEqual(["tokyo"]);
+    expect(resolveJurisdictionChain("osaka")).toEqual(["osaka"]);
+  });
+
+  it("inherits official tariffs upward through the Place Tree (NYC -> US, London -> UK, DE -> EU)", () => {
+    const nycBattery = queryEffectiveLaneTariffs({
+      originId: "cn",
+      destinationId: "nyc",
+      hs6Code: "850760",
+    });
+    expect(nycBattery.length).toBeGreaterThanOrEqual(1);
+    expect(nycBattery[0].stackedNonFtaPct).toBeCloseTo(28.4, 1);
+    expect(nycBattery[0].breakdown[0].legalCitation).toContain("inherited from US");
+
+    const londonBattery = queryEffectiveLaneTariffs({
+      originId: "cn",
+      destinationId: "london",
+      hs6Code: "850760",
+    });
+    expect(londonBattery.length).toBeGreaterThanOrEqual(1);
+    expect(londonBattery[0].stackedNonFtaPct).toBeCloseTo(2.0, 1);
+    expect(londonBattery[0].breakdown[0].legalCitation).toContain("inherited from UK");
+
+    const deEbike = queryEffectiveLaneTariffs({
+      originId: "vn",
+      destinationId: "de",
+      hs6Code: "871160",
+    });
+    expect(deEbike.length).toBeGreaterThanOrEqual(1);
+    expect(deEbike[0].bestFtaPct).toBe(0);
+    expect(deEbike[0].ftaProgram).toBe("EVFTA");
+
+    expect(getTariffBridgeStats().bridgedHs6Count).toBeGreaterThanOrEqual(3);
+  });
+
+  it("projects PART_OF Place-Tree edges and HS6 GOVERNED_BY_TARIFF bridges into the graph", () => {
+    const hierarchy = projectJurisdictionHierarchyToGraph();
+    const edgeKeys = new Set(
+      hierarchy.edges.map((e) => `${e.type}:${e.fromKey}->${e.toKey}`)
+    );
+    expect(edgeKeys.has("PART_OF:nyc->nys")).toBe(true);
+    expect(edgeKeys.has("PART_OF:nys->us")).toBe(true);
+    expect(edgeKeys.has("PART_OF:de->eu")).toBe(true);
+    expect(edgeKeys.has("PART_OF:london->uk")).toBe(true);
+    expect(edgeKeys.has("PART_OF:tokyo->jp_unreviewed")).toBe(false);
+
+    const tariffBridge = projectTariffRuleToGraph({
+      tariffId: "test-850760-cn-us",
+      hs6Code: "850760",
+      hs10Code: "8507.60.0020",
+      originId: "cn",
+      destinationId: "us",
+      dutyLayer: "MFN_BASE",
+      ratePct: 3.4,
+      ftaProgram: null,
+      rvcThresholdPct: null,
+      substantialTransformationRequired: false,
+      legalCitation: "USITC HTS 8507.60",
+      sourceUrl: "https://hts.usitc.gov/",
+      licenseTier: "public_domain",
+      attributionText: "USITC",
+      validFrom: "2024-01-01",
+      validTo: null,
+      ingestedAt: "2026-12-19T00:00:00.000Z",
+    });
+    expect(
+      tariffBridge.edges.some(
+        (e) =>
+          e.type === "GOVERNED_BY_TARIFF" &&
+          e.fromKey === "hs6:850760" &&
+          e.toKey === "test-850760-cn-us"
+      )
+    ).toBe(true);
   });
 });

@@ -4,10 +4,12 @@ import { getOctoConfig, octoClient } from "./octoClient.js";
 import { publishObservations, type Observation } from "./riskAnalytics.js";
 import { ingestRegulatoryRecord, SEED_REGULATORY_RECORDS } from "./seedPipeline.js";
 import { autoPromoteVerifiedOntologyCandidates } from "./ontologyPromotion.js";
+import { resolveJurisdictionChain } from "./catalog.js";
 import { storage } from "./storage.js";
 import { extractMultiDomainMetadata } from "./verifiedPortals.js";
 import {
   projectCorridorEventToGraph,
+  projectJurisdictionHierarchyToGraph,
   projectSanctionedEntityToGraph,
   projectTariffRuleToGraph,
 } from "./graphProjectors.js";
@@ -1026,6 +1028,27 @@ export function hasVerifiedCh99CoverageForLane(
   return hasVerifiedChapter99Overlay(hs6Code, originId, cachedCh99Overlays);
 }
 
+export function getTariffBridgeStats(): {
+  bridgedHs6Count: number;
+  activeTariffLanesCount: number;
+} {
+  const uniqueHs6 = new Set<string>();
+  for (const row of tariffCache.values()) {
+    if (row.hs6Code) uniqueHs6.add(row.hs6Code);
+  }
+  return {
+    bridgedHs6Count: uniqueHs6.size,
+    activeTariffLanesCount: tariffCache.size,
+  };
+}
+
+function normalizeTariffTerritory(id: string): string {
+  const clean = id.trim().toLowerCase();
+  if (clean === "gb") return "uk";
+  if (clean === "ca_country") return "ca";
+  return clean;
+}
+
 export function queryEffectiveLaneTariffs(params: {
   hs6Code?: string;
   originId: string;
@@ -1039,27 +1062,53 @@ export function queryEffectiveLaneTariffs(params: {
   const hsDigits = (params.hs6Code ?? "").replace(/\D/g, "");
   const hsPrefix = hsDigits.slice(0, 6);
 
+  // Place-Tree inheritance: NYC -> NY -> US, London -> UK, Germany -> EU
+  const originChain = resolveJurisdictionChain(origin).map(normalizeTariffTerritory);
+  const destChain = resolveJurisdictionChain(dest).map(normalizeTariffTerritory);
+  const originRank = new Map<string, number>();
+  originChain.forEach((id, idx) => {
+    if (!originRank.has(id)) originRank.set(id, idx);
+  });
+  const destRank = new Map<string, number>();
+  destChain.forEach((id, idx) => {
+    if (!destRank.has(id)) destRank.set(id, idx);
+  });
+
   const validRows = filterByLicensePolicy(
     Array.from(tariffCache.values()),
     params.includeNonCommercial
-  ).filter(
-    (r) =>
-      r.originId.toLowerCase() === origin &&
-      r.destinationId.toLowerCase() === dest &&
+  ).filter((r) => {
+    const rOrig = normalizeTariffTerritory(r.originId);
+    const rDest = normalizeTariffTerritory(r.destinationId);
+    return (
+      originRank.has(rOrig) &&
+      destRank.has(rDest) &&
       (!hsPrefix || r.hs6Code.startsWith(hsPrefix)) &&
       r.validFrom <= asOf &&
       (!r.validTo || r.validTo >= asOf)
-  );
+    );
+  });
 
-  const byHs6 = new Map<string, SilverTariffRate[]>();
+  const byHs6 = new Map<string, { bestScore: number; rows: SilverTariffRate[] }>();
   for (const r of validRows) {
-    const list = byHs6.get(r.hs6Code) ?? [];
-    list.push(r);
-    byHs6.set(r.hs6Code, list);
+    const rOrig = normalizeTariffTerritory(r.originId);
+    const rDest = normalizeTariffTerritory(r.destinationId);
+    const specificity = (originRank.get(rOrig) ?? 99) + (destRank.get(rDest) ?? 99);
+    const existing = byHs6.get(r.hs6Code);
+    if (!existing || specificity < existing.bestScore) {
+      byHs6.set(r.hs6Code, { bestScore: specificity, rows: [r] });
+    } else if (specificity === existing.bestScore) {
+      existing.rows.push(r);
+    }
   }
 
   const out: EffectiveLaneTariff[] = [];
-  for (const [hs6Code, rows] of byHs6.entries()) {
+  for (const [hs6Code, { rows }] of byHs6.entries()) {
+    const matchedDest = normalizeTariffTerritory(rows[0]?.destinationId ?? dest);
+    const inheritedNote =
+      matchedDest !== normalizeTariffTerritory(dest)
+        ? ` (inherited from ${matchedDest.toUpperCase()})`
+        : "";
     const nonFta = rows.filter((r) => r.dutyLayer !== "FTA_PREF");
     const fta = rows.filter((r) => r.dutyLayer === "FTA_PREF").sort((a, b) => a.ratePct - b.ratePct);
     const bestFta = fta[0] ?? null;
@@ -1114,7 +1163,7 @@ export function queryEffectiveLaneTariffs(params: {
       breakdown: representativeRows.map((r) => ({
         dutyLayer: r.dutyLayer,
         ratePct: r.ratePct,
-        legalCitation: r.legalCitation,
+        legalCitation: `${r.legalCitation}${inheritedNote}`,
       })),
       bestFtaPct: bestFta ? bestFta.ratePct : null,
       ftaProgram: bestFta?.ftaProgram ?? null,
@@ -1754,6 +1803,19 @@ export function startEltScheduler(intervalMinutes?: number): NodeJS.Timeout | nu
  */
 export async function warmUpLiveFeedsOnStartup(): Promise<void> {
   const t0 = Date.now();
+  // Project Place-Tree inheritance edges (City -> State -> Country -> Trade Bloc) into graph
+  try {
+    const hierarchyBatch = projectJurisdictionHierarchyToGraph();
+    if (hierarchyBatch.nodes.length > 0 || hierarchyBatch.edges.length > 0) {
+      await octoClient.upsertGraph(hierarchyBatch.nodes, hierarchyBatch.edges, "default");
+    }
+  } catch (err) {
+    console.warn(
+      "Startup warm-up hierarchy projection failed:",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+
   let sanctionsSynced = 0;
   let tariffsSynced = 0;
   let corridorsSynced = 0;
@@ -1800,13 +1862,14 @@ export async function warmUpLiveFeedsOnStartup(): Promise<void> {
     evaluated: 0,
     promoted: 0,
     keptPending: 0,
+    rejectedNoise: 0,
     promotedIds: [] as string[],
   }));
 
   const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
   const rssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
   console.log(
-    `Startup warm-up finished (${elapsedSec}s, rss=${rssMb}MB): sanctions=${sanctionsSynced} tariffs=${tariffsSynced} corridors=${corridorsSynced} statutes=${statutesSynced} autoPromoted=${promoRes.promoted}/${promoRes.evaluated}`
+    `Startup warm-up finished (${elapsedSec}s, rss=${rssMb}MB): sanctions=${sanctionsSynced} tariffs=${tariffsSynced} corridors=${corridorsSynced} statutes=${statutesSynced} autoPromoted=${promoRes.promoted}/${promoRes.evaluated} rejectedNoise=${promoRes.rejectedNoise}`
   );
 }
 

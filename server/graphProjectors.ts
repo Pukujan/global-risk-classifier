@@ -13,6 +13,7 @@ import type {
   SilverSanctionedEntity,
   SilverTariffRate,
 } from "./dataModel.js";
+import { JURISDICTION_ATLAS, resolveJurisdictionChain } from "./catalog.js";
 
 export const GRAPH_V2_VERTEX_TYPES = [
   "Jurisdiction",
@@ -123,6 +124,18 @@ export function projectRegulatoryDocToGraph(
       toKey: doc.jurisdictionId,
     },
   ];
+
+  // Reinforce Place-Tree inheritance (City -> State -> Country -> Trade Bloc)
+  const placeChain = resolveJurisdictionChain(doc.jurisdictionId);
+  for (let i = 0; i < placeChain.length - 1; i += 1) {
+    edges.push({
+      type: "PART_OF",
+      fromType: "Jurisdiction",
+      fromKey: placeChain[i],
+      toType: "Jurisdiction",
+      toKey: placeChain[i + 1],
+    });
+  }
 
   for (const stdCode of doc.standardsExtracted) {
     nodes.push({
@@ -246,11 +259,79 @@ export function projectCorridorEventToGraph(
   return { nodes, edges };
 }
 
+export function projectJurisdictionHierarchyToGraph(): GraphUpsertBatch {
+  const nodes: GraphUpsertBatch["nodes"] = [];
+  const edges: GraphUpsertBatch["edges"] = [];
+  const seenNodes = new Set<string>();
+  const seenEdges = new Set<string>();
+
+  const addNode = (key: string, props: Record<string, unknown>) => {
+    const k = key.toLowerCase();
+    if (seenNodes.has(k)) return;
+    seenNodes.add(k);
+    nodes.push({ type: "Jurisdiction", key: k, properties: props });
+  };
+
+  for (const j of JURISDICTION_ATLAS) {
+    const id = j.id.toLowerCase();
+    const rawParent = j.parentId?.toLowerCase() ?? null;
+    const parentId = rawParent && !rawParent.endsWith("_unreviewed") ? rawParent : null;
+    addNode(id, {
+      name: j.name,
+      level: j.level,
+      code: j.code,
+      parentId: parentId ?? "",
+      reviewedChecklist: j.reviewedChecklist,
+    });
+    if (parentId) {
+      if (parentId === "uk") {
+        addNode("uk", {
+          name: "United Kingdom",
+          level: "country",
+          code: "UK",
+          parentId: "",
+          reviewedChecklist: true,
+        });
+      } else if (parentId === "ca_country") {
+        addNode("ca_country", {
+          name: "Canada",
+          level: "country",
+          code: "CA",
+          parentId: "",
+          reviewedChecklist: true,
+        });
+      }
+      const ek = `${id}->${parentId}`;
+      if (!seenEdges.has(ek)) {
+        seenEdges.add(ek);
+        edges.push({
+          type: "PART_OF",
+          fromType: "Jurisdiction",
+          fromKey: id,
+          toType: "Jurisdiction",
+          toKey: parentId,
+        });
+      }
+    }
+  }
+
+  return { nodes, edges };
+}
+
 export function projectTariffRuleToGraph(
   rule: SilverTariffRate
 ): GraphUpsertBatch {
+  const hs6Key = `hs6:${rule.hs6Code}`;
   return {
     nodes: [
+      {
+        type: "Component",
+        key: hs6Key,
+        properties: {
+          hs6Code: rule.hs6Code,
+          kind: "customs_commodity",
+        },
+      },
       {
         type: "TariffRule",
         key: rule.tariffId,
@@ -271,6 +352,13 @@ export function projectTariffRuleToGraph(
       },
     ],
     edges: [
+      {
+        type: "GOVERNED_BY_TARIFF",
+        fromType: "Component",
+        fromKey: hs6Key,
+        toType: "TariffRule",
+        toKey: rule.tariffId,
+      },
       {
         type: "APPLIES_TO",
         fromType: "TariffRule",

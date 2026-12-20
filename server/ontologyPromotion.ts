@@ -20,7 +20,6 @@ export const VETTED_MULTI_DOMAIN_CONCEPTS = new Set<string>([
   "software",
   "ai_model",
   "venture_capital",
-  "multi",
   "type_approval",
   "import_licensing",
   "dual_use_control",
@@ -49,6 +48,38 @@ export const VETTED_MULTI_DOMAIN_CONCEPTS = new Set<string>([
   "second_use_battery",
   "refurbished_restriction",
 ]);
+
+/**
+ * Overly generic administrative, structural, or document-kind labels that should never be
+ * promoted or shown as domain compliance concepts in the Living Ontology.
+ */
+export const NOISY_GENERIC_ONTOLOGY_CONCEPTS = new Set<string>([
+  "federal",
+  "national",
+  "state",
+  "local",
+  "city",
+  "municipal",
+  "country",
+  "supranational",
+  "global",
+  "general",
+  "unknown",
+  "other",
+  "multi",
+  "regulation",
+  "statute",
+  "law",
+  "rule",
+  "bill",
+  "notice",
+  "guidance",
+]);
+
+export function isNoisyGenericConcept(slug: string): boolean {
+  const clean = slug.trim().toLowerCase();
+  return !clean || NOISY_GENERIC_ONTOLOGY_CONCEPTS.has(clean);
+}
 
 const DOMAIN_PACK_META: Array<{ domain: string; label: string; tags: Set<string> }> = [
   {
@@ -166,6 +197,16 @@ export function evaluateCandidateForAutoPromotion(
   const { domain } = classifyConceptDomainPack(slug);
   const srcUrl = getSourceUrl(candidate);
 
+  if (isNoisyGenericConcept(slug)) {
+    return {
+      promote: false,
+      confidence: 0.1,
+      reason: "Generic administrative or structural label — excluded from domain ontology concepts.",
+      domainPack: domain,
+      evidenceUrls: srcUrl ? [srcUrl] : [],
+    };
+  }
+
   if (!srcUrl || !matchVerifiedOfficialUrl(srcUrl).verified) {
     return {
       promote: false,
@@ -230,17 +271,60 @@ export async function autoPromoteVerifiedOntologyCandidates(): Promise<{
   evaluated: number;
   promoted: number;
   keptPending: number;
+  rejectedNoise: number;
   promotedIds: string[];
 }> {
   const queue = await storage.listReviewQueue();
   const allCandidates = queue.filter((q) => q.itemType === "ontology_candidate");
-  const pending = allCandidates.filter((q) => q.status === "pending");
 
   let promoted = 0;
   let keptPending = 0;
+  let rejectedNoise = 0;
   const promotedIds: string[] = [];
 
+  // Track already-approved clean concept slugs so duplicates stay collapsed
+  const approvedSlugs = new Set<string>();
+
+  // Gate 0 sweep: reject generic/noisy labels from BOTH pending and legacy approved items
+  for (const cand of allCandidates) {
+    if (cand.status === "rejected") continue;
+    const slug = extractConceptSlug(cand);
+    if (isNoisyGenericConcept(slug)) {
+      const cleaned: ReviewQueueItem = {
+        ...cand,
+        status: "rejected",
+        reviewerRole: "auto_verified_gate",
+        decisionNote: "Filtered out generic administrative label (not a domain compliance concept)",
+        resolvedAt: new Date().toISOString(),
+      };
+      await storage.saveReviewItem(cleaned);
+      rejectedNoise += 1;
+      continue;
+    }
+    if (cand.status === "approved") {
+      approvedSlugs.add(slug);
+    }
+  }
+
+  const pending = allCandidates.filter(
+    (q) => q.status === "pending" && !isNoisyGenericConcept(extractConceptSlug(q))
+  );
+
   for (const cand of pending) {
+    const slug = extractConceptSlug(cand);
+    if (approvedSlugs.has(slug)) {
+      const dup: ReviewQueueItem = {
+        ...cand,
+        status: "rejected",
+        reviewerRole: "auto_verified_gate",
+        decisionNote: "Duplicate of already-promoted concept",
+        resolvedAt: new Date().toISOString(),
+      };
+      await storage.saveReviewItem(dup);
+      rejectedNoise += 1;
+      continue;
+    }
+
     const verdict = evaluateCandidateForAutoPromotion(cand, allCandidates);
     if (!verdict.promote) {
       keptPending += 1;
@@ -270,6 +354,7 @@ export async function autoPromoteVerifiedOntologyCandidates(): Promise<{
       },
       createdAt: new Date().toISOString(),
     });
+    approvedSlugs.add(slug);
     promoted += 1;
     promotedIds.push(updated.id);
   }
@@ -278,8 +363,15 @@ export async function autoPromoteVerifiedOntologyCandidates(): Promise<{
     evaluated: pending.length,
     promoted,
     keptPending,
+    rejectedNoise,
     promotedIds,
   };
+}
+
+export interface JurisdictionHierarchyLadder {
+  parentId: string;
+  parentName: string;
+  children: string[];
 }
 
 export interface ModularOntologySummary {
@@ -289,33 +381,48 @@ export interface ModularOntologySummary {
   autoPromotedCount: number;
   manualPromotedCount: number;
   pendingCount: number;
+  jurisdictionHierarchy?: JurisdictionHierarchyLadder[];
+  bridgedHs6Count?: number;
+  activeTariffLanesCount?: number;
 }
 
 export function buildModularOntologySummary(
   allCandidates: ReviewQueueItem[],
-  coreSchemaVersion = "1.0.0"
+  coreSchemaVersion = "1.0.0",
+  graphContext?: {
+    jurisdictionHierarchy?: JurisdictionHierarchyLadder[];
+    bridgedHs6Count?: number;
+    activeTariffLanesCount?: number;
+  }
 ): ModularOntologySummary {
   const geoCounts = new Map<string, number>();
   const packCounts = new Map<string, { label: string; count: number }>();
+  const seenApprovedSlugs = new Set<string>();
   let autoPromotedCount = 0;
   let manualPromotedCount = 0;
   let pendingCount = 0;
 
   for (const item of allCandidates) {
+    if (item.status === "rejected") continue;
+    const slug = extractConceptSlug(item);
+    if (isNoisyGenericConcept(slug)) continue;
+
+    if (item.status === "approved") {
+      if (seenApprovedSlugs.has(slug)) continue;
+      seenApprovedSlugs.add(slug);
+      if (item.reviewerRole === "auto_verified_gate") autoPromotedCount += 1;
+      else manualPromotedCount += 1;
+    } else if (item.status === "pending") {
+      pendingCount += 1;
+    }
+
     const jId = (item.jurisdictionId || "global").toLowerCase();
     geoCounts.set(jId, (geoCounts.get(jId) ?? 0) + 1);
 
-    const slug = extractConceptSlug(item);
     const { domain, label } = classifyConceptDomainPack(slug);
     const existing = packCounts.get(domain) ?? { label, count: 0 };
     existing.count += 1;
     packCounts.set(domain, existing);
-
-    if (item.status === "pending") pendingCount += 1;
-    else if (item.status === "approved") {
-      if (item.reviewerRole === "auto_verified_gate") autoPromotedCount += 1;
-      else manualPromotedCount += 1;
-    }
   }
 
   const geographies = Array.from(geoCounts.entries())
@@ -333,5 +440,14 @@ export function buildModularOntologySummary(
     autoPromotedCount,
     manualPromotedCount,
     pendingCount,
+    ...(graphContext?.jurisdictionHierarchy
+      ? { jurisdictionHierarchy: graphContext.jurisdictionHierarchy }
+      : {}),
+    ...(typeof graphContext?.bridgedHs6Count === "number"
+      ? { bridgedHs6Count: graphContext.bridgedHs6Count }
+      : {}),
+    ...(typeof graphContext?.activeTariffLanesCount === "number"
+      ? { activeTariffLanesCount: graphContext.activeTariffLanesCount }
+      : {}),
   };
 }
