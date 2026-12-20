@@ -41,6 +41,14 @@ export interface OntologyData {
   };
   candidates: ReviewQueueItem[];
   promotedConcepts: ReviewQueueItem[];
+  modularSummary?: {
+    coreSchemaVersion: string;
+    geographies: Array<{ jurisdictionId: string; count: number }>;
+    domainPacks: Array<{ domain: string; label: string; count: number }>;
+    autoPromotedCount: number;
+    manualPromotedCount: number;
+    pendingCount: number;
+  };
   graphStats: {
     provisioned: boolean;
     vertexCounts: Record<string, number>;
@@ -615,6 +623,67 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
         </CardContent>
       </Card>
 
+      {/* Modular Ontology Architecture: Core Schema + Geography Modules + Domain Packs */}
+      {data.modularSummary && (
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Layers className="h-4 w-4 text-sky-400" />
+                <span>Modular Living Ontology (Geography &amp; Domain Packs)</span>
+              </CardTitle>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="success">
+                  {data.modularSummary.autoPromotedCount} auto-promoted
+                </Badge>
+                <Badge variant="secondary">
+                  {data.modularSummary.manualPromotedCount} reviewed
+                </Badge>
+                <Badge variant={data.modularSummary.pendingCount > 0 ? "warning" : "secondary"}>
+                  {data.modularSummary.pendingCount} pending
+                </Badge>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/75 p-3 grid gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                <Globe2 className="h-3.5 w-3.5 text-sky-400" />
+                <span>Geography Modules</span>
+              </div>
+              {data.modularSummary.geographies.length === 0 ? (
+                <span className="text-zinc-500">No new geography extensions staged yet.</span>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {data.modularSummary.geographies.slice(0, 10).map((g) => (
+                    <Badge key={g.jurisdictionId} variant="secondary">
+                      {g.jurisdictionId.toUpperCase()} · {g.count}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/75 p-3 grid gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Domain Rule Packs</span>
+              </div>
+              {data.modularSummary.domainPacks.length === 0 ? (
+                <span className="text-zinc-500">Core v{data.modularSummary.coreSchemaVersion} baseline active.</span>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {data.modularSummary.domainPacks.map((pack) => (
+                    <Badge key={pack.domain} variant="outline">
+                      {pack.label} · {pack.count}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Staged Candidate Concepts (clean action cards only when present or compact empty badge) */}
       <Card>
         <CardHeader className="pb-2">
@@ -667,6 +736,7 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                   {String(
                     (p.payload as { conceptName?: string }).conceptName ?? p.title
                   )}
+                  {p.reviewerRole === "auto_verified_gate" ? " · Auto-Verified" : ""}
                 </Badge>
               ))}
             </div>

@@ -98,7 +98,8 @@ export function computeGdeltBaselineAnomaly(
 
 export async function fetchGdeltCorridorTimeline(
   corridorId: CorridorId | string,
-  query: string
+  query: string,
+  options?: { throttleMs?: number }
 ): Promise<{
   ok: boolean;
   corridorId: string;
@@ -108,6 +109,8 @@ export async function fetchGdeltCorridorTimeline(
   unknownGap: string | null;
   sourceUrl: string;
 }> {
+  const throttleMs =
+    options?.throttleMs ?? (process.env.NODE_ENV === "test" ? 0 : 5500);
   const volUrl = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(
     query
   )}&mode=timelinevol&timespan=90d&format=json`;
@@ -145,13 +148,14 @@ export async function fetchGdeltCorridorTimeline(
             };
           } catch {
             if (attempt === 0) {
-              await new Promise((r) => setTimeout(r, 1200));
+              await new Promise((r) => setTimeout(r, Math.max(1200, throttleMs)));
               continue;
             }
           }
         }
         if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-          await new Promise((r) => setTimeout(r, 1500));
+          const retryWait = res.status === 429 ? Math.max(5500, throttleMs) : 1500;
+          await new Promise((r) => setTimeout(r, retryWait));
           continue;
         }
         return { ok: false as const, status: res.status };
@@ -164,7 +168,9 @@ export async function fetchGdeltCorridorTimeline(
       throw new Error(`GDELT HTTP ${volFetched.status}`);
     }
     const volJson = volFetched.json;
-    await new Promise((r) => setTimeout(r, 250));
+    if (throttleMs > 0) {
+      await new Promise((r) => setTimeout(r, throttleMs));
+    }
     const toneFetched = await fetchGdeltJson(toneUrl).catch(() => null);
     const rawVol = volJson.timeline?.[0]?.data ?? [];
     const timelineVol: GdeltTimelinePoint[] = rawVol
@@ -444,10 +450,11 @@ export function forecastCorridor30d(params: {
 
   let gdeltZVol: number | null = null;
   let gdeltTone7d: number | null = null;
-  if (visibleHistory.length >= 14) {
+  const gdeltObs = visibleHistory.filter((o) => o.gdeltVolume > 0);
+  if (gdeltObs.length >= 14) {
     const anomaly = computeGdeltBaselineAnomaly(
-      visibleHistory.map((o) => ({ date: o.date, value: o.gdeltVolume })),
-      visibleHistory.map((o) => ({ date: o.date, value: o.gdeltTone }))
+      gdeltObs.map((o) => ({ date: o.date, value: o.gdeltVolume })),
+      gdeltObs.map((o) => ({ date: o.date, value: o.gdeltTone }))
     );
     gdeltZVol = anomaly.zVol;
     gdeltTone7d = anomaly.meanTone7d;
