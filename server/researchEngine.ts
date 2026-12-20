@@ -439,6 +439,16 @@ export function findJurisdiction(idOrQuery: string): JurisdictionSummary {
   };
 }
 
+function normalizeIsoDate(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso?.[1]) return iso[1];
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toISOString().slice(0, 10);
+}
+
 export async function evaluateSingleJurisdiction(params: {
   jurisdictionId: string;
   product: ProductSpec;
@@ -603,18 +613,38 @@ export async function evaluateSingleJurisdiction(params: {
         outcome = "fail";
         reason = `No verified ${inst.requiredStandardCode} certificate attached for this product.`;
       } else if (inst.modelMatchRequired && params.product.modelNumber) {
-        const exactModel = matchingStd.find(
+        const modelMatches = matchingStd.filter(
           (c) =>
             c.modelNumber.toUpperCase() === params.product.modelNumber!.toUpperCase()
         );
-        if (!exactModel) {
+        if (modelMatches.length === 0) {
           outcome = "fail";
           reason = `Attached ${inst.requiredStandardCode} certificate (${matchingStd[0].modelNumber}) does not match product model ${params.product.modelNumber}.`;
         } else {
-          reason = `Verified ${inst.requiredStandardCode} certificate matches model ${exactModel.modelNumber}.`;
+          const validUnexpired = modelMatches.filter((c) => {
+            const expIso = normalizeIsoDate(c.expiryDate);
+            return !expIso || expIso >= asOfDate;
+          });
+          if (validUnexpired.length === 0) {
+            const expiredCert = modelMatches[0];
+            outcome = "fail";
+            reason = `Attached ${inst.requiredStandardCode} certificate (${expiredCert.filename || expiredCert.modelNumber}) expired on ${normalizeIsoDate(expiredCert.expiryDate)} (before evaluation date ${asOfDate}).`;
+          } else {
+            reason = `Verified ${inst.requiredStandardCode} certificate matches model ${validUnexpired[0].modelNumber}.`;
+          }
         }
       } else {
-        reason = `Verified ${inst.requiredStandardCode} certificate attached.`;
+        const validUnexpired = matchingStd.filter((c) => {
+          const expIso = normalizeIsoDate(c.expiryDate);
+          return !expIso || expIso >= asOfDate;
+        });
+        if (validUnexpired.length === 0) {
+          const expiredCert = matchingStd[0];
+          outcome = "fail";
+          reason = `Attached ${inst.requiredStandardCode} certificate (${expiredCert.filename || expiredCert.modelNumber}) expired on ${normalizeIsoDate(expiredCert.expiryDate)} (before evaluation date ${asOfDate}).`;
+        } else {
+          reason = `Verified ${inst.requiredStandardCode} certificate attached.`;
+        }
       }
     } else {
       // Non-certificate disclosure check (e.g., NYC Sept 2024 listing posting)

@@ -1063,11 +1063,25 @@ export interface TariffBridgeDirectoryItem {
 }
 
 function cleanTariffDescription(citation: string, hs6: string): string {
-  const parenMatch = citation.match(/\(([^)]{4,140})\)/);
-  if (parenMatch?.[1]) {
-    const inner = parenMatch[1].trim();
-    if (!/^measure\s+\d+$/i.test(inner)) {
-      return inner.replace(/^Measure\s+\d+\s*[—-]\s*/i, "").trim();
+  const openIdx = citation.indexOf("(");
+  if (openIdx >= 0) {
+    let depth = 0;
+    let closeIdx = -1;
+    for (let i = openIdx; i < citation.length; i += 1) {
+      if (citation[i] === "(") depth += 1;
+      else if (citation[i] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          closeIdx = i;
+          break;
+        }
+      }
+    }
+    if (closeIdx > openIdx + 4) {
+      const inner = citation.slice(openIdx + 1, closeIdx).trim();
+      if (!/^measure\s+\d+$/i.test(inner)) {
+        return inner.replace(/^Measure\s+\d+\s*[—-]\s*/i, "").trim().slice(0, 140);
+      }
     }
   }
   return citation
