@@ -64,6 +64,10 @@ import {
   TariffsView,
   UploadsView,
 } from "./HubSubViews.js";
+import {
+  EvidenceDrawer,
+  type EvidenceDrawerTarget,
+} from "./EvidenceDrawer.js";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -155,10 +159,12 @@ function PillarRow({
   pillar,
   indexNum,
   audienceMode = "friendly",
+  onInspect,
 }: {
   pillar: FivePillarScorecardItem;
   indexNum: number;
   audienceMode?: "friendly" | "technical";
+  onInspect?: (pillar: FivePillarScorecardItem) => void;
 }) {
   const [detail, setDetail] = useState<"closed" | "preview" | "expanded">("closed");
   const expanded = detail === "expanded";
@@ -188,20 +194,26 @@ function PillarRow({
       <HoverCardTrigger
         asChild
         onFocus={(event) => {
-          // A tap opens the inline detail. Only keyboard focus needs a preview.
+          // A tap opens the sources drawer. Only keyboard focus needs a preview.
           if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
         }}
       >
         <button
           type="button"
-          aria-expanded={expanded}
-          onClick={() => setDetail(expanded ? "closed" : "expanded")}
-          className={`flex w-full min-w-0 cursor-pointer flex-col justify-between gap-4 rounded-[10px] border bg-[#FFFFFF] px-5 py-5 text-left transition-colors min-h-[148px] ${
+          onClick={() => {
+            if (onInspect) {
+              setDetail("closed");
+              onInspect(pillar);
+            } else {
+              setDetail(expanded ? "closed" : "expanded");
+            }
+          }}
+          className={`group flex w-full min-w-0 cursor-pointer flex-col justify-between gap-3.5 rounded-[10px] border bg-[#FFFFFF] px-5 py-4 text-left transition-colors min-h-[154px] ${
             isAlert
               ? "border-[#E53935]/40 border-t-[3px] border-t-[#E53935] hover:border-[#E53935]"
               : expanded
               ? "border-[#15368A]"
-              : "border-[#E2E8F0] hover:border-[#15368A]/50"
+              : "border-[#E2E8F0] hover:border-[#15368A]/60"
           }`}
         >
           <span className="flex items-center justify-between gap-2 min-w-0">
@@ -260,7 +272,12 @@ function PillarRow({
             </span>
           )}
 
-          {expanded && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5B677A] group-hover:text-[#15368A] transition-colors">
+            <span>Sources &amp; breakdown</span>
+            <ArrowUpRight size={11} className="shrink-0" />
+          </span>
+
+          {expanded && !onInspect && (
             <span className="border-t border-[#E2E8F0] pt-3 text-xs leading-relaxed text-[#5B677A]">
               <strong className="mb-0.5 block font-semibold text-[#0F172A]">{pillar.label}</strong>
               <span className="block text-[#0F172A]/85 mb-1">{pillar.headline}</span>
@@ -520,6 +537,7 @@ export function AnalyticsWorkspace({
 
   const [deepDiveOverride, setDeepDiveOverride] = useState<boolean | null>(null);
   const showDeepDive = deepDiveOverride ?? audienceMode === "technical";
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceDrawerTarget | null>(null);
 
   const orderedScorecard = useMemo(() => {
     const byKey = new Map(scorecard.map((item) => [item.key, item]));
@@ -563,6 +581,7 @@ export function AnalyticsWorkspace({
         disruptionPct: Math.round(c.disruptionProb30d * 100),
         baselinePct: Math.round(c.baselineRate30d * 100),
         portwatchDelta: c.portwatchTransitDeltaPct,
+        forecast: c,
       }));
   }, [corridorForecasts, hasActiveResearch, scope, routeStops]);
 
@@ -573,6 +592,11 @@ export function AnalyticsWorkspace({
       sourceLabel: string;
       sourceUrl?: string;
       askPrompt: string;
+      statusLabel: string;
+      jurisdictionId?: string;
+      jurisdictionName?: string;
+      dateLabel?: string | null;
+      excerpt: string;
     }> = [];
     const primary = analytics;
     const allowRawFallback = scope === "global" || !hasActiveResearch;
@@ -588,6 +612,10 @@ export function AnalyticsWorkspace({
         sourceLabel: inc.sourceTitle || "Safety Recall",
         sourceUrl: inc.sourceUrl,
         askPrompt: `Explain the safety incident "${inc.title}" in ${inc.jurisdictionName} and how it affects my route.`,
+        statusLabel: "Safety Recall",
+        jurisdictionName: inc.jurisdictionName,
+        dateLabel: inc.date,
+        excerpt: inc.summary || "",
       });
     }
     for (const fut of upcoming.slice(0, 2)) {
@@ -598,6 +626,10 @@ export function AnalyticsWorkspace({
         sourceLabel: fut.sourceTitle || "Legislative Notice",
         sourceUrl: fut.sourceUrl,
         askPrompt: `Explain upcoming notice "${fut.title}" (${fut.jurisdictionName}) in plain English.`,
+        statusLabel: "Pending Proposal",
+        jurisdictionName: fut.jurisdictionName,
+        dateLabel: fut.timeline,
+        excerpt: fut.impact || "",
       });
     }
     for (const rule of rules) {
@@ -608,6 +640,11 @@ export function AnalyticsWorkspace({
         sourceLabel: rule.code || "Official Rule",
         sourceUrl: rule.sourceUrl,
         askPrompt: `Explain ${rule.title} (${rule.code}) in ${rule.jurisdictionName} in plain English.`,
+        statusLabel: "Active Rule",
+        jurisdictionId: rule.jurisdictionId,
+        jurisdictionName: rule.jurisdictionName,
+        dateLabel: rule.effectiveDate,
+        excerpt: `${rule.title}${rule.code ? ` (${rule.code})` : ""} — ${rule.sourceTitle}.`,
       });
     }
     return items.slice(0, 4);
@@ -861,6 +898,7 @@ export function AnalyticsWorkspace({
             hasUploadedDocs={hasUploadedDocs}
             onOpenUploads={() => onSelectHubTab?.("uploads")}
             onAskRule={onAskRule}
+            onInspectEvidence={setEvidenceTarget}
           />
         )}
 
@@ -869,6 +907,7 @@ export function AnalyticsWorkspace({
             supplyChain={supplyChain}
             routeStops={routeStops}
             onAskRule={onAskRule}
+            onInspectEvidence={setEvidenceTarget}
           />
         )}
 
@@ -877,6 +916,7 @@ export function AnalyticsWorkspace({
             analytics={analytics}
             activeProducts={activeProducts}
             onAskRule={onAskRule}
+            onInspectEvidence={setEvidenceTarget}
           />
         )}
 
@@ -884,6 +924,7 @@ export function AnalyticsWorkspace({
           <LogisticsView
             routeStops={routeStops}
             onAskRule={onAskRule}
+            onInspectEvidence={setEvidenceTarget}
           />
         )}
 
@@ -897,7 +938,11 @@ export function AnalyticsWorkspace({
         )}
 
         {activeHubTab === "benchmarks" && (
-          <DataBenchmarksView onAskRule={onAskRule} audienceMode={audienceMode} />
+          <DataBenchmarksView
+            onAskRule={onAskRule}
+            audienceMode={audienceMode}
+            onInspectEvidence={setEvidenceTarget}
+          />
         )}
 
         {activeHubTab === "overview" && !hasActiveResearch && scope === "active" && !selectedDomain && (
@@ -1055,6 +1100,7 @@ export function AnalyticsWorkspace({
                 pillar={pillar}
                 indexNum={idx + 1}
                 audienceMode={audienceMode}
+                onInspect={(p) => setEvidenceTarget({ kind: "pillar", pillar: p })}
               />
             ))}
           </div>
@@ -1092,12 +1138,20 @@ export function AnalyticsWorkspace({
             ) : corridorChartData.length === 0 ? (
               <p className="m-0 text-sm text-[#5B677A]">Corridor forecasts unavailable</p>
             ) : (
-              <div className="relative grid gap-3.5 py-1">
+              <div className="relative grid gap-2 py-1">
                 {corridorChartData.map((c) => (
                   <Tooltip key={c.id}>
                     <TooltipTrigger asChild>
-                      <div className="grid grid-cols-[minmax(112px,136px)_1fr_42px] items-center gap-3 text-[13px] cursor-default">
-                        <span className="truncate font-medium text-[#1E293B]">{c.name}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEvidenceTarget({ kind: "corridor", forecast: c.forecast })
+                        }
+                        className="group w-full rounded-[8px] px-2 py-2 -mx-2 hover:bg-[#F5F7FA] grid grid-cols-[minmax(112px,136px)_1fr_54px] items-center gap-3 text-[13px] text-left cursor-pointer transition-colors"
+                      >
+                        <span className="truncate font-medium text-[#1E293B] group-hover:text-[#15368A]">
+                          {c.name}
+                        </span>
                         <div className="relative h-6 flex items-center">
                           <div
                             aria-hidden="true"
@@ -1115,13 +1169,14 @@ export function AnalyticsWorkspace({
                           />
                         </div>
                         <span
-                          className={`text-right font-semibold tabular-nums ${
+                          className={`inline-flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
                             c.isElevated ? "text-[#E53935]" : "text-[#15368A]"
                           }`}
                         >
-                          {c.disruptionPct}%
+                          <span>{c.disruptionPct}%</span>
+                          <ArrowUpRight size={11} className="opacity-60 group-hover:opacity-100 shrink-0" />
                         </span>
-                      </div>
+                      </button>
                     </TooltipTrigger>
                     <TooltipContent
                       className={`${
@@ -1130,6 +1185,9 @@ export function AnalyticsWorkspace({
                     >
                       <strong>{c.name}</strong>: {c.disruptionPct}% 30-day risk · {c.baselinePct}% historical baseline
                       {c.portwatchDelta != null && ` · ${c.portwatchDelta > 0 ? "+" : ""}${c.portwatchDelta}% ship traffic`}
+                      <span className="block text-[10.5px] text-muted-foreground mt-0.5">
+                        Click for breakdown &amp; official sources
+                      </span>
                     </TooltipContent>
                   </Tooltip>
                 ))}
@@ -1151,13 +1209,29 @@ export function AnalyticsWorkspace({
                 {verifiedFeedAlerts.map((item, idx) => (
                   <div
                     key={item.id}
-                    className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3 min-w-0"
+                    onClick={() =>
+                      setEvidenceTarget({
+                        kind: "ruling",
+                        item: {
+                          title: item.title,
+                          jurisdictionId: item.jurisdictionId,
+                          jurisdictionName: item.jurisdictionName,
+                          statusLabel: item.statusLabel,
+                          dateLabel: item.dateLabel,
+                          excerpt: item.excerpt,
+                          sourceUrl: item.sourceUrl,
+                          sourceLabel: item.sourceLabel,
+                          askPrompt: item.askPrompt,
+                        },
+                      })
+                    }
+                    className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3 min-w-0 cursor-pointer group hover:bg-[#F8FAFC] -mx-2 px-2 rounded-[7px] transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="font-mono-code text-xs text-[#94A3B8] shrink-0">
                         {String(idx + 1).padStart(2, "0")}
                       </span>
-                      <span className="text-[13px] font-medium text-[#0F172A] truncate">
+                      <span className="text-[13px] font-medium text-[#0F172A] group-hover:text-[#15368A] truncate transition-colors">
                         {item.title}
                       </span>
                     </div>
@@ -1167,6 +1241,7 @@ export function AnalyticsWorkspace({
                         href={item.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="shrink-0 whitespace-nowrap rounded-full border border-[#DCE3EE] bg-[#F8FAFC] hover:border-[#15368A] px-3 py-1 text-[11px] font-medium text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1 transition-colors"
                       >
                         <span className="max-w-[130px] truncate">{item.sourceLabel}</span>
@@ -1175,7 +1250,22 @@ export function AnalyticsWorkspace({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => onAskRule(item.askPrompt)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEvidenceTarget({
+                            kind: "ruling",
+                            item: {
+                              title: item.title,
+                              jurisdictionName: item.jurisdictionName,
+                              statusLabel: item.statusLabel,
+                              dateLabel: item.dateLabel,
+                              excerpt: item.excerpt,
+                              sourceUrl: item.sourceUrl,
+                              sourceLabel: item.sourceLabel,
+                              askPrompt: item.askPrompt,
+                            },
+                          });
+                        }}
                         className="shrink-0 whitespace-nowrap rounded-full border border-[#DCE3EE] bg-[#F8FAFC] hover:border-[#15368A] px-3 py-1 text-[11px] font-medium text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <span className="max-w-[130px] truncate">{item.sourceLabel}</span>
@@ -2330,6 +2420,18 @@ export function AnalyticsWorkspace({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <EvidenceDrawer
+        target={evidenceTarget}
+        audienceMode={audienceMode}
+        analytics={analytics}
+        supplyChain={supplyChain}
+        routeStops={routeStops}
+        corridorForecasts={corridorForecasts}
+        onClose={() => setEvidenceTarget(null)}
+        onSelectHubTab={onSelectHubTab}
+        onAskRule={onAskRule}
+      />
     </div>
   );
 

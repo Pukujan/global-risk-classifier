@@ -68,6 +68,7 @@ import {
 import {
   detectNavigationIntent,
   extractDirectivesAndChoices,
+  resolveAssistantAnswerText,
   streamWithTanStackAI,
   type A2UIChoiceCard,
   type HubTabId,
@@ -1812,11 +1813,12 @@ app.post("/api/chat/ask", async (req, res) => {
     /\b(e-?bike|battery|batteries|charger|chip|semiconductor|ul\s*2849|ul\s*2271|ccc|un\s*38\.3)\b/i.test(
       question
     );
-  const answer =
-    rawAnswer ||
-    (isReviewedCoreQuestion
+  const answer = resolveAssistantAnswerText(
+    parsedMeta,
+    isReviewedCoreQuestion
       ? baseline.prose
-      : "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model just now to answer your question in depth. Try sending your question again in a moment, or check that your Octo Vault working passes are active.");
+      : "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model just now to answer your question in depth. Try sending your question again in a moment, or check that your Octo Vault working passes are active."
+  );
   const modelUsed = llmRes.modelUsed;
   const provider = llmRes.provider;
 
@@ -2233,9 +2235,10 @@ app.post("/api/chat/stream", async (req, res) => {
     finalStopsInferred = true;
   }
 
-  const answer =
-    parsedDirectives.cleanText ||
-    "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model right now. Try sending your question again in a moment.";
+  const answer = resolveAssistantAnswerText(
+    parsedDirectives,
+    "### Live research model is momentarily unreachable\n\nI couldn't reach the live research model right now. Try sending your question again in a moment."
+  );
 
   const finalBaseline =
     finalStopsInferred !== stopsInferred || finalProductsInferred !== productsInferred

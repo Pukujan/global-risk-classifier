@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -38,6 +39,15 @@ import type {
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { ProductSpec, RouteStop } from "../../../server/types.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
+import {
+  filterCorridorsForRoute,
+  formatCorridorName,
+} from "../../lib/analyticsPivot.js";
+import {
+  FEED_PORTAL_MAP,
+  SANCTIONS_REGISTRY_PORTALS,
+} from "../../lib/sourceCatalog.js";
+import type { EvidenceDrawerTarget } from "./EvidenceDrawer.js";
 import { Badge } from "@/components/ui/badge";
 import {
   ChartContainer,
@@ -191,12 +201,14 @@ export function SuppliersView({
   hasUploadedDocs,
   onOpenUploads,
   onAskRule,
+  onInspectEvidence,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   routeStops: RouteStop[];
   hasUploadedDocs: boolean;
   onOpenUploads: () => void;
   onAskRule: (q: string) => void;
+  onInspectEvidence?: (target: EvidenceDrawerTarget) => void;
 }) {
   const [queryName, setQueryName] = useState("");
   const [submittedName, setSubmittedName] = useState("");
@@ -350,6 +362,26 @@ export function SuppliersView({
             ))}
           </div>
         )}
+
+        <div className="mt-4 pt-3.5 border-t border-[#DCE3EE] grid gap-2">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#5B677A]">
+            Official Screening Registries
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {SANCTIONS_REGISTRY_PORTALS.map((portal) => (
+              <a
+                key={portal.url}
+                href={portal.url}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-full border border-[#DCE3EE] bg-[#F8FAFC] hover:border-[#15368A] hover:text-[#15368A] px-2.5 py-1 text-[11px] font-medium text-[#0F172A] inline-flex items-center gap-1 transition-colors"
+              >
+                <span>{portal.label}</span>
+                <ExternalLink size={10} className="text-[#5B677A] shrink-0" />
+              </a>
+            ))}
+          </div>
+        </div>
       </section>
 
       {/* Active Product Part Suppliers & Private Contractor Gaps */}
@@ -394,6 +426,22 @@ export function SuppliersView({
                   >
                     {hasUploadedDocs ? "BOM Linked" : "Vendor Unverified"}
                   </span>
+                  {onInspectEvidence && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onInspectEvidence({
+                          kind: "supplier_part",
+                          part: comp,
+                          hasUploadedDocs,
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Sources</span>
+                      <ArrowUpRight size={11} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -423,10 +471,12 @@ export function TariffsView({
   supplyChain,
   routeStops,
   onAskRule,
+  onInspectEvidence,
 }: {
   supplyChain: SupplyChainAnalysis | null;
   routeStops: RouteStop[];
   onAskRule: (q: string) => void;
+  onInspectEvidence?: (target: EvidenceDrawerTarget) => void;
 }) {
   const defaultOrigin =
     routeStops.find((s) => s.role === "origin")?.id ??
@@ -515,6 +565,7 @@ export function TariffsView({
                   <th className="py-2 pr-3 font-semibold">Base MFN</th>
                   <th className="py-2 pr-3 font-semibold">Surcharges</th>
                   <th className="py-2 pr-3 font-semibold">Stacked Total</th>
+                  <th className="py-2 font-semibold text-right">Sources</th>
                 </tr>
               </thead>
               <tbody>
@@ -523,7 +574,13 @@ export function TariffsView({
                     t.breakdown.find((b) => b.dutyLayer === "MFN_BASE")?.ratePct ?? 0;
                   const extraPct = Math.max(0, Math.round((t.stackedNonFtaPct - mfnPct) * 10) / 10);
                   return (
-                    <tr key={`${t.hs6Code}-${t.originId}-${t.destinationId}`} className="border-b border-[#DCE3EE]/70">
+                    <tr
+                      key={`${t.hs6Code}-${t.originId}-${t.destinationId}`}
+                      onClick={() => onInspectEvidence?.({ kind: "tariff", tariff: t })}
+                      className={`border-b border-[#DCE3EE]/70 transition-colors ${
+                        onInspectEvidence ? "hover:bg-[#F5F7FA] cursor-pointer" : ""
+                      }`}
+                    >
                       <td className="py-2.5 pr-3 font-mono-code font-semibold text-[#15368A]">{t.hs6Code}</td>
                       <td className="py-2.5 pr-3 font-mono-code">
                         {t.originId.toUpperCase()} → {t.destinationId.toUpperCase()}
@@ -534,6 +591,19 @@ export function TariffsView({
                       </td>
                       <td className="py-2.5 pr-3 font-mono-code font-bold text-[#0F172A]">
                         {t.stackedNonFtaPct}%
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectEvidence?.({ kind: "tariff", tariff: t });
+                          }}
+                          className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <span>Sources</span>
+                          <ArrowUpRight size={11} />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -598,18 +668,30 @@ export function TariffsView({
                         : "Neutral"}
                     </td>
                     <td className="py-2.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAskRule(
-                            `Compare exact stacked customs duties for "${p.component}" shipping from ${p.primaryOriginName} vs. ${p.alternateOriginName}.`
-                          )
-                        }
-                        className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>Explain in Chat</span>
-                        <ArrowUpRight size={12} />
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {onInspectEvidence && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectEvidence({ kind: "part_tariff", part: p })}
+                            className="text-[11px] font-semibold text-[#0F172A] hover:text-[#15368A] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>Sources</span>
+                            <ArrowUpRight size={11} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskRule(
+                              `Compare exact stacked customs duties for "${p.component}" shipping from ${p.primaryOriginName} vs. ${p.alternateOriginName}.`
+                            )
+                          }
+                          className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>Explain in Chat</span>
+                          <ArrowUpRight size={12} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -626,10 +708,12 @@ export function RulingsView({
   analytics,
   activeProducts,
   onAskRule,
+  onInspectEvidence,
 }: {
   analytics: ComplianceAnalyticsData | null;
   activeProducts: ProductSpec[];
   onAskRule: (q: string) => void;
+  onInspectEvidence?: (target: EvidenceDrawerTarget) => void;
 }) {
   const defaultQuery = activeProducts.map((p) => p.name).slice(0, 2).join(" ") || "";
   const [searchQ, setSearchQ] = useState(defaultQuery);
@@ -702,7 +786,26 @@ export function RulingsView({
             docs.map((doc) => (
               <div
                 key={doc.docId}
-                className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/65 p-3 flex flex-wrap items-start justify-between gap-2"
+                onClick={() =>
+                  onInspectEvidence?.({
+                    kind: "ruling",
+                    item: {
+                      title: doc.title,
+                      jurisdictionId: doc.jurisdictionId,
+                      jurisdictionName: doc.jurisdictionId.toUpperCase(),
+                      statusLabel: "Active Rule",
+                      dateLabel: doc.effectiveDate,
+                      excerpt: doc.excerpt,
+                      sourceUrl: doc.sourceUrl,
+                      sourceLabel: `Official ${doc.jurisdictionId.toUpperCase()} record`,
+                      domain: doc.scoreDomain,
+                      askPrompt: `Explain how "${doc.title}" (${doc.jurisdictionId.toUpperCase()}) applies to my product.`,
+                    },
+                  })
+                }
+                className={`rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/65 p-3 flex flex-wrap items-start justify-between gap-2 transition-colors ${
+                  onInspectEvidence ? "hover:border-[#15368A]/60 cursor-pointer" : ""
+                }`}
               >
                 <div className="grid gap-1 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -717,16 +820,31 @@ export function RulingsView({
                   <div className="text-xs font-semibold text-[#0F172A]">{doc.title}</div>
                   <p className="m-0 text-xs text-[#475569] line-clamp-2">{doc.excerpt}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAskRule(`Explain how "${doc.title}" (${doc.jurisdictionId.toUpperCase()}) applies to my product.`)
-                  }
-                  className="px-2.5 py-1.5 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#15368A] inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <span>Explain</span>
-                  <ArrowUpRight size={12} />
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {doc.sourceUrl && /^https?:\/\//i.test(doc.sourceUrl) && (
+                    <a
+                      href={doc.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="px-2.5 py-1.5 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#0F172A] hover:text-[#15368A] inline-flex items-center gap-1"
+                    >
+                      <span>Official source</span>
+                      <ExternalLink size={11} />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAskRule(`Explain how "${doc.title}" (${doc.jurisdictionId.toUpperCase()}) applies to my product.`);
+                    }}
+                    className="px-2.5 py-1.5 rounded-[6px] border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] text-[11px] font-semibold text-[#15368A] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <span>Explain</span>
+                    <ArrowUpRight size={12} />
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -737,9 +855,44 @@ export function RulingsView({
               Matching Pending Proposals (Planning Only)
             </div>
             {pendingSearch.slice(0, 4).map((p) => (
-              <div key={p.docId} className="rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] px-3 py-2 text-xs text-[#0F172A] flex items-center justify-between gap-2">
-                <span className="truncate">{p.jurisdictionId.toUpperCase()} · {p.title}</span>
-                <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309] shrink-0">Pending</Badge>
+              <div
+                key={p.docId}
+                onClick={() =>
+                  onInspectEvidence?.({
+                    kind: "ruling",
+                    item: {
+                      title: p.title,
+                      jurisdictionId: p.jurisdictionId,
+                      jurisdictionName: p.jurisdictionId.toUpperCase(),
+                      statusLabel: "Pending Proposal",
+                      dateLabel: p.introducedDate,
+                      excerpt: p.excerpt,
+                      sourceUrl: p.sourceUrl,
+                      sourceLabel: `Official ${p.jurisdictionId.toUpperCase()} proposal`,
+                      domain: p.scoreDomain,
+                    },
+                  })
+                }
+                className={`rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] px-3 py-2 text-xs text-[#0F172A] flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                  onInspectEvidence ? "hover:border-[#15368A]/60 cursor-pointer" : ""
+                }`}
+              >
+                <span className="truncate flex-1 min-w-0">{p.jurisdictionId.toUpperCase()} · {p.title}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {p.sourceUrl && /^https?:\/\//i.test(p.sourceUrl) && (
+                    <a
+                      href={p.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <span>Source</span>
+                      <ExternalLink size={10} />
+                    </a>
+                  )}
+                  <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309] shrink-0">Pending</Badge>
+                </div>
               </div>
             ))}
           </div>
@@ -755,17 +908,47 @@ export function RulingsView({
             {upcoming.slice(0, 8).map((u) => (
               <div
                 key={`${u.id}-${u.title}`}
-                className="rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                onClick={() =>
+                  onInspectEvidence?.({
+                    kind: "ruling",
+                    item: {
+                      title: u.title,
+                      jurisdictionName: u.jurisdictionName,
+                      statusLabel: "Planning Only",
+                      dateLabel: u.timeline,
+                      excerpt: u.impact || "",
+                      sourceUrl: u.sourceUrl,
+                      sourceLabel: u.sourceTitle || "Official notice",
+                    },
+                  })
+                }
+                className={`rounded-[8px] border border-[#DCE3EE] bg-[#F5F7FA]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
+                  onInspectEvidence ? "hover:border-[#15368A]/60 cursor-pointer" : ""
+                }`}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-[#0F172A]">{u.title}</div>
                   <div className="text-[11px] text-[#5B677A]">
                     {u.jurisdictionName} · {u.timeline}
                   </div>
                 </div>
-                <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309]">
-                  Planning Only
-                </Badge>
+                <div className="flex items-center gap-2 shrink-0">
+                  {u.sourceUrl && /^https?:\/\//i.test(u.sourceUrl) && (
+                    <a
+                      href={u.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <span>Source</span>
+                      <ExternalLink size={10} />
+                    </a>
+                  )}
+                  <Badge className="border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309]">
+                    Planning Only
+                  </Badge>
+                </div>
               </div>
             ))}
           </div>
@@ -785,9 +968,11 @@ const LOGISTICS_CHART_CFG = {
 export function LogisticsView({
   routeStops,
   onAskRule,
+  onInspectEvidence,
 }: {
   routeStops: RouteStop[];
   onAskRule: (q: string) => void;
+  onInspectEvidence?: (target: EvidenceDrawerTarget) => void;
 }) {
   const forecastsQuery = useQuery<ApiEnvelope<{ forecasts: CorridorDisruptionForecast[] }>>({
     queryKey: ["v1-corridors-forecasts-hub"],
@@ -798,21 +983,38 @@ export function LogisticsView({
   });
 
   const forecasts = forecastsQuery.data?.data?.forecasts ?? [];
-  const chartRows = forecasts.map((f) => ({
+  const activeRouteIds = new Set(
+    routeStops.length > 0
+      ? filterCorridorsForRoute(forecasts, routeStops).map((c) => c.corridorId)
+      : []
+  );
+  const orderedForecasts = [...forecasts].sort((a, b) => {
+    const aActive = activeRouteIds.has(a.corridorId) ? 1 : 0;
+    const bActive = activeRouteIds.has(b.corridorId) ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+    return b.disruptionProb30d - a.disruptionProb30d;
+  });
+  const chartRows = orderedForecasts.map((f) => ({
     corridorId: f.corridorId,
-    label: f.corridorId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    label: formatCorridorName(f.corridorId),
     probabilityPct: Math.round(f.disruptionProb30d * 100),
     baseRatePct: Math.round(f.baselineRate30d * 100),
     isElevated: f.disruptionProb30d >= 0.4,
+    forecast: f,
   }));
 
   return (
     <div id="hub-corridors" className="grid gap-5">
       <section className={CARD_CLS}>
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
-            Maritime Chokepoints &amp; 30-Day Disruption Forecasts
-          </h2>
+          <div className="grid gap-0.5">
+            <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+              Maritime Chokepoints &amp; 30-Day Disruption Forecasts
+            </h2>
+            <p className="m-0 text-xs text-[#5B677A]">
+              Click any bar or corridor card to inspect the forecast breakdown, ship-traffic signals, and official maritime sources.
+            </p>
+          </div>
           <Ship size={18} className="text-[#15368A]" />
         </div>
 
@@ -824,7 +1026,18 @@ export function LogisticsView({
                 <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fill: "#5B677A", fontSize: 11 }} />
                 <YAxis type="category" dataKey="label" width={132} tick={{ fill: "#0F172A", fontSize: 11 }} />
                 <ChartTooltip content={<ChartTooltipContent />} />
-                <Bar dataKey="probabilityPct" name="30-Day Disruption Risk %" radius={[0, 5, 5, 0]}>
+                <Bar
+                  dataKey="probabilityPct"
+                  name="30-Day Disruption Risk %"
+                  radius={[0, 5, 5, 0]}
+                  className={onInspectEvidence ? "cursor-pointer" : undefined}
+                  onClick={(barData) => {
+                    const f = (barData as { forecast?: CorridorDisruptionForecast })?.forecast;
+                    if (f && onInspectEvidence) {
+                      onInspectEvidence({ kind: "corridor", forecast: f });
+                    }
+                  }}
+                >
                   {chartRows.map((row) => (
                     <Cell key={row.corridorId} fill={row.isElevated ? "#E64528" : "#15368A"} />
                   ))}
@@ -835,20 +1048,33 @@ export function LogisticsView({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {forecasts.map((f) => {
+          {orderedForecasts.map((f) => {
             const pct = Math.round(f.disruptionProb30d * 100);
             const elevated = pct >= 40;
+            const onActiveRoute = activeRouteIds.has(f.corridorId);
             return (
               <div
                 key={f.corridorId}
-                className={`rounded-xl border p-3.5 grid gap-1.5 ${
-                  elevated ? "border-[#E64528]/40 bg-[#FEF2F2]/40" : "border-[#DCE3EE] bg-[#F5F7FA]/65"
-                }`}
+                onClick={() => onInspectEvidence?.({ kind: "corridor", forecast: f })}
+                className={`rounded-xl border p-3.5 grid gap-1.5 transition-colors ${
+                  elevated
+                    ? "border-[#E64528]/40 bg-[#FEF2F2]/40 hover:border-[#E64528]"
+                    : onActiveRoute
+                    ? "border-[#15368A]/45 bg-[#EEF2F7]/55 hover:border-[#15368A]"
+                    : "border-[#DCE3EE] bg-[#F5F7FA]/65 hover:border-[#15368A]/60"
+                } ${onInspectEvidence ? "cursor-pointer" : ""}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#0F172A]">
-                    {f.corridorId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-semibold text-[#0F172A]">
+                      {formatCorridorName(f.corridorId)}
+                    </span>
+                    {onActiveRoute && (
+                      <span className="rounded-full border border-[#15368A]/30 bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#15368A]">
+                        On your route
+                      </span>
+                    )}
+                  </div>
                   <span
                     className={`font-mono-code text-sm font-bold ${
                       elevated ? "text-[#E64528]" : "text-[#15368A]"
@@ -865,17 +1091,26 @@ export function LogisticsView({
                   · GDELT 90d Z:{" "}
                   {f.gdeltZVol === null ? "Insufficient history" : f.gdeltZVol.toFixed(2)}
                 </div>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[10px] font-mono-code text-[#5B677A]">
-                    {routeStops.length ? `Active route: ${routeStops.map((s) => s.id.toUpperCase()).join(" → ")}` : "Global maritime corridor"}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onInspectEvidence?.({ kind: "corridor", forecast: f });
+                    }}
+                    className="text-[11px] font-semibold text-[#0F172A] hover:text-[#15368A] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <span>View sources &amp; breakdown</span>
+                    <ArrowUpRight size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
                       onAskRule(
-                        `Analyze shipping delay & insurance exposure on ${f.corridorId.replace(/_/g, " ")} (${pct}% 30-day risk) and propose safer rerouting.`
-                      )
-                    }
+                        `Analyze shipping delay & insurance exposure on ${formatCorridorName(f.corridorId)} (${pct}% 30-day risk) and propose safer rerouting.`
+                      );
+                    }}
                     className="text-[11px] font-semibold text-[#15368A] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
                     <span>Reroute options</span>
@@ -1120,9 +1355,11 @@ const forecastCompConfig = {
 export function DataBenchmarksView({
   onAskRule,
   audienceMode = "technical",
+  onInspectEvidence,
 }: {
   onAskRule?: (question: string) => void;
   audienceMode?: "friendly" | "technical";
+  onInspectEvidence?: (target: EvidenceDrawerTarget) => void;
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showRawBenchmark, setShowRawBenchmark] = useState(false);
@@ -1442,14 +1679,41 @@ export function DataBenchmarksView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {manifests.map((m) => {
             const meta = CLARITY_STATUS[m.completenessStatus] ?? CLARITY_STATUS.unverified;
+            const feedLabel = FEED_LABELS[m.dataset] ?? m.dataset;
+            const hasPortal = Boolean(FEED_PORTAL_MAP[m.dataset]);
+            const statusTone =
+              m.completenessStatus === "verified_full"
+                ? "verified"
+                : m.completenessStatus === "partial_sample"
+                ? "partial"
+                : m.completenessStatus === "stale"
+                ? "stale"
+                : "pending";
             return (
-              <div
+              <button
                 key={m.dataset}
-                className="rounded-lg border border-[#DCE3EE] bg-[#F5F7FA]/85 px-3 py-2.5 flex items-center justify-between gap-2"
+                type="button"
+                onClick={() =>
+                  onInspectEvidence?.({
+                    kind: "feed",
+                    feed: {
+                      dataset: m.dataset,
+                      label: feedLabel,
+                      rowCount: m.rowCount,
+                      syncedAt: m.syncedAt,
+                      statusLabel: meta.label,
+                      statusTone,
+                    },
+                  })
+                }
+                className="text-left rounded-lg border border-[#DCE3EE] bg-[#F5F7FA]/85 hover:border-[#15368A] hover:bg-[#FFFFFF] px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#0F172A] truncate">
-                    {FEED_LABELS[m.dataset] ?? m.dataset}
+                  <div className="flex items-center gap-1 text-xs font-semibold text-[#0F172A]">
+                    <span className="truncate">{feedLabel}</span>
+                    {hasPortal && (
+                      <ArrowUpRight size={11} className="shrink-0 text-[#5B677A]" />
+                    )}
                   </div>
                   <div className="text-[11px] font-mono-code text-[#5B677A]">
                     {m.rowCount.toLocaleString()} rows · {m.syncedAt.slice(0, 10)}
@@ -1458,7 +1722,7 @@ export function DataBenchmarksView({
                 <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${meta.cls}`}>
                   {meta.label}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>

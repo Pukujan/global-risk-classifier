@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { registerTarget } from "../../hands/targets.js";
-import { MapPin, MessageSquare, Network, RotateCcw, Pause, Play, ChevronRight, SlidersHorizontal } from "lucide-react";
+import { MapPin, MessageSquare, Network, RotateCcw, Pause, Play, ChevronRight, ExternalLink, SlidersHorizontal } from "lucide-react";
+import { getJurisdictionPortals } from "../../lib/sourceCatalog.js";
 import type { JurisdictionSummary, RouteStop, RouteStopRole } from "../../../server/types.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
@@ -1321,6 +1322,32 @@ export function GraphWorkspace({
             )}
 
             <Disclosure label="Supply note">{activeNode.note}</Disclosure>
+
+            {activeNode.originId && (() => {
+              const portals = getJurisdictionPortals([activeNode.originId], 3);
+              if (portals.length === 0) return null;
+              return (
+                <div className="grid gap-1.5">
+                  <span className="text-[11px] font-medium text-[#94A3B8]">
+                    Official portals
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {portals.map((portal) => (
+                      <a
+                        key={portal.url}
+                        href={portal.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-[6px] border border-[#1E2936] bg-[#0E141C] px-2 py-1 text-[11px] font-medium text-[#CBD5E1] hover:border-[#78D5E3]/55 hover:text-[#78D5E3] transition-colors"
+                      >
+                        <span className="truncate max-w-[180px]">{portal.label}</span>
+                        <ExternalLink size={10} className="shrink-0" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <button
               type="button"
