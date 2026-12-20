@@ -8,13 +8,14 @@ services:
       context: ..
       dockerfile: Dockerfile
     restart: unless-stopped
-    mem_limit: 1024m
+    mem_limit: 1536m
     env_file:
       - path: /home/ubuntu/apps/grc.env
         required: true
     environment:
       PORT: "8080"
       NODE_ENV: "production"
+      NODE_OPTIONS: "--max-old-space-size=1024"
     ports:
       - 127.0.0.1:18101:8080
     networks: [default]

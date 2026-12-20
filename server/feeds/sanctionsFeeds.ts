@@ -710,22 +710,32 @@ export async function syncAllSanctionsFeeds(options?: {
   entities: SilverSanctionedEntity[];
   manifests: DatasetManifest[];
 }> {
-  const settled = await Promise.allSettled([
-    fetchTradeGovCslBulk(options),
-    fetchEuFsfBulk(options),
-    fetchUkFcdoBulk(options),
-    fetchDhsUflpaList(options),
-  ]);
+  const fetchers: Array<{
+    name: string;
+    run: () => Promise<SanctionsFeedSyncResult>;
+  }> = [
+    { name: "trade_gov_csl", run: () => fetchTradeGovCslBulk(options) },
+    { name: "eu_fsf", run: () => fetchEuFsfBulk(options) },
+    { name: "uk_fcdo", run: () => fetchUkFcdoBulk(options) },
+    { name: "dhs_uflpa", run: () => fetchDhsUflpaList(options) },
+  ];
 
   const results: SanctionsFeedSyncResult[] = [];
   const entities: SilverSanctionedEntity[] = [];
   const manifests: DatasetManifest[] = [];
 
-  for (const item of settled) {
-    if (item.status !== "fulfilled") continue;
-    results.push(item.value);
-    entities.push(...item.value.entities);
-    if (item.value.manifest) manifests.push(item.value.manifest);
+  for (const fetcher of fetchers) {
+    try {
+      const value = await fetcher.run();
+      results.push(value);
+      entities.push(...value.entities);
+      if (value.manifest) manifests.push(value.manifest);
+    } catch (err) {
+      console.warn(
+        `Sanctions feed ${fetcher.name} failed:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
   return { results, entities, manifests };
 }
