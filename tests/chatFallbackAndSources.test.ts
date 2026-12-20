@@ -25,6 +25,8 @@ const ALL_FEED_IDS = [
   "grc-tariffs-usitc",
   "grc-tariffs-us-ch99-overlays",
   "grc-tariffs-uk-v2",
+  "grc-tariffs-eu-taric",
+  "grc-tariffs-in-cbic",
   "grc-corridors-advisories",
   "grc-corridors-gdelt-90d",
   "grc-corridors-portwatch-nc",

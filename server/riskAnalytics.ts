@@ -27,6 +27,8 @@ const specSlugs: Record<Dataset, string> = {
   "grc-tariffs-usitc": "grc-tariffs-usitc-counts",
   "grc-tariffs-us-ch99-overlays": "grc-tariffs-us-ch99-counts",
   "grc-tariffs-uk-v2": "grc-tariffs-uk-v2-counts",
+  "grc-tariffs-eu-taric": "grc-tariffs-eu-taric-counts",
+  "grc-tariffs-in-cbic": "grc-tariffs-in-cbic-counts",
   "grc-corridors-advisories": "grc-corridors-advisories-counts",
   "grc-corridors-gdelt-90d": "grc-corridors-gdelt-counts",
   "grc-corridors-portwatch-nc": "grc-corridors-portwatch-counts",

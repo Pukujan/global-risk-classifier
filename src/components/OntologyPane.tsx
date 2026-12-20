@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Bar,
   BarChart,
@@ -13,13 +13,17 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cpu,
+  ExternalLink,
   FileArchive,
   Globe2,
   Layers,
   Network,
   RefreshCw,
   Scale,
+  Search,
   Sparkles,
   X,
 } from "lucide-react";
@@ -27,6 +31,54 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ReviewQueueItem } from "../../server/types.js";
+
+export interface PlaceTreeStatuteSummary {
+  id: string;
+  title: string;
+  kind: string;
+  sourceUrl: string;
+  publisher: string;
+  effectiveDate: string | null;
+}
+
+export interface PlaceTreeNode {
+  id: string;
+  code: string;
+  name: string;
+  level: string;
+  region: string;
+  parentId: string | null;
+  statuteCount: number;
+  inheritedStatuteCount: number;
+  tariffSchedule: string | null;
+  statutes: PlaceTreeStatuteSummary[];
+  children: PlaceTreeNode[];
+}
+
+interface Hs6BridgeResponse {
+  totalMatchingHs6: number;
+  byDestination: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
+  items: Array<{
+    hs6Code: string;
+    description: string;
+    destinations: Array<{
+      destinationId: string;
+      minRatePct: number;
+      maxRatePct: number;
+      hasFta: boolean;
+      ftaPrograms: string[];
+      sampleCitation: string;
+      sampleUrl: string;
+      layers: Array<{
+        originId: string;
+        dutyLayer: string;
+        ratePct: number;
+        ftaProgram: string | null;
+        citation: string;
+      }>;
+    }>;
+  }>;
+}
 
 export interface OntologyData {
   schema: {
@@ -55,6 +107,8 @@ export interface OntologyData {
     }>;
     bridgedHs6Count?: number;
     activeTariffLanesCount?: number;
+    tariffByDestination?: Array<{ destinationId: string; hs6Count: number; laneCount: number }>;
+    placeTree?: PlaceTreeNode[];
   };
   graphStats: {
     provisioned: boolean;
@@ -204,6 +258,69 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
     null
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string>("LegalInstrument");
+  const [explorerTab, setExplorerTab] = useState<"tree" | "hs6">("tree");
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string>("nyc");
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({
+    us: true,
+    nys: true,
+    eu: true,
+    uk: false,
+    ca_country: false,
+  });
+  const [hsQuery, setHsQuery] = useState<string>("");
+  const [hsDest, setHsDest] = useState<string>("all");
+  const [expandedHs6, setExpandedHs6] = useState<string | null>(null);
+
+  const hs6Query = useQuery<Hs6BridgeResponse>({
+    queryKey: ["ontology-hs6-bridges", hsQuery.trim(), hsDest],
+    enabled: Boolean(data) && explorerTab === "hs6",
+    queryFn: async () => {
+      const sp = new URLSearchParams();
+      if (hsQuery.trim()) sp.set("q", hsQuery.trim());
+      if (hsDest !== "all") sp.set("dest", hsDest);
+      sp.set("limit", "24");
+      const res = await fetch(`/api/ontology/hs6-bridges?${sp.toString()}`);
+      if (!res.ok) throw new Error(`HS6 directory failed (${res.status})`);
+      return (await res.json()) as Hs6BridgeResponse;
+    },
+    staleTime: 30_000,
+  });
+
+  const placeIndex = useMemo(() => {
+    const map = new Map<string, PlaceTreeNode>();
+    const walk = (nodes: PlaceTreeNode[]) => {
+      for (const n of nodes) {
+        map.set(n.id.toLowerCase(), n);
+        if (n.children.length > 0) walk(n.children);
+      }
+    };
+    walk(data?.modularSummary?.placeTree ?? []);
+    return map;
+  }, [data?.modularSummary?.placeTree]);
+
+  const selectedPlaceNode = useMemo(() => {
+    return (
+      placeIndex.get(selectedPlaceId.toLowerCase()) ??
+      data?.modularSummary?.placeTree?.[0] ??
+      null
+    );
+  }, [placeIndex, selectedPlaceId, data?.modularSummary?.placeTree]);
+
+  const selectedPlaceChain = useMemo(() => {
+    const chain: PlaceTreeNode[] = [];
+    let cur = selectedPlaceNode;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id.toLowerCase())) {
+      chain.push(cur);
+      seen.add(cur.id.toLowerCase());
+      cur = cur.parentId ? placeIndex.get(cur.parentId.toLowerCase()) ?? null : null;
+    }
+    return chain;
+  }, [selectedPlaceNode, placeIndex]);
+
+  const toggleParent = (id: string) => {
+    setExpandedParents((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const prefetchMutation = useMutation({
     mutationFn: async () => {
@@ -733,29 +850,382 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
               )}
             </div>
             {(data.modularSummary.jurisdictionHierarchy?.length ||
+              data.modularSummary.placeTree?.length ||
               (data.modularSummary.bridgedHs6Count ?? 0) > 0) && (
-              <div className="md:col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/75 p-3 grid gap-2">
+              <div className="md:col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/75 p-3.5 grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
                     <Network className="h-3.5 w-3.5 text-amber-400" />
-                    <span>Place-Tree Inheritance &amp; Customs Bridges</span>
+                    <span>Interactive Place Tree &amp; Customs Code Bridges</span>
                   </div>
-                  {(data.modularSummary.bridgedHs6Count ?? 0) > 0 && (
-                    <Badge variant="success">
-                      {data.modularSummary.bridgedHs6Count!.toLocaleString()} HS6 customs codes bridged
-                    </Badge>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setExplorerTab("tree")}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                        explorerTab === "tree"
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                          : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                      }`}
+                    >
+                      Place Tree
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExplorerTab("hs6")}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                        explorerTab === "hs6"
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                          : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                      }`}
+                    >
+                      Customs Codes{" "}
+                      {(data.modularSummary.bridgedHs6Count ?? 0) > 0
+                        ? `(${data.modularSummary.bridgedHs6Count!.toLocaleString()})`
+                        : ""}
+                    </button>
+                  </div>
                 </div>
-                {data.modularSummary.jurisdictionHierarchy &&
-                  data.modularSummary.jurisdictionHierarchy.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {data.modularSummary.jurisdictionHierarchy.map((ladder) => (
-                        <Badge key={ladder.parentId} variant="outline">
-                          {ladder.parentId.toUpperCase()} ← {ladder.children.join(", ")}
-                        </Badge>
-                      ))}
+
+                {explorerTab === "tree" ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                    <div className="lg:col-span-5 rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-2 grid gap-1 max-h-[340px] overflow-y-auto content-start">
+                      {(data.modularSummary.placeTree ?? []).map((root) => {
+                        const renderNode = (node: PlaceTreeNode, depth: number) => {
+                          const hasKids = node.children.length > 0;
+                          const isExpanded = Boolean(expandedParents[node.id.toLowerCase()]);
+                          const isActive = selectedPlaceNode?.id === node.id;
+                          const totalLaws = node.statuteCount + node.inheritedStatuteCount;
+                          return (
+                            <div key={node.id} className="grid gap-0.5">
+                              <div
+                                className="flex items-center gap-1"
+                                style={{ paddingLeft: `${depth * 14}px` }}
+                              >
+                                {hasKids ? (
+                                  <button
+                                    type="button"
+                                    aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+                                    onClick={() => toggleParent(node.id.toLowerCase())}
+                                    className="p-0.5 rounded text-zinc-500 hover:text-zinc-200"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="w-4 shrink-0" />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPlaceId(node.id)}
+                                  className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2 py-1 rounded-md border text-left transition-colors ${
+                                    isActive
+                                      ? "bg-emerald-500/15 text-emerald-200 border-emerald-500/40"
+                                      : "bg-transparent text-zinc-300 border-transparent hover:bg-zinc-800/70"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[10px] font-bold tracking-wide text-zinc-400 shrink-0">
+                                      {node.code}
+                                    </span>
+                                    <span className="truncate text-[11.5px]">
+                                      {node.name.split(",")[0]}
+                                    </span>
+                                  </span>
+                                  <span className="flex items-center gap-1 shrink-0">
+                                    {node.tariffSchedule && (
+                                      <span
+                                        title={node.tariffSchedule}
+                                        className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                                      />
+                                    )}
+                                    <span className="text-[10px] text-zinc-400">
+                                      {totalLaws}
+                                    </span>
+                                  </span>
+                                </button>
+                              </div>
+                              {hasKids && isExpanded && (
+                                <div className="grid gap-0.5">
+                                  {node.children.map((child) => renderNode(child, depth + 1))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        };
+                        return renderNode(root, 0);
+                      })}
                     </div>
-                  )}
+
+                    <div className="lg:col-span-7 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3 grid gap-2.5 content-start max-h-[340px] overflow-y-auto">
+                      {selectedPlaceNode ? (
+                        <>
+                          <div className="grid gap-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Badge variant="secondary">{selectedPlaceNode.code}</Badge>
+                                <strong className="text-sm text-zinc-100">
+                                  {selectedPlaceNode.name}
+                                </strong>
+                              </div>
+                              {selectedPlaceNode.tariffSchedule ? (
+                                <Badge variant="warning">
+                                  {selectedPlaceNode.tariffSchedule}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline">
+                                  No bulk tariff schedule yet
+                                </Badge>
+                              )}
+                            </div>
+
+                            {selectedPlaceChain.length > 1 && (
+                              <div className="flex flex-wrap items-center gap-1 text-[11px] text-zinc-400">
+                                <span>Inherits:</span>
+                                {selectedPlaceChain.map((c, idx) => (
+                                  <span key={c.id} className="inline-flex items-center gap-1">
+                                    {idx > 0 && <ArrowRight className="h-3 w-3 text-zinc-600" />}
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedPlaceId(c.id)}
+                                      className={`hover:underline ${
+                                        idx === 0 ? "text-emerald-300 font-medium" : "text-zinc-300"
+                                      }`}
+                                    >
+                                      {c.name.split(",")[0]}
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid gap-2">
+                            {selectedPlaceChain.map((node, chainIdx) =>
+                              node.statutes.length > 0 ? (
+                                <div key={node.id} className="grid gap-1.5">
+                                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                                    {chainIdx === 0
+                                      ? `Direct laws (${node.statutes.length})`
+                                      : `Inherited from ${node.name.split(",")[0]} (${node.statutes.length})`}
+                                  </div>
+                                  {node.statutes.map((st) => (
+                                    <a
+                                      key={st.id}
+                                      href={st.sourceUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="group rounded-md border border-zinc-800/90 bg-zinc-950/70 px-2.5 py-2 flex items-start justify-between gap-2 hover:border-emerald-500/40 transition-colors"
+                                    >
+                                      <div className="min-w-0 grid gap-0.5">
+                                        <span className="text-[11.5px] font-medium text-zinc-200 group-hover:text-emerald-300 leading-snug">
+                                          {st.title}
+                                        </span>
+                                        <span className="text-[10.5px] text-zinc-500">
+                                          {st.publisher}
+                                          {st.effectiveDate ? ` · Effective ${st.effectiveDate}` : ""}
+                                        </span>
+                                      </div>
+                                      <ExternalLink className="h-3.5 w-3.5 text-zinc-500 group-hover:text-emerald-400 shrink-0 mt-0.5" />
+                                    </a>
+                                  ))}
+                                </div>
+                              ) : null
+                            )}
+                            {selectedPlaceChain.every((n) => n.statutes.length === 0) && (
+                              <p className="text-xs text-zinc-500">
+                                No baseline statutes recorded for this market yet.
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-xs text-zinc-500">
+                          Select a market on the left to inspect its inherited laws and tariff schedule.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={hsQuery}
+                          onChange={(e) => setHsQuery(e.target.value)}
+                          placeholder="Search HS6 code or product (e.g. 8507, solar, robot, drone)..."
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-900 pl-8 pr-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[
+                          { id: "all", label: "All" },
+                          { id: "us", label: "US" },
+                          { id: "eu", label: "EU" },
+                          { id: "uk", label: "UK" },
+                          { id: "in", label: "IN" },
+                        ].map((d) => {
+                          const stat = data.modularSummary?.tariffByDestination?.find(
+                            (s) => s.destinationId === d.id
+                          );
+                          const active = hsDest === d.id;
+                          return (
+                            <button
+                              key={d.id}
+                              type="button"
+                              onClick={() => setHsDest(d.id)}
+                              className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                                active
+                                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                                  : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                              }`}
+                            >
+                              {d.label}
+                              {stat ? ` · ${stat.hs6Count.toLocaleString()}` : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {hs6Query.isLoading ? (
+                      <p className="text-xs text-zinc-400 py-2">Loading bridged customs codes...</p>
+                    ) : hs6Query.isError ? (
+                      <p className="text-xs text-rose-400 py-2">
+                        Could not load customs codes right now. Try refreshing in a moment.
+                      </p>
+                    ) : (hs6Query.data?.items.length ?? 0) === 0 ? (
+                      <p className="text-xs text-zinc-500 py-2">
+                        No matching customs codes found for this filter.
+                      </p>
+                    ) : (
+                      <div className="grid gap-1.5 max-h-[340px] overflow-y-auto pr-0.5">
+                        <div className="text-[10.5px] text-zinc-500">
+                          Showing {hs6Query.data!.items.length} of{" "}
+                          {hs6Query.data!.totalMatchingHs6.toLocaleString()} matching HS6 codes
+                          (multi-market matches shown first).
+                        </div>
+                        {hs6Query.data!.items.map((item) => {
+                          const isOpen = expandedHs6 === item.hs6Code;
+                          return (
+                            <div
+                              key={item.hs6Code}
+                              className="rounded-lg border border-zinc-800 bg-zinc-900/50 overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedHs6(isOpen ? null : item.hs6Code)
+                                }
+                                className="w-full px-3 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-left hover:bg-zinc-800/40 transition-colors"
+                              >
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  {isOpen ? (
+                                    <ChevronDown className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                                  )}
+                                  <Badge variant="secondary" className="font-mono shrink-0">
+                                    {item.hs6Code}
+                                  </Badge>
+                                  <span className="text-[11.5px] text-zinc-200 truncate">
+                                    {item.description}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                  {item.destinations.map((dest) => (
+                                    <span
+                                      key={dest.destinationId}
+                                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-950/80 px-1.5 py-0.5 text-[10.5px] text-zinc-200"
+                                    >
+                                      <span className="font-semibold text-zinc-400">
+                                        {dest.destinationId.toUpperCase()}
+                                      </span>
+                                      <span className="text-emerald-300 font-medium">
+                                        {dest.minRatePct === dest.maxRatePct
+                                          ? `${dest.maxRatePct}%`
+                                          : `${dest.minRatePct}–${dest.maxRatePct}%`}
+                                      </span>
+                                      {dest.hasFta && (
+                                        <span className="text-[9px] text-sky-300 font-semibold">
+                                          FTA
+                                        </span>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              </button>
+
+                              {isOpen && (
+                                <div className="border-t border-zinc-800 bg-zinc-950/70 p-2.5 grid gap-2">
+                                  {item.destinations.map((dest) => (
+                                    <div
+                                      key={dest.destinationId}
+                                      className="rounded-md border border-zinc-800/80 bg-zinc-900/40 p-2 grid gap-1.5"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                          <strong className="text-[11.5px] text-zinc-100">
+                                            {dest.destinationId.toUpperCase()} import schedule
+                                          </strong>
+                                          {dest.ftaPrograms.length > 0 && (
+                                            <Badge variant="outline">
+                                              {dest.ftaPrograms.slice(0, 2).join(", ")}
+                                            </Badge>
+                                          )}
+                                        </div>
+                                        {dest.sampleUrl && (
+                                          <a
+                                            href={dest.sampleUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex items-center gap-1 text-[10.5px] text-emerald-400 hover:underline"
+                                          >
+                                            <span>Official source</span>
+                                            <ExternalLink className="h-3 w-3" />
+                                          </a>
+                                        )}
+                                      </div>
+                                      <div className="grid gap-1">
+                                        {dest.layers.map((layer, lIdx) => (
+                                          <div
+                                            key={`${dest.destinationId}-${lIdx}`}
+                                            className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-zinc-400"
+                                          >
+                                            <span className="truncate">
+                                              <span className="text-zinc-300 font-medium">
+                                                {layer.dutyLayer === "MFN_BASE"
+                                                  ? "Base MFN"
+                                                  : layer.dutyLayer === "FTA_PREF"
+                                                  ? `FTA (${layer.ftaProgram ?? layer.originId.toUpperCase()})`
+                                                  : layer.dutyLayer === "SECTION_301"
+                                                  ? "Section 301"
+                                                  : "Surcharge / AD-CVD"}
+                                              </span>
+                                              {` · ${layer.originId.toUpperCase()}`}
+                                            </span>
+                                            <span className="font-mono text-zinc-200 font-semibold">
+                                              {layer.ratePct}%
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
