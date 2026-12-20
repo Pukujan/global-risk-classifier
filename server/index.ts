@@ -77,6 +77,7 @@ import {
   CORE_CHOKEPOINT_IDS,
   fetchFormattedOpenFeed,
   getAllDatasetManifests,
+  getCorridorDailyHistory,
   getCorridorEventsForTarget,
   getSanctionsCoverageStatus,
   getTariffCoverageStatus,
@@ -90,7 +91,12 @@ import {
   startEltScheduler,
   startPrefetchScheduler,
   syncCorridorPulse,
+  warmUpLiveFeedsOnStartup,
 } from "./prefetchPipeline.js";
+import {
+  autoPromoteVerifiedOntologyCandidates,
+  buildModularOntologySummary,
+} from "./ontologyPromotion.js";
 import { forecastCorridor30d } from "./feeds/corridorForecaster.js";
 import type { CorridorDailyObservation } from "./dataModel.js";
 import {
@@ -1169,6 +1175,7 @@ app.get("/api/ontology", async (_req, res) => {
   const pendingCandidates = allCandidates.filter((q) => q.status === "pending");
   const promotedConcepts = allCandidates.filter((q) => q.status === "approved");
   const effectiveVersion = `1.${promotedConcepts.length}.0`;
+  const modularSummary = buildModularOntologySummary(allCandidates, schema.version);
 
   res.json({
     schema: {
@@ -1192,10 +1199,16 @@ app.get("/api/ontology", async (_req, res) => {
     rawYaml: getOntologyRawYaml(),
     candidates: pendingCandidates,
     promotedConcepts,
+    modularSummary,
     graphStats,
     storedFilesCount: files.length,
     officialSources: OFFICIAL_SOURCE_REGISTRY,
   });
+});
+
+app.post("/api/ontology/auto-promote", requireAdminAuth, async (_req, res) => {
+  const summary = await autoPromoteVerifiedOntologyCandidates();
+  res.json(summary);
 });
 
 app.post("/api/ontology/promote/:id", requireAdminAuth, async (req, res) => {
@@ -3831,6 +3844,12 @@ function computeCorridorForecastBundle(target: string, asOfDate: string) {
   const events = getCorridorEventsForTarget(target);
   const dailyByDate = new Map<string, CorridorDailyObservation>();
 
+  // Seed with 180-day leak-free IMF PortWatch history so Online Logistic ML can calibrate
+  for (const row of getCorridorDailyHistory(target)) {
+    if (!row.date || row.date > asOfDate) continue;
+    dailyByDate.set(row.date, { ...row });
+  }
+
   for (const ev of events) {
     const date = ev.occurredAt.slice(0, 10);
     if (!date || date > asOfDate) continue;
@@ -4526,9 +4545,9 @@ if (isMain) {
             })
             .catch((err) => console.warn("Corridor graph hydration skipped:", err))
             .finally(() => {
-              syncCorridorPulse()
-                .then((res) => console.log(`Startup corridor pulse synced ${res.synced} events`))
-                .catch((err) => console.warn("Startup corridor pulse failed:", err));
+              warmUpLiveFeedsOnStartup().catch((err) =>
+                console.warn("Startup live-feed warm-up failed:", err)
+              );
             });
         }
       });

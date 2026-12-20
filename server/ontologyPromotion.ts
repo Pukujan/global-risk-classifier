@@ -1,0 +1,337 @@
+import { storage } from "./storage.js";
+import type { ReviewQueueItem } from "./types.js";
+import { matchVerifiedOfficialUrl } from "./verifiedPortals.js";
+
+/**
+ * Curated multi-industry concepts vetted across global trade, safety, export control,
+ * labor, sustainability, and AI governance frameworks. Unknown/novel concepts outside this
+ * set require corroboration from >= 2 distinct verified official government URLs before
+ * automatic promotion — otherwise they remain staged for human review.
+ */
+export const VETTED_MULTI_DOMAIN_CONCEPTS = new Set<string>([
+  "export_controls",
+  "customs_tariffs",
+  "product_safety",
+  "sustainability_energy_epr",
+  "labor_human_rights",
+  "corporate_governance_pe_vc",
+  "cybersecurity_ai_privacy",
+  "hardware",
+  "software",
+  "ai_model",
+  "venture_capital",
+  "multi",
+  "type_approval",
+  "import_licensing",
+  "dual_use_control",
+  "machinery_safety",
+  "drone_airspace",
+  "medical_device_conformity",
+  "cbam_carbon",
+  "forced_labor_traceability",
+  "rohs_reach",
+  "rf_telecom_approval",
+  "emc_safety",
+  "epr_packaging",
+  "ce_marking",
+  "bis_crs",
+  "fcc_equipment",
+  "ndaa_sourcing",
+  // Existing core seed tags also map cleanly into domain packs
+  "battery_certification",
+  "system_certification",
+  "online_sale_restriction",
+  "listing_disclosure",
+  "product_classification",
+  "safety_recall",
+  "mandatory_marking",
+  "battery_category",
+  "second_use_battery",
+  "refurbished_restriction",
+]);
+
+const DOMAIN_PACK_META: Array<{ domain: string; label: string; tags: Set<string> }> = [
+  {
+    domain: "product_safety",
+    label: "Product Safety & Approvals",
+    tags: new Set([
+      "product_safety",
+      "type_approval",
+      "machinery_safety",
+      "drone_airspace",
+      "medical_device_conformity",
+      "rf_telecom_approval",
+      "emc_safety",
+      "ce_marking",
+      "bis_crs",
+      "fcc_equipment",
+      "battery_certification",
+      "system_certification",
+      "safety_recall",
+      "mandatory_marking",
+      "battery_category",
+      "second_use_battery",
+      "refurbished_restriction",
+    ]),
+  },
+  {
+    domain: "customs_tariffs",
+    label: "Customs, Tariffs & Licensing",
+    tags: new Set([
+      "customs_tariffs",
+      "import_licensing",
+      "product_classification",
+      "online_sale_restriction",
+      "listing_disclosure",
+    ]),
+  },
+  {
+    domain: "export_controls",
+    label: "Export Controls & Sanctions",
+    tags: new Set(["export_controls", "dual_use_control", "ndaa_sourcing"]),
+  },
+  {
+    domain: "sustainability_energy_epr",
+    label: "Sustainability, Carbon & EPR",
+    tags: new Set(["sustainability_energy_epr", "cbam_carbon", "rohs_reach", "epr_packaging"]),
+  },
+  {
+    domain: "labor_human_rights",
+    label: "Labor & Supply-Chain Ethics",
+    tags: new Set(["labor_human_rights", "forced_labor_traceability"]),
+  },
+  {
+    domain: "cybersecurity_ai_privacy",
+    label: "AI, Cyber & Digital Rules",
+    tags: new Set(["cybersecurity_ai_privacy", "ai_model", "software"]),
+  },
+  {
+    domain: "corporate_governance_pe_vc",
+    label: "Investment & Corporate Rules",
+    tags: new Set(["corporate_governance_pe_vc", "venture_capital"]),
+  },
+];
+
+export function classifyConceptDomainPack(slug: string): { domain: string; label: string } {
+  for (const pack of DOMAIN_PACK_META) {
+    if (pack.tags.has(slug)) {
+      return { domain: pack.domain, label: pack.label };
+    }
+  }
+  return { domain: "cross_domain", label: "Cross-Domain / General" };
+}
+
+export function extractConceptSlug(item: ReviewQueueItem): string {
+  const payloadConcept =
+    typeof item.payload?.conceptName === "string" ? item.payload.conceptName.trim() : "";
+  if (payloadConcept) {
+    return payloadConcept.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  }
+  const idTagMatch = item.id.match(/^cand-(?:tag|kind|jlevel)-([a-z0-9_]+?)(?:-[a-z]{2,8})?$/i);
+  if (idTagMatch?.[1]) {
+    return idTagMatch[1].toLowerCase();
+  }
+  return item.title
+    .replace(/^Proposed ontology concept:\s*/i, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function getSourceUrl(item: ReviewQueueItem): string {
+  return typeof item.payload?.sourceUrl === "string" ? item.payload.sourceUrl.trim() : "";
+}
+
+export interface AutoPromotionVerdict {
+  promote: boolean;
+  confidence: number;
+  reason: string;
+  domainPack: string;
+  evidenceUrls: string[];
+}
+
+/**
+ * Evaluates a staged ontology candidate against strict safety & provenance gates:
+ *   1. Source URL must belong to a verified official government/regulatory portal.
+ *   2. Concept slug must be clean snake_case (3–49 chars).
+ *   3. Either the concept is in the vetted multi-domain catalog (confidence 0.94)
+ *      OR corroborated across >= 2 distinct verified official URLs (confidence 0.90).
+ */
+export function evaluateCandidateForAutoPromotion(
+  candidate: ReviewQueueItem,
+  allCandidates: ReviewQueueItem[]
+): AutoPromotionVerdict {
+  const slug = extractConceptSlug(candidate);
+  const { domain } = classifyConceptDomainPack(slug);
+  const srcUrl = getSourceUrl(candidate);
+
+  if (!srcUrl || !matchVerifiedOfficialUrl(srcUrl).verified) {
+    return {
+      promote: false,
+      confidence: 0.25,
+      reason: "Source URL is missing or not on a verified official government portal.",
+      domainPack: domain,
+      evidenceUrls: srcUrl ? [srcUrl] : [],
+    };
+  }
+
+  if (!/^[a-z][a-z0-9_]{2,48}$/.test(slug)) {
+    return {
+      promote: false,
+      confidence: 0.35,
+      reason: "Concept label needs manual naming cleanup before promotion.",
+      domainPack: domain,
+      evidenceUrls: [srcUrl],
+    };
+  }
+
+  const corroboratedUrls = new Set<string>([srcUrl]);
+  for (const other of allCandidates) {
+    if (other.id === candidate.id) continue;
+    if (extractConceptSlug(other) !== slug) continue;
+    const otherUrl = getSourceUrl(other);
+    if (otherUrl && matchVerifiedOfficialUrl(otherUrl).verified) {
+      corroboratedUrls.add(otherUrl);
+    }
+  }
+  const evidenceUrls = Array.from(corroboratedUrls);
+
+  if (VETTED_MULTI_DOMAIN_CONCEPTS.has(slug)) {
+    return {
+      promote: true,
+      confidence: 0.94,
+      reason: `Verified official portal source matching vetted multi-domain concept '${slug}'.`,
+      domainPack: domain,
+      evidenceUrls,
+    };
+  }
+
+  if (evidenceUrls.length >= 2) {
+    return {
+      promote: true,
+      confidence: 0.9,
+      reason: `Corroborated across ${evidenceUrls.length} distinct verified official government URLs.`,
+      domainPack: domain,
+      evidenceUrls,
+    };
+  }
+
+  return {
+    promote: false,
+    confidence: 0.62,
+    reason: "Novel single-source concept — kept staged for human review until corroborated.",
+    domainPack: domain,
+    evidenceUrls,
+  };
+}
+
+export async function autoPromoteVerifiedOntologyCandidates(): Promise<{
+  evaluated: number;
+  promoted: number;
+  keptPending: number;
+  promotedIds: string[];
+}> {
+  const queue = await storage.listReviewQueue();
+  const allCandidates = queue.filter((q) => q.itemType === "ontology_candidate");
+  const pending = allCandidates.filter((q) => q.status === "pending");
+
+  let promoted = 0;
+  let keptPending = 0;
+  const promotedIds: string[] = [];
+
+  for (const cand of pending) {
+    const verdict = evaluateCandidateForAutoPromotion(cand, allCandidates);
+    if (!verdict.promote) {
+      keptPending += 1;
+      continue;
+    }
+
+    const updated: ReviewQueueItem = {
+      ...cand,
+      status: "approved",
+      reviewerRole: "auto_verified_gate",
+      decisionNote: `Auto-promoted (${Math.round(verdict.confidence * 100)}% confidence): ${verdict.reason}`,
+      resolvedAt: new Date().toISOString(),
+    };
+    await storage.saveReviewItem(updated);
+    await storage.recordBiEvent({
+      id: `bi-autopromote-${updated.id}-${Date.now()}`,
+      eventType: "review_decision",
+      sessionId: null,
+      jurisdictionId: updated.jurisdictionId,
+      productId: null,
+      outcome: "auto_promoted_to_ontology",
+      metadata: {
+        title: updated.title,
+        confidence: verdict.confidence,
+        domainPack: verdict.domainPack,
+        evidenceCount: verdict.evidenceUrls.length,
+      },
+      createdAt: new Date().toISOString(),
+    });
+    promoted += 1;
+    promotedIds.push(updated.id);
+  }
+
+  return {
+    evaluated: pending.length,
+    promoted,
+    keptPending,
+    promotedIds,
+  };
+}
+
+export interface ModularOntologySummary {
+  coreSchemaVersion: string;
+  geographies: Array<{ jurisdictionId: string; count: number }>;
+  domainPacks: Array<{ domain: string; label: string; count: number }>;
+  autoPromotedCount: number;
+  manualPromotedCount: number;
+  pendingCount: number;
+}
+
+export function buildModularOntologySummary(
+  allCandidates: ReviewQueueItem[],
+  coreSchemaVersion = "1.0.0"
+): ModularOntologySummary {
+  const geoCounts = new Map<string, number>();
+  const packCounts = new Map<string, { label: string; count: number }>();
+  let autoPromotedCount = 0;
+  let manualPromotedCount = 0;
+  let pendingCount = 0;
+
+  for (const item of allCandidates) {
+    const jId = (item.jurisdictionId || "global").toLowerCase();
+    geoCounts.set(jId, (geoCounts.get(jId) ?? 0) + 1);
+
+    const slug = extractConceptSlug(item);
+    const { domain, label } = classifyConceptDomainPack(slug);
+    const existing = packCounts.get(domain) ?? { label, count: 0 };
+    existing.count += 1;
+    packCounts.set(domain, existing);
+
+    if (item.status === "pending") pendingCount += 1;
+    else if (item.status === "approved") {
+      if (item.reviewerRole === "auto_verified_gate") autoPromotedCount += 1;
+      else manualPromotedCount += 1;
+    }
+  }
+
+  const geographies = Array.from(geoCounts.entries())
+    .map(([jurisdictionId, count]) => ({ jurisdictionId, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const domainPacks = Array.from(packCounts.entries())
+    .map(([domain, meta]) => ({ domain, label: meta.label, count: meta.count }))
+    .sort((a, b) => b.count - a.count);
+
+  return {
+    coreSchemaVersion,
+    geographies,
+    domainPacks,
+    autoPromotedCount,
+    manualPromotedCount,
+    pendingCount,
+  };
+}

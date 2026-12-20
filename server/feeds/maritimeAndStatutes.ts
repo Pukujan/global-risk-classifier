@@ -1,4 +1,5 @@
 import type {
+  CorridorDailyObservation,
   CorridorId,
   DatasetManifest,
   SilverGeopoliticalEvent,
@@ -27,7 +28,7 @@ export const FEDERAL_REGISTER_API_URL =
   "https://www.federalregister.gov/api/v1/documents.json";
 export const UK_LEGISLATION_ATOM_URL = "https://www.legislation.gov.uk/new/data.feed";
 export const CPSC_RECALLS_API_URL =
-  "https://www.saferproducts.gov/RestWebServices/Recall?format=json&ProductName=battery&RecallDateStart=2025-01-01";
+  "https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=2025-01-01";
 export const JAPAN_EGOV_V2_URL = "https://laws.e-gov.go.jp/api/2/laws?limit=20";
 
 export const PORTWATCH_CHOKEPOINT_MAP: Record<
@@ -137,7 +138,7 @@ export function parseMaradMsciHtml(
 async function fetchMaradFederalRegisterFallback(
   nowIso: string
 ): Promise<{ events: SilverGeopoliticalEvent[]; digestInput: string }> {
-  const url = `${FEDERAL_REGISTER_API_URL}?conditions%5Bagencies%5D%5B%5D=maritime-administration&per_page=25`;
+  const url = `${FEDERAL_REGISTER_API_URL}?conditions%5Bterm%5D=maritime%20advisory%20OR%20%22Red%20Sea%22%20OR%20%22Strait%20of%20Hormuz%22%20OR%20%22Panama%20Canal%22%20OR%20%22Taiwan%20Strait%22&per_page=25`;
   const res = await fetchWithTimeout(url, {
     timeoutMs: 12_000,
     headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
@@ -377,11 +378,118 @@ export function parseImfPortWatchFeatures(
   return out;
 }
 
+/**
+ * Derives up to `historyDays` (default 180) daily rolling YoY transit delta observations
+ * per corridor from raw IMF PortWatch `Daily_Chokepoints_Data` rows, assigning strictly
+ * leak-free `disruptionOccurredNext30d` labels only once the full 30-day forward window
+ * has matured (`date + 30d <= latestDate`).
+ */
+export function parseImfPortWatchDailyHistory(
+  features: ImfPortWatchRawFeature[],
+  options?: { windowDays?: number; historyDays?: number; disruptionThresholdPct?: number }
+): Record<string, CorridorDailyObservation[]> {
+  const windowDays = options?.windowDays ?? 30;
+  const historyDays = options?.historyDays ?? 180;
+  const thresholdPct = options?.disruptionThresholdPct ?? -15;
+
+  const grouped = new Map<string, Array<{ dateMs: number; nTotal: number }>>();
+  for (const f of features) {
+    const a = f.attributes;
+    if (!a?.portid) continue;
+    const mapping = PORTWATCH_CHOKEPOINT_MAP[a.portid];
+    if (!mapping) continue;
+    const dateMs = normalizePortWatchDateMs(a.date);
+    const nTotal = Number(a.n_total);
+    if (dateMs === null || !Number.isFinite(nTotal)) continue;
+    const list = grouped.get(mapping.corridorId) ?? [];
+    list.push({ dateMs, nTotal });
+    grouped.set(mapping.corridorId, list);
+  }
+
+  const out: Record<string, CorridorDailyObservation[]> = {};
+
+  for (const [corridorId, rawSeries] of grouped.entries()) {
+    rawSeries.sort((a, b) => a.dateMs - b.dateMs);
+    if (rawSeries.length < 30) continue;
+
+    // Dedupe by UTC day
+    const dayMap = new Map<string, { dateMs: number; nTotal: number }>();
+    for (const pt of rawSeries) {
+      const iso = new Date(pt.dateMs).toISOString().slice(0, 10);
+      dayMap.set(iso, pt);
+    }
+    const series = Array.from(dayMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([iso, pt]) => ({ iso, dateMs: pt.dateMs, nTotal: pt.nTotal }));
+
+    const latestMs = series[series.length - 1].dateMs;
+    const earliestNeededMs = latestMs - historyDays * 86_400_000;
+
+    // Precompute rolling YoY delta for each day that has prior-year comparable data
+    const yoyByDay: Array<{ iso: string; dateMs: number; deltaPct: number | null }> = [];
+    for (const pt of series) {
+      if (pt.dateMs < earliestNeededMs) continue;
+      const recentStart = pt.dateMs - windowDays * 86_400_000;
+      const yoyEnd = pt.dateMs - 365 * 86_400_000;
+      const yoyStart = yoyEnd - windowDays * 86_400_000;
+      const recent = series.filter((s) => s.dateMs >= recentStart && s.dateMs <= pt.dateMs);
+      const yoy = series.filter((s) => s.dateMs >= yoyStart && s.dateMs <= yoyEnd);
+
+      const meanRecent =
+        recent.length >= 5
+          ? recent.reduce((acc, s) => acc + s.nTotal, 0) / recent.length
+          : null;
+      const meanYoy =
+        yoy.length >= 5
+          ? yoy.reduce((acc, s) => acc + s.nTotal, 0) / yoy.length
+          : null;
+
+      const deltaPct =
+        meanRecent !== null && meanYoy !== null && meanYoy > 0
+          ? Number((((meanRecent - meanYoy) / meanYoy) * 100).toFixed(1))
+          : null;
+      yoyByDay.push({ iso: pt.iso, dateMs: pt.dateMs, deltaPct });
+    }
+
+    const dailyObs: CorridorDailyObservation[] = [];
+    for (const day of yoyByDay) {
+      const obs: CorridorDailyObservation = {
+        date: day.iso,
+        gdeltVolume: 0,
+        gdeltTone: 0,
+        portwatchTransitDeltaPct: day.deltaPct,
+        officialAdvisoryActive: false,
+      };
+
+      // Strictly leak-free delayed label: only assign when full +30d window has matured
+      if (day.dateMs + 30 * 86_400_000 <= latestMs) {
+        const fwd = yoyByDay.filter(
+          (f) => f.dateMs > day.dateMs && f.dateMs <= day.dateMs + 30 * 86_400_000 && f.deltaPct !== null
+        );
+        if (fwd.length >= 10) {
+          const meanFwdDelta =
+            fwd.reduce((acc, f) => acc + (f.deltaPct as number), 0) / fwd.length;
+          obs.disruptionOccurredNext30d = meanFwdDelta <= thresholdPct;
+        }
+      }
+
+      dailyObs.push(obs);
+    }
+
+    if (dailyObs.length > 0) {
+      out[corridorId] = dailyObs;
+    }
+  }
+
+  return out;
+}
+
 export async function fetchImfPortWatchChokepoints(options?: {
   includeNonCommercial?: boolean;
   archiveToDuckLake?: boolean;
 }): Promise<{
   events: SilverGeopoliticalEvent[];
+  dailyHistoryByCorridor?: Record<string, CorridorDailyObservation[]>;
   manifest: DatasetManifest | null;
   disabledByLicensePolicy: boolean;
   error?: string;
@@ -393,6 +501,7 @@ export async function fetchImfPortWatchChokepoints(options?: {
   if (!allowed) {
     return {
       events: [],
+      dailyHistoryByCorridor: {},
       manifest: null,
       disabledByLicensePolicy: true,
     };
@@ -404,7 +513,7 @@ export async function fetchImfPortWatchChokepoints(options?: {
       .map((id) => `'${id}'`)
       .join(",");
     const where = encodeURIComponent(`portid IN (${portIds})`);
-    const url = `${IMF_PORTWATCH_DAILY_URL}?where=${where}&outFields=portid,portname,date,n_total,n_container,n_tanker,capacity&orderByFields=date%20DESC&resultRecordCount=3200&f=json`;
+    const url = `${IMF_PORTWATCH_DAILY_URL}?where=${where}&outFields=portid,portname,date,n_total,n_container,n_tanker,capacity&orderByFields=date%20DESC&resultRecordCount=4800&f=json`;
 
     const res = await fetchWithTimeout(url, {
       timeoutMs: 20_000,
@@ -413,6 +522,7 @@ export async function fetchImfPortWatchChokepoints(options?: {
     if (!res.ok) {
       return {
         events: [],
+        dailyHistoryByCorridor: {},
         manifest: null,
         disabledByLicensePolicy: false,
         error: `IMF PortWatch HTTP ${res.status}`,
@@ -422,9 +532,18 @@ export async function fetchImfPortWatchChokepoints(options?: {
     const body = (await res.json()) as { features?: ImfPortWatchRawFeature[] };
     const features = Array.isArray(body.features) ? body.features : [];
     const events = parseImfPortWatchFeatures(features, { windowDays: 30, nowIso });
+    const dailyHistoryByCorridor = parseImfPortWatchDailyHistory(features, {
+      windowDays: 30,
+      historyDays: 180,
+    });
 
     if (options?.archiveToDuckLake === false) {
-      return { events, manifest: null, disabledByLicensePolicy: false };
+      return {
+        events,
+        dailyHistoryByCorridor,
+        manifest: null,
+        disabledByLicensePolicy: false,
+      };
     }
 
     const obs = chunkRecordsAsObservations(events, {
@@ -447,12 +566,14 @@ export async function fetchImfPortWatchChokepoints(options?: {
 
     return {
       events,
+      dailyHistoryByCorridor,
       manifest,
       disabledByLicensePolicy: false,
     };
   } catch (err) {
     return {
       events: [],
+      dailyHistoryByCorridor: {},
       manifest: null,
       disabledByLicensePolicy: false,
       error: err instanceof Error ? err.message : "IMF PortWatch fetch failed",
@@ -761,13 +882,22 @@ export async function syncStructuredStatutes(options?: {
   const candidates: StructuredStatuteCandidate[] = [];
 
   const frQuery =
-    `${FEDERAL_REGISTER_API_URL}?per_page=8` +
+    `${FEDERAL_REGISTER_API_URL}?per_page=15` +
     `&conditions[agencies][]=industry-and-security-bureau` +
     `&conditions[agencies][]=trade-representative-office-of-united-states` +
     `&conditions[agencies][]=consumer-product-safety-commission` +
+    `&conditions[agencies][]=federal-communications-commission` +
+    `&conditions[agencies][]=federal-aviation-administration` +
+    `&conditions[agencies][]=customs-and-border-protection` +
     `&conditions[type][]=RULE`;
 
-  const celexList = options?.celexIds ?? ["32023R1542"];
+  const celexList = options?.celexIds ?? [
+    "32023R1542", // EU Batteries Regulation
+    "32023R1230", // EU Machinery Regulation
+    "32024R1689", // EU AI Act
+    "32023R0956", // EU CBAM
+    "32021R0821", // EU Dual-Use Export Control
+  ];
 
   const tasks = [
     fetchWithTimeout(frQuery, {
