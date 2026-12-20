@@ -5,13 +5,17 @@ import {
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   FileUp,
   Info,
+  RefreshCw,
   Scale,
   Search,
   ShieldAlert,
@@ -20,6 +24,7 @@ import {
   Sparkles,
   Terminal,
   TrendingUp,
+  XCircle,
 } from "lucide-react";
 import {
   Bar,
@@ -37,6 +42,7 @@ import type {
   V1RegulationsSearchResponse,
 } from "../../../server/dataModel.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
+import type { GoldenSuiteReport } from "../../../server/goldenBenchmark.js";
 import type { ProductSpec, RouteStop } from "../../../server/types.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import {
@@ -1366,7 +1372,27 @@ export function DataBenchmarksView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showRawBenchmark, setShowRawBenchmark] = useState(false);
   const [endpointsOverride, setEndpointsOverride] = useState<boolean | null>(null);
+  const [expandedPacketId, setExpandedPacketId] = useState<string | null>("clean-ebike-pass-nyc");
   const showEndpoints = endpointsOverride ?? audienceMode === "technical";
+
+  const goldenSuiteQuery = useQuery<GoldenSuiteReport>({
+    queryKey: ["golden-benchmark-suite"],
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/api/benchmarks/golden-suite", { signal });
+      if (!r.ok) throw new Error("Could not load live verification scorecard");
+      return r.json();
+    },
+    staleTime: 60_000,
+  });
+
+  const handleRerunGoldenSuite = async () => {
+    try {
+      await fetch("/api/benchmarks/golden-suite?refresh=true");
+      await goldenSuiteQuery.refetch();
+    } catch {
+      await goldenSuiteQuery.refetch();
+    }
+  };
 
   const benchmarksQuery = useQuery<ApiEnvelope<BenchmarkReportData>>({
     queryKey: ["v1-benchmarks"],
@@ -1528,7 +1554,252 @@ export function DataBenchmarksView({
         )}
       </section>
 
-      {/* 2. Corridor Forecasting Comparison: Online Logistic Regression vs Cold-Start Prior vs Baseline */}
+      {/* 1b. Objective Multi-File BOM, Point-in-Time & Sealed Hidden Holdout Scorecard */}
+      <section className={CARD_CLS}>
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={16} className="text-[#047857]" />
+              <h2 className="m-0 text-base font-semibold text-[#0F172A]">
+                Objective Ground-Truth &amp; Hidden Holdout Verification
+              </h2>
+            </div>
+            <p className="m-0 mt-1 text-xs text-[#5B677A]">
+              Real multi-file BOM spreadsheets, PDF certificates, historical effective-date checks, and 6 sealed unseen holdout tracks run directly against your live loaded feeds.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {goldenSuiteQuery.data && (
+              <Badge
+                className={
+                  goldenSuiteQuery.data.passRatePct === 100
+                    ? "border-[#047857]/30 bg-[#ECFDF5] font-mono-code text-[#047857]"
+                    : "border-[#B45309]/30 bg-[#FFFBEB] font-mono-code text-[#B45309]"
+                }
+              >
+                {goldenSuiteQuery.data.passedChecks}/{goldenSuiteQuery.data.totalChecks} checks passed ({goldenSuiteQuery.data.passRatePct}%)
+              </Badge>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleRerunGoldenSuite()}
+              disabled={goldenSuiteQuery.isFetching}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15368A] hover:text-[#15368A] disabled:opacity-50"
+            >
+              <RefreshCw
+                size={13}
+                className={goldenSuiteQuery.isFetching ? "animate-spin" : ""}
+              />
+              <span>{goldenSuiteQuery.isFetching ? "Checking..." : "Re-run Checks"}</span>
+            </button>
+          </div>
+        </div>
+
+        {goldenSuiteQuery.isPending ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {[1, 2, 3, 4, 5, 6].map((k) => (
+              <div key={k} className="h-24 rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] animate-pulse" />
+            ))}
+          </div>
+        ) : goldenSuiteQuery.isError || !goldenSuiteQuery.data ? (
+          <div className="rounded-lg border border-[#DCE3EE] bg-[#F5F7FA] p-4 text-xs text-[#5B677A]">
+            Live verification scorecard is temporarily unavailable. Try clicking Re-run Checks.
+          </div>
+        ) : (
+          <div className="grid gap-4">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5B677A]">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2 py-1">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    goldenSuiteQuery.data.dataState.liveTariffsLoaded
+                      ? "bg-[#047857]"
+                      : "bg-[#B45309]"
+                  }`}
+                />
+                Tariffs: {goldenSuiteQuery.data.dataState.activeTariffLanes.toLocaleString()} lanes ({goldenSuiteQuery.data.dataState.bridgedHs6Count.toLocaleString()} HS6)
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2 py-1">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    goldenSuiteQuery.data.dataState.liveSanctionsLoaded
+                      ? "bg-[#047857]"
+                      : "bg-[#B45309]"
+                  }`}
+                />
+                Sanctions: {goldenSuiteQuery.data.dataState.liveSanctionsLoaded ? "Full live lists loaded" : "Warming up / partial"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2 py-1">
+                Baseline laws: {goldenSuiteQuery.data.dataState.baselineLawsCount}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {goldenSuiteQuery.data.tracks.map((track) => {
+                const ok = track.passRatePct === 100;
+                return (
+                  <div
+                    key={track.id}
+                    className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#0F172A]">
+                        {track.label}
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono-code font-semibold ${
+                          ok ? "text-[#047857]" : "text-[#B45309]"
+                        }`}
+                      >
+                        {track.passedChecks}/{track.totalChecks} · {track.passRatePct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#DCE3EE] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          ok ? "bg-[#047857]" : "bg-[#B45309]"
+                        }`}
+                        style={{ width: `${track.passRatePct}%` }}
+                      />
+                    </div>
+                    <p className="m-0 text-[11px] text-[#5B677A] leading-snug">
+                      {track.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="m-0 text-xs font-semibold uppercase tracking-wider text-[#5B677A]">
+                  Downloadable Test Packets (with Answer Keys)
+                </h3>
+                <span className="text-[11px] text-[#5B677A]">
+                  Drop any ZIP straight into Uploads to double-check live
+                </span>
+              </div>
+
+              {goldenSuiteQuery.data.publicPackets.map((pkt) => {
+                const isOpen = expandedPacketId === pkt.id;
+                return (
+                  <div
+                    key={pkt.id}
+                    className="rounded-xl border border-[#DCE3EE] bg-white overflow-hidden"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-[#F8FAFC]">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedPacketId(isOpen ? null : pkt.id)}
+                        className="flex items-center gap-2 text-left min-w-0 flex-1"
+                      >
+                        {isOpen ? (
+                          <ChevronDown size={14} className="text-[#5B677A] shrink-0" />
+                        ) : (
+                          <ChevronRight size={14} className="text-[#5B677A] shrink-0" />
+                        )}
+                        {pkt.allPassed ? (
+                          <CheckCircle2 size={14} className="text-[#047857] shrink-0" />
+                        ) : (
+                          <XCircle size={14} className="text-[#B45309] shrink-0" />
+                        )}
+                        <span className="text-xs font-semibold text-[#0F172A] truncate">
+                          {pkt.title}
+                        </span>
+                        <span className="text-[11px] font-mono-code text-[#5B677A] shrink-0">
+                          {pkt.passedChecks}/{pkt.totalChecks}
+                        </span>
+                      </button>
+                      <a
+                        href={`/api/benchmarks/golden-packets/${pkt.id}/download`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#15368A] hover:border-[#15368A] shrink-0"
+                      >
+                        <Download size={12} />
+                        <span>Download ZIP</span>
+                      </a>
+                    </div>
+
+                    {isOpen && (
+                      <div className="border-t border-[#DCE3EE] p-3.5 grid gap-2.5">
+                        <p className="m-0 text-xs text-[#5B677A]">{pkt.summary}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {pkt.files.map((fname) => (
+                            <span
+                              key={fname}
+                              className="rounded-md border border-[#DCE3EE] bg-[#F5F7FA] px-2 py-0.5 font-mono-code text-[10.5px] text-[#334155]"
+                            >
+                              {fname}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="grid gap-1.5">
+                          {pkt.checks.map((chk) => (
+                            <div
+                              key={chk.id}
+                              className="rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-[11.5px]"
+                            >
+                              <div className="flex items-start gap-2 min-w-0 flex-1">
+                                {chk.passed ? (
+                                  <CheckCircle2 size={13} className="text-[#047857] shrink-0 mt-0.5" />
+                                ) : (
+                                  <XCircle size={13} className="text-[#B45309] shrink-0 mt-0.5" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-medium text-[#0F172A]">{chk.label}</div>
+                                  <div className="text-[11px] text-[#5B677A] mt-0.5">
+                                    Expected: <span className="text-[#334155]">{chk.expected}</span> · Actual:{" "}
+                                    <span className={chk.passed ? "text-[#047857] font-medium" : "text-[#B45309] font-medium"}>
+                                      {chk.actual}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA] p-3.5 grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#0F172A]">
+                  Sealed Hidden Holdout Tracks (H7–H12)
+                </span>
+                <span className="text-[11px] font-mono-code text-[#047857] font-semibold">
+                  {goldenSuiteQuery.data.hiddenHoldoutSummary.passedTracks}/
+                  {goldenSuiteQuery.data.hiddenHoldoutSummary.trackCount} tracks passing (
+                  {goldenSuiteQuery.data.hiddenHoldoutSummary.passRatePct}%)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {goldenSuiteQuery.data.hiddenHoldoutSummary.tracks.map((ht) => (
+                  <div
+                    key={ht.id}
+                    className="rounded-lg border border-[#DCE3EE] bg-white px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 text-[#0F172A]">
+                      {ht.allPassed ? (
+                        <CheckCircle2 size={12} className="text-[#047857] shrink-0" />
+                      ) : (
+                        <XCircle size={12} className="text-[#B45309] shrink-0" />
+                      )}
+                      <span className="truncate font-medium">
+                        {ht.id}: {ht.label}
+                      </span>
+                    </span>
+                    <span className="font-mono-code text-[#5B677A] shrink-0">
+                      {ht.passedChecks}/{ht.totalChecks}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
       {wf && (
         <section className={CARD_CLS}>
           <div className="flex flex-wrap items-start justify-between gap-3 mb-4">

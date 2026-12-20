@@ -196,6 +196,43 @@ async function analyzeImageWithVision(
   return `Photo uploaded (${filename}). Visual inspection was temporarily unavailable.`;
 }
 
+function parseDelimitedRow(line: string, delimiter: "," | "\t"): string[] {
+  if (delimiter === "\t") {
+    return line.split("\t").map((cell) => cell.trim().replace(/^"|"$/g, "").replace(/""/g, '"'));
+  }
+  const cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function normalizeCertDateIso(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso?.[1]) return iso[1];
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toISOString().slice(0, 10);
+}
+
 export function extractStructuredPdfFields(
   rawText: string,
   sourceFile?: string
@@ -258,9 +295,14 @@ export function extractStructuredPdfFields(
     .filter(Boolean);
 
   for (const line of lines) {
+    // Skip CSV/TSV header rows so the key-value PDF regex never parses "Part Name,Origin..." as a part
+    if (/^(?:#|no\.?|part|component|item|description)\b[^:|]*[,\t]/i.test(line) && !line.includes(":")) {
+      continue;
+    }
+
     // 1. Key-value row: "Part: Servo Actuator | Origin: CN | Supplier: Shenzhen Motion Co. | HS: 8479.50.00.00"
     const kvPart = line.match(
-      /(?:Part(?:\s+Name)?|Component|Item)[:\s]+([^|;]+?)(?=\s*(?:\||;|Origin|Supplier|HS|$))/i
+      /(?:Part(?:\s+Name)?|Component|Item)\s*:\s*([^|;]+?)(?=\s*(?:\||;|Origin|Supplier|HS|$))/i
     );
     if (kvPart?.[1]) {
       const partName = kvPart[1].trim();
@@ -304,6 +346,78 @@ export function extractStructuredPdfFields(
           });
         }
       }
+    }
+  }
+
+  // 3. Standard CSV / TSV BOM spreadsheet parsing (RFC-4180 quoted field support)
+  let activeHeader: {
+    delimiter: "," | "\t";
+    nameIdx: number;
+    originIdx: number;
+    supplierIdx: number;
+    hsIdx: number;
+    partNumberIdx: number;
+  } | null = null;
+
+  for (const line of lines) {
+    const delimiter: "," | "\t" | null = line.includes("\t")
+      ? "\t"
+      : line.includes(",")
+      ? ","
+      : null;
+    if (!delimiter) {
+      if (activeHeader && !line.startsWith("#")) activeHeader = null;
+      continue;
+    }
+
+    const cells = parseDelimitedRow(line, delimiter);
+    const normHeaders = cells.map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+
+    const findIdx = (patterns: RegExp[]) =>
+      normHeaders.findIndex((h) => patterns.some((re) => re.test(h)));
+
+    const hName = findIdx([/^(?:part|part_name|component|component_name|item|item_name|description)$/]);
+    const hOrigin = findIdx([/^(?:origin|origin_country|country|country_of_origin)$/]);
+    const hSupplier = findIdx([/^(?:supplier|vendor|manufacturer|factory)$/]);
+    const hHs = findIdx([/^(?:hs|hs_code|hs6|hs10|tariff|tariff_code|hts|hts_code)$/]);
+    const hPartNum = findIdx([/^(?:part_number|part_no|sku|model|model_number|mpn)$/]);
+
+    const matchedCols = [hName, hOrigin, hSupplier, hHs, hPartNum].filter((i) => i >= 0).length;
+    if (hName >= 0 && matchedCols >= 2) {
+      activeHeader = {
+        delimiter,
+        nameIdx: hName,
+        originIdx: hOrigin,
+        supplierIdx: hSupplier,
+        hsIdx: hHs,
+        partNumberIdx: hPartNum,
+      };
+      continue;
+    }
+
+    if (!activeHeader || delimiter !== activeHeader.delimiter) continue;
+    const partName = cells[activeHeader.nameIdx]?.trim() ?? "";
+    if (!partName) continue;
+    const originCountry =
+      activeHeader.originIdx >= 0 ? cells[activeHeader.originIdx]?.trim() : "";
+    const supplier =
+      activeHeader.supplierIdx >= 0 ? cells[activeHeader.supplierIdx]?.trim() : "";
+    const hsRaw =
+      activeHeader.hsIdx >= 0 ? cells[activeHeader.hsIdx]?.trim() : "";
+    const hsClean = hsRaw ? hsRaw.replace(/\s+/g, "") : "";
+    const partNumber =
+      activeHeader.partNumberIdx >= 0 ? cells[activeHeader.partNumberIdx]?.trim() : "";
+
+    const key = partName.toLowerCase();
+    if (!seenParts.has(key)) {
+      seenParts.add(key);
+      bomParts.push({
+        name: partName,
+        ...(originCountry ? { originCountry } : {}),
+        ...(supplier ? { supplier } : {}),
+        ...(hsClean ? { hsCode: hsClean } : {}),
+        ...(partNumber ? { partNumber } : {}),
+      });
     }
   }
 
@@ -509,10 +623,15 @@ export async function ingestUploadedFiles(params: {
   files: RawUploadedFile[];
   userNote?: string;
   facts?: Partial<ClarifyingFacts>;
+  asOfDate?: string;
+  skipExternalCalls?: boolean;
 }): Promise<ProjectIngestResult> {
   const salesChannel = params.facts?.salesChannel ?? "online";
+  const effectiveAsOfDate =
+    params.asOfDate ?? params.facts?.asOfDate ?? new Date().toISOString().slice(0, 10);
   const filesProcessed: IngestedFileSummary[] = [];
   const textChunks: string[] = [];
+  const extractedFileTexts: Array<{ name: string; text: string }> = [];
   const visionBudget = { remaining: MAX_IMAGES_FOR_VISION };
 
   for (const file of params.files) {
@@ -557,7 +676,10 @@ export async function ingestUploadedFiles(params: {
             visionBudget,
           });
           filesProcessed.push(extracted.summary);
-          if (extracted.text) textChunks.push(extracted.text);
+          if (extracted.text) {
+            textChunks.push(extracted.text);
+            extractedFileTexts.push({ name: entry.entryName, text: extracted.text });
+          }
         }
       } catch {
         filesProcessed.push({
@@ -576,7 +698,10 @@ export async function ingestUploadedFiles(params: {
         visionBudget,
       });
       filesProcessed.push(extracted.summary);
-      if (extracted.text) textChunks.push(extracted.text);
+      if (extracted.text) {
+        textChunks.push(extracted.text);
+        extractedFileTexts.push({ name: file.originalname, text: extracted.text });
+      }
     }
   }
 
@@ -595,17 +720,55 @@ export async function ingestUploadedFiles(params: {
     ? inferProductsFromQuestion(combinedText, [], salesChannel).products
     : [];
 
-  const structuredPdf = extractStructuredPdfFields(combinedText);
-  const fileGaps = filesProcessed
-    .filter((f) => f.kind === "pdf" && (f.status === "error" || f.status === "skipped"))
-    .map((f) =>
-      f.status === "error"
-        ? `Could not extract text from ${f.name} (corrupt or invalid PDF structure).`
-        : `PDF ${f.name} contains no selectable text layer (OCR required).`
-    );
+  // Extract certificates and BOM rows per individual file so model numbers and expiry dates never bleed across uploads
+  const mergedCertsByKey = new Map<string, ExtractedCertificateRecord>();
+  const mergedBomByKey = new Map<string, ExtractedProjectPart>();
+  const perFileInputs =
+    extractedFileTexts.length > 0
+      ? extractedFileTexts
+      : combinedText
+      ? [{ name: "user-note", text: combinedText }]
+      : [];
+
+  for (const entry of perFileInputs) {
+    const parsedFile = extractStructuredPdfFields(entry.text, entry.name);
+    for (const cert of parsedFile.extractedCertificates) {
+      const key = `${cert.standard}|${cert.modelNumber ?? ""}|${cert.sourceFile ?? ""}`;
+      if (!mergedCertsByKey.has(key)) mergedCertsByKey.set(key, cert);
+    }
+    for (const part of parsedFile.bomParts) {
+      const key = part.name.toLowerCase();
+      if (!mergedBomByKey.has(key)) mergedBomByKey.set(key, part);
+    }
+  }
+  const structuredPdf = {
+    extractedCertificates: Array.from(mergedCertsByKey.values()),
+    bomParts: Array.from(mergedBomByKey.values()),
+  };
+
+  const expiredCertGaps = structuredPdf.extractedCertificates
+    .map((c) => {
+      const expIso = normalizeCertDateIso(c.expiryDate);
+      if (expIso && expIso < effectiveAsOfDate) {
+        return `Certificate ${c.standard} (${c.sourceFile ?? c.modelNumber ?? "upload"}) expired on ${expIso} (before ${effectiveAsOfDate}).`;
+      }
+      return null;
+    })
+    .filter((g): g is string => Boolean(g));
+
+  const fileGaps = [
+    ...filesProcessed
+      .filter((f) => f.kind === "pdf" && (f.status === "error" || f.status === "skipped"))
+      .map((f) =>
+        f.status === "error"
+          ? `Could not extract text from ${f.name} (corrupt or invalid PDF structure).`
+          : `PDF ${f.name} contains no selectable text layer (OCR required).`
+      ),
+    ...expiredCertGaps,
+  ];
 
   const cfg = getOctoConfig();
-  if (cfg.vaultItemMistral && combinedText.trim().length > 0) {
+  if (!params.skipExternalCalls && cfg.vaultItemMistral && combinedText.trim().length > 0) {
     try {
       const atlasList = JURISDICTION_ATLAS.map((j) => `${j.id}=${j.name}`).join(", ");
       const systemPrompt = [

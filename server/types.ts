@@ -52,6 +52,8 @@ export interface CertificateRecord {
   issuer: string;
   filename: string;
   verified: boolean;
+  issueDate?: string | null;
+  expiryDate?: string | null;
   createdAt: string;
 }
 

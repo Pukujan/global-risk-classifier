@@ -10,6 +10,11 @@ import cors from "cors";
 import multer from "multer";
 import { octoClient, getOctoConfig } from "./octoClient.js";
 import { ingestUploadedFiles } from "./projectIngest.js";
+import {
+  buildGoldenPacketZip,
+  runGoldenVerificationSuite,
+  type GoldenSuiteReport,
+} from "./goldenBenchmark.js";
 import { storage } from "./storage.js";
 import {
   getJurisdictionHierarchyLadders,
@@ -3954,6 +3959,40 @@ function readBenchmarkReportSnapshot(): BenchmarkSnapshot | null {
     return null;
   }
 }
+
+let cachedGoldenSuite: { at: number; report: GoldenSuiteReport } | null = null;
+const GOLDEN_SUITE_TTL_MS = 60_000;
+
+app.get("/api/benchmarks/golden-suite", async (req, res) => {
+  const forceRefresh = req.query.refresh === "true";
+  const now = Date.now();
+  if (!forceRefresh && cachedGoldenSuite && now - cachedGoldenSuite.at < GOLDEN_SUITE_TTL_MS) {
+    res.json(cachedGoldenSuite.report);
+    return;
+  }
+  try {
+    const report = await runGoldenVerificationSuite();
+    cachedGoldenSuite = { at: now, report };
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to execute golden verification suite",
+    });
+  }
+});
+
+app.get("/api/benchmarks/golden-packets/:id/download", (req, res) => {
+  const packetId = String(req.params.id ?? "").trim();
+  const zip = buildGoldenPacketZip(packetId);
+  if (!zip) {
+    res.status(404).json({ error: "Unknown or sealed golden packet ID" });
+    return;
+  }
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", `attachment; filename="${zip.filename}"`);
+  res.setHeader("Content-Length", String(zip.buffer.byteLength));
+  res.send(zip.buffer);
+});
 
 app.get("/v1/benchmarks", (_req, res) => {
   const snapshot = readBenchmarkReportSnapshot();
