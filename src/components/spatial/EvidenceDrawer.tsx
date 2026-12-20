@@ -36,6 +36,26 @@ import {
 } from "../../lib/sourceCatalog.js";
 import type { HubTabId } from "./WorkspaceShellNav.js";
 
+const FORECAST_GAP_LABELS: Record<string, string> = {
+  insufficient_gdelt_history_for_90d_zscore:
+    "Not enough 90-day news history collected yet to measure news spikes — relying on ship traffic and historical baseline for now.",
+  gdelt_media_signal_unavailable:
+    "Global news signal feed is temporarily unavailable for this shipping lane.",
+  non_commercial_portwatch_disabled:
+    "Research ship-traffic trend feed is turned off in commercial-only mode.",
+};
+
+export function formatForecastGap(gap: string): string {
+  const trimmed = gap.trim();
+  if (!trimmed) return "";
+  if (FORECAST_GAP_LABELS[trimmed]) return FORECAST_GAP_LABELS[trimmed];
+  if (/^[a-z0-9_]+$/.test(trimmed) && trimmed.includes("_")) {
+    const words = trimmed.replace(/_/g, " ");
+    return words.charAt(0).toUpperCase() + words.slice(1) + ".";
+  }
+  return trimmed;
+}
+
 export type EvidenceDrawerTarget =
   | { kind: "pillar"; pillar: FivePillarScorecardItem }
   | { kind: "corridor"; forecast: CorridorDisruptionForecast }
@@ -534,7 +554,7 @@ function PillarEvidenceBody({
         <button
           type="button"
           onClick={() => onSelectHubTab(targetTab)}
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <span>{targetTabLabel[targetTab]}</span>
           <ArrowUpRight size={13} />
@@ -661,7 +681,7 @@ function CorridorEvidenceBody({
           </div>
           <ul className="m-0 pl-4 grid gap-1 text-[11.5px] leading-snug text-foreground">
             {forecast.unknownGaps.map((gap, idx) => (
-              <li key={idx}>{gap}</li>
+              <li key={idx}>{formatForecastGap(gap)}</li>
             ))}
           </ul>
         </div>
@@ -680,7 +700,7 @@ function CorridorEvidenceBody({
         <button
           type="button"
           onClick={() => onSelectHubTab("logistics")}
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <span>Open Logistics &amp; Ports</span>
           <ArrowUpRight size={13} />
@@ -792,7 +812,7 @@ function TariffEvidenceBody({
               `Explain the stacked import duties for HS ${tariff.hs6Code} from ${tariff.originId.toUpperCase()} to ${tariff.destinationId.toUpperCase()} (${tariff.stackedNonFtaPct}% total).`
             )
           }
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <MessageSquare size={13} />
           <span>Explain in Chat</span>
@@ -866,7 +886,7 @@ function PartTariffEvidenceBody({
         <button
           type="button"
           onClick={() => onSelectHubTab("tariffs")}
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <span>Open Trade &amp; Duties</span>
           <ArrowUpRight size={13} />
@@ -957,7 +977,7 @@ function RulingEvidenceBody({
                 `Explain how "${item.title}" applies to my active product and route.`
             )
           }
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <MessageSquare size={13} />
           <span>Explain in Chat</span>
@@ -1023,7 +1043,7 @@ function FeedEvidenceBody({
               `Explain what the "${feed.label}" data source covers and how it affects my risk results.`
             )
           }
-          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
         >
           <MessageSquare size={13} />
           <span>Ask in Chat</span>
@@ -1077,7 +1097,7 @@ function SupplierPartEvidenceBody({
           <button
             type="button"
             onClick={() => onSelectHubTab("uploads")}
-            className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+            className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
           >
             <FileUp size={13} />
             <span>Upload BOM / Certs</span>
