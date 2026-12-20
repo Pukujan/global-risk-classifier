@@ -146,7 +146,7 @@ const GRAPH_NODES: VisualNode[] = [
   },
   {
     id: "TariffRule",
-    label: "Duties & HS6",
+    label: "Duties",
     role: "Stacked base duties, surcharges, and FTA rules linked to customs codes and markets.",
     x: 584,
     y: 170,
