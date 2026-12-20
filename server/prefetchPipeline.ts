@@ -1380,11 +1380,9 @@ export async function syncTariffsFromOfficialApis(
     return { synced };
   }
 
-  // Bulk Bronze -> Silver -> Gold USITC + Chapter 99 + UK Trade Tariff v2 ingestion
-  const [usitcRes, ukRes] = await Promise.all([
-    fetchUsitcFullSchedule(),
-    fetchUkTradeTariffV2(),
-  ]);
+  // Bulk Bronze -> Silver -> Gold USITC + Chapter 99 + UK Trade Tariff v2 ingestion (sequential to bound peak heap)
+  const usitcRes = await fetchUsitcFullSchedule();
+  const ukRes = await fetchUkTradeTariffV2();
 
   if (usitcRes.usitcManifest) setDatasetManifest(usitcRes.usitcManifest);
   if (usitcRes.ch99Manifest) setDatasetManifest(usitcRes.ch99Manifest);
@@ -1696,13 +1694,13 @@ export async function runFullEltCycle(): Promise<{
   const startedAt = new Date().toISOString();
   // Only archive what was actually fetched this cycle. Never export the in-memory baseline.
   const observations: Observation[] = [];
-  const [tariffs, sanctions, corridors, statutes, prefetch] = await Promise.all([
-    syncTariffsFromOfficialApis(undefined, observations),
-    syncSanctionsFromOfficialLists(undefined, observations),
-    syncCorridorPulse(observations),
-    syncStructuredStatutes().catch(() => ({ quorumIngested: 0 })),
-    runPrefetchPipeline(undefined, { observations }).catch(() => ({ results: [] as PrefetchItemResult[] })),
-  ]);
+  const tariffs = await syncTariffsFromOfficialApis(undefined, observations);
+  const sanctions = await syncSanctionsFromOfficialLists(undefined, observations);
+  const corridors = await syncCorridorPulse(observations);
+  const statutes = await syncStructuredStatutes().catch(() => ({ quorumIngested: 0 }));
+  const prefetch = await runPrefetchPipeline(undefined, { observations }).catch(() => ({
+    results: [] as PrefetchItemResult[],
+  }));
   const regNowIso = new Date().toISOString();
   setDatasetManifest({
     dataset: "grc-regulatory-inventory",
@@ -1756,21 +1754,31 @@ export function startEltScheduler(intervalMinutes?: number): NodeJS.Timeout | nu
  */
 export async function warmUpLiveFeedsOnStartup(): Promise<void> {
   const t0 = Date.now();
-  const [sanctionsRes, tariffsRes, corridorsRes, statutesRes] = await Promise.allSettled([
-    syncSanctionsFromOfficialLists(),
-    syncTariffsFromOfficialApis(),
-    syncCorridorPulse(),
-    syncStructuredStatutes(),
-  ]);
+  let sanctionsSynced = 0;
+  let tariffsSynced = 0;
+  let corridorsSynced = 0;
+  let statutesSynced = 0;
 
-  const sanctionsSynced =
-    sanctionsRes.status === "fulfilled" ? sanctionsRes.value.synced : 0;
-  const tariffsSynced =
-    tariffsRes.status === "fulfilled" ? tariffsRes.value.synced : 0;
-  const corridorsSynced =
-    corridorsRes.status === "fulfilled" ? corridorsRes.value.synced : 0;
-  const statutesSynced =
-    statutesRes.status === "fulfilled" ? statutesRes.value.quorumIngested : 0;
+  try {
+    sanctionsSynced = (await syncSanctionsFromOfficialLists()).synced;
+  } catch (err) {
+    console.warn("Startup warm-up sanctions failed:", err instanceof Error ? err.message : String(err));
+  }
+  try {
+    tariffsSynced = (await syncTariffsFromOfficialApis()).synced;
+  } catch (err) {
+    console.warn("Startup warm-up tariffs failed:", err instanceof Error ? err.message : String(err));
+  }
+  try {
+    corridorsSynced = (await syncCorridorPulse()).synced;
+  } catch (err) {
+    console.warn("Startup warm-up corridors failed:", err instanceof Error ? err.message : String(err));
+  }
+  try {
+    statutesSynced = (await syncStructuredStatutes()).quorumIngested;
+  } catch (err) {
+    console.warn("Startup warm-up statutes failed:", err instanceof Error ? err.message : String(err));
+  }
 
   const warmNowIso = new Date().toISOString();
   setDatasetManifest({
@@ -1796,8 +1804,9 @@ export async function warmUpLiveFeedsOnStartup(): Promise<void> {
   }));
 
   const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
+  const rssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
   console.log(
-    `Startup warm-up finished (${elapsedSec}s): sanctions=${sanctionsSynced} tariffs=${tariffsSynced} corridors=${corridorsSynced} statutes=${statutesSynced} autoPromoted=${promoRes.promoted}/${promoRes.evaluated}`
+    `Startup warm-up finished (${elapsedSec}s, rss=${rssMb}MB): sanctions=${sanctionsSynced} tariffs=${tariffsSynced} corridors=${corridorsSynced} statutes=${statutesSynced} autoPromoted=${promoRes.promoted}/${promoRes.evaluated}`
   );
 }
 
