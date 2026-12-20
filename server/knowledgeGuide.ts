@@ -177,6 +177,9 @@ export function isGenericNonProductName(name: string): boolean {
   return false;
 }
 
+const PURE_NAVIGATION_COMMAND_RE =
+  /^(?:show|open|go\s+to|switch\s+to|take\s+me\s+to|view|export)\s+(?:the\s+)?(?:3d\s+)?(?:blueprint|globe|map|world\s+map|route\s+map|3d\s+graph|graph|suppliers?|factories|duties|tariffs?|rulings?|customs\s+rulings?|logistics|ports?|uploads?|benchmarks?|data\s*&\s*benchmarks?|overview|analytics|hub|intelligence\s+hub|vr(?:\s+lab)?|pdf|report|briefing)(?:\s+(?:tab|view|page|screen))?$/i;
+
 export function inferProductsFromQuestion(
   question: string,
   fallbackProducts: ProductSpec[],
@@ -184,7 +187,11 @@ export function inferProductsFromQuestion(
   options?: { explainOnly?: boolean }
 ): { products: ProductSpec[]; inferred: boolean } {
   const trimmedQ = question.trim();
-  if (options?.explainOnly || /^explain\s+["“]/i.test(trimmedQ)) {
+  if (
+    options?.explainOnly ||
+    /^explain\s+["“]/i.test(trimmedQ) ||
+    PURE_NAVIGATION_COMMAND_RE.test(trimmedQ)
+  ) {
     return { products: fallbackProducts, inferred: false };
   }
 
@@ -192,7 +199,7 @@ export function inferProductsFromQuestion(
 
   // 1a. Explicit correction / switch target ("not a plastic recycler — switch my research to a commercial solar freeze dryer")
   const explicitTargetMatch = rawQ.match(
-    /\b(?:switch(?:\s+(?:my|our|the)\s+(?:research|project|guide|setup|system|focus|product))?\s+to|change(?:\s+(?:my|our|the)\s+(?:research|project|guide|setup|system|product))?\s+to|pivot\s+to|replace\s+(?:it|this|that)\s+with|instead\s+(?:research|use|do|look\s+at|make|build|buy))\s+(?:a\s+|an\s+|the\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 -]{2,52}?)(?:\s+(?:for|in|from|to|into|across|near|at|instead)\b|[.,!?;—–]|$)/i
+    /\b(?:switch(?:\s+(?:this|it|that|(?:my|our|the)\s+(?:research|project|guide|setup|system|focus|product)))?\s+to|change(?:\s+(?:my|our|the)\s+(?:research|project|guide|setup|system|product))?\s+to|pivot\s+to|replace\s+(?:it|this|that)\s+with|instead\s+(?:research|use|do|look\s+at|make|build|buy))\s+(?:a\s+|an\s+|the\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 -]{2,64}?)(?:\s+(?:for|in|from|to|into|across|near|at|instead)\b|[.,!?;—–]|$)/i
   );
   if (explicitTargetMatch) {
     const targetRaw = explicitTargetMatch[1].trim().replace(/\s+/g, " ");
@@ -245,7 +252,7 @@ export function inferProductsFromQuestion(
       q
     );
   const mentionsEbike =
-    /\b(e-?bike|e-?bikes|electric bike|electric bikes|micromobility|scooter)\b/.test(
+    /\b(e-?bike|e-?bikes|electric\s+bikes?|electric\s+bicycles?|micromobility|scooter)\b/.test(
       q
     ) && (!hasNonEbikeActiveProduct || explicitMobilitySwitch);
   const mentionsBattery =
@@ -378,7 +385,7 @@ export function inferProductsFromQuestion(
   }
 
   const customMatch = q.match(
-    /\b(agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|cold[- ]?chain vaccine freezers?|vaccine freezers?|desalination units?|marine desalination|surgical robotics?|surgical robots?|coffee roasters?|thermal cyclers?|sequencing reagents?|construction equipment|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
+    /\b(solar\s+freeze\s+dryers?|freeze\s+dryers?|cold[- ]?storage\s+milk\s+chillers?|milk\s+chillers?|chillers?|solar\s+pv\s+micro-?inverters?|micro-?inverters?|plastic\s+shredders?(?:\s+and\s+recyclers?)?|organic\s+cotton(?:\s+apparel(?:\s+and\s+yarn)?)?|cotton\s+apparel|gene\s+sequenc\w*(?:\s+pcr)?(?:\s+workstations?|\s+instruments?)?|pcr\s+(?:workstations?|instruments?)|smart\s+health\s+wearables?|apparel|garments?|agricultural machinery|farm equipment|industrial machinery|food processing machinery|cold[- ]?chain equipment|cold[- ]?chain vaccine freezers?|vaccine freezers?|desalination units?|marine desalination|surgical robotics?|surgical robots?|coffee roasters?|thermal cyclers?|sequencing reagents?|construction equipment|tractors?|harvesters?|drones?|robotics?|robots?|solar panels?|solar inverters?|wind turbines?|heat pumps?|ev chargers?|electric vehicles?|smartwatch(?:es)?|smart glasses|wearables?|medical devices?|diagnostic equipment|ultrasound|biotech|lab equipment|espresso machines?|coffee machines?|electric skateboards?|consumer electronics|servers?|pcb|laptops?|phones?|sensors?|3d printers?|vr headsets?|smart irrigation|water purification|textiles|pharmaceuticals?)\b/
   );
   if (customMatch) {
     const label = customMatch[1]
@@ -432,6 +439,38 @@ export function inferProductsFromQuestion(
     }
   }
 
+  // Catch leading-noun phrasing like "Solar freeze dryer built in Vietnam and sold in Germany"
+  const leadingPhrase = trimmedQ.match(
+    /^([a-z0-9][a-z0-9 &/-]{2,56}?)\s+(?:built|made|manufactured|assembled|sourced|exported|imported|shipped|moving|sold)\s+(?:in|from|to|into)\b/i
+  );
+  if (leadingPhrase && (fallbackProducts.length === 0 || explicitSwitchVerb)) {
+    const candidate = leadingPhrase[1].trim().replace(/^(?:a|an|the|my|our)\s+/i, "");
+    if (
+      candidate.length >= 3 &&
+      !isGenericNonProductName(candidate) &&
+      !/\b(regulations?|rules?|tariffs?|requirements?|risks?|routes?|what|which|how|why|when|where|can|should|does)\b/i.test(
+        candidate
+      )
+    ) {
+      const label = candidate
+        .split(/\s+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+      return {
+        products: [
+          {
+            id: `prod-custom-${candidate.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            name: label,
+            type: "custom",
+            isStandalone: true,
+            salesChannel,
+          },
+        ],
+        inferred: true,
+      };
+    }
+  }
+
   return { products: fallbackProducts, inferred: false };
 }
 
@@ -439,12 +478,16 @@ export function inferStopsFromQuestion(
   question: string,
   fallbackStops: RouteStop[]
 ): { stops: RouteStop[]; inferred: boolean } {
-  const q = question.toLowerCase();
+  const trimmedQ = question.trim();
+  if (PURE_NAVIGATION_COMMAND_RE.test(trimmedQ)) {
+    return { stops: fallbackStops, inferred: false };
+  }
+  const q = trimmedQ.toLowerCase();
 
   // Multi-state USA pipeline (e.g. "build and sell e bikes in usa in multiple states")
   if (
     (/\b(usa|u\.s\.|us|united states)\b/.test(q) &&
-      /\b(multiple states|multi[- ]?state|several states|across states|all states|states)\b/.test(q)) ||
+      /\b(multiple states|multi[- ]?state|several states|across states|all states)\b/.test(q)) ||
     /\bmultiple us states\b/.test(q)
   ) {
     const buildInUs = /\b(build|make|manufacture|assemble)\b/.test(q);
@@ -513,9 +556,15 @@ export function inferStopsFromQuestion(
     [/\bindia\b|\bbengaluru\b|\bchennai\b/, "in"],
   ];
 
+  // Strip negated place clauses ("sell it in Germany instead of India") before place extraction
+  const qPlaces = q.replace(
+    /\b(?:instead\s+of|rather\s+than|not(?:\s+in|\s+from|\s+to)?)\s+(?:in\s+|from\s+|to\s+)?[a-z][a-z .]{1,24}(?=[,.;?!]|$)/gi,
+    " "
+  );
+
   const found: Array<{ id: string; pos: number }> = [];
   for (const [re, id] of placePatterns) {
-    const m = re.exec(q);
+    const m = re.exec(qPlaces);
     if (m && !found.some((f) => f.id === id)) {
       found.push({ id, pos: m.index });
     }
@@ -524,7 +573,7 @@ export function inferStopsFromQuestion(
   // Catch generic USA / United States mentions if no specific US state/city was already matched
   const hasUsStop = found.some((f) => ["nyc", "nj", "ca", "tx"].includes(f.id));
   if (!hasUsStop) {
-    const usMatch = /\b(usa|u\.s\.a\.|u\.s\.|united states|america)\b/.exec(q);
+    const usMatch = /\b(usa|u\.s\.a\.|u\.s\.|united states|america)\b/.exec(qPlaces);
     if (usMatch) {
       found.push({ id: "nyc", pos: usMatch.index });
     }
@@ -534,7 +583,7 @@ export function inferStopsFromQuestion(
     /\b(not\s+(?:trying\s+to\s+)?sell|don'?t\s+(?:want|wanna)\s+to\s+sell|not\s+selling|for\s+my\s+own|own\s+company|self-?use|use\s+it|operate\s+it|run\s+it|internal\s+use|use\s+for\s+my)\b/.test(
       q
     );
-  const assembleIntent = /\b(assemble|assembly|assembled)\b/.test(q);
+  const assembleIntent = /\b(assemble|assembly|assembled|integrat\w*|packag\w*|final\s+test\w*)\b/.test(q);
   const destRole: RouteStopRole = selfUseIntent ? "use" : "sell";
 
   found.sort((a, b) => a.pos - b.pos);
@@ -548,7 +597,7 @@ export function inferStopsFromQuestion(
       };
     }
     const hasSupplyChainWords =
-      /\b(through|via|transit|combine|combines|hardware|assembl|factory|manufactur|route|pipeline|supply chain)\b/.test(
+      /\b(through|via|transit|combine|combines|hardware|assembl|integrat\w*|packag\w*|factory|manufactur|route|pipeline|supply chain)\b/.test(
         q
       );
     return {
@@ -589,8 +638,8 @@ export function inferStopsFromQuestion(
     }
     if (!alreadyInFallback && looksLikeNewRouteIntent) {
       const originCue = new RegExp(
-        `\\b(from|made in|manufactured in|sourced from|export(?:ing)? from|buy(?:ing)? from)\\s+[a-z\\s]{0,18}${q.slice(found[0].pos, found[0].pos + 4)}`
-      ).test(q);
+        `\\b(from|made in|manufactured in|sourced from|export(?:ing)? from|buy(?:ing)? from)\\s+[a-z\\s]{0,18}${qPlaces.slice(found[0].pos, found[0].pos + 4)}`
+      ).test(qPlaces);
       if (originCue) {
         const existingDest = fallbackStops.filter(
           (s) => (s.role === "sell" || s.role === "use") && s.id !== targetId

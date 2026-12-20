@@ -445,12 +445,17 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                 const b = GRAPH_NODES.find((n) => n.id === edge.to)!;
                 const highlighted =
                   selectedNodeId === a.id || selectedNodeId === b.id;
-                const midX = (a.x + b.x) / 2;
-                const midY = (a.y + b.y) / 2 - 12;
+                const isTariffToMarket =
+                  edge.from === "TariffRule" && edge.to === "Jurisdiction";
+                const pathD = isTariffToMarket
+                  ? `M ${a.x} ${a.y + 18} C ${a.x} 214, ${b.x - 10} 214, ${b.x - 10} ${b.y + 18}`
+                  : `M ${a.x} ${a.y} Q ${(a.x + b.x) / 2} ${(a.y + b.y) / 2 - 12} ${b.x} ${b.y}`;
+                const labelX = isTariffToMarket ? 334 : (a.x + b.x) / 2;
+                const labelY = isTariffToMarket ? 211 : (a.y + b.y) / 2 - 8;
                 return (
                   <g key={`${edge.from}-${edge.to}`}>
                     <path
-                      d={`M ${a.x} ${a.y} Q ${midX} ${midY} ${b.x} ${b.y}`}
+                      d={pathD}
                       fill="none"
                       stroke={highlighted ? "#34d399" : "#3f3f46"}
                       strokeWidth={highlighted ? 2 : 1.2}
@@ -462,16 +467,27 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                       }
                     />
                     {highlighted && (
-                      <text
-                        x={midX}
-                        y={midY + 4}
-                        textAnchor="middle"
-                        fontSize="9.5"
-                        fill="#a7f3d0"
-                        fontWeight={600}
-                      >
-                        {edge.label}
-                      </text>
+                      <g>
+                        <rect
+                          x={labelX - 30}
+                          y={labelY - 8}
+                          width={60}
+                          height={13}
+                          rx={4}
+                          fill="#09090b"
+                          fillOpacity={0.92}
+                        />
+                        <text
+                          x={labelX}
+                          y={labelY + 1.5}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fill="#a7f3d0"
+                          fontWeight={600}
+                        >
+                          {edge.label}
+                        </text>
+                      </g>
                     )}
                   </g>
                 );
@@ -480,9 +496,20 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
               {GRAPH_NODES.map((node) => {
                 const isSelected = node.id === selectedNodeId;
                 const isNeighbor = activeNode.neighbors.includes(node.id);
-                const count = node.statKey
-                  ? data.graphStats.vertexCounts[node.statKey]
-                  : undefined;
+                const rawCount =
+                  node.id === "TariffRule"
+                    ? data.modularSummary?.activeTariffLanesCount ||
+                      data.graphStats.vertexCounts.TariffRule ||
+                      0
+                    : node.statKey
+                    ? data.graphStats.vertexCounts[node.statKey]
+                    : undefined;
+                const compactCount =
+                  rawCount === undefined
+                    ? undefined
+                    : rawCount >= 1000
+                    ? `${(rawCount / 1000).toFixed(1)}k`
+                    : String(rawCount);
                 return (
                   <g
                     key={node.id}
@@ -529,16 +556,16 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                     >
                       {node.label}
                     </text>
-                    {count !== undefined && (
+                    {compactCount !== undefined && (
                       <text
-                        x={50}
+                        x={52}
                         y={3.5}
                         textAnchor="end"
                         fontSize="10"
                         fontWeight={700}
                         fill={node.color}
                       >
-                        {count}
+                        {compactCount}
                       </text>
                     )}
                   </g>
@@ -560,7 +587,13 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                 </strong>
                 {activeNode.statKey && (
                   <Badge variant="secondary">
-                    {data.graphStats.vertexCounts[activeNode.statKey] ?? 0} saved
+                    {(activeNode.id === "TariffRule"
+                      ? data.modularSummary?.activeTariffLanesCount ||
+                        data.graphStats.vertexCounts.TariffRule ||
+                        0
+                      : data.graphStats.vertexCounts[activeNode.statKey] ?? 0
+                    ).toLocaleString()}{" "}
+                    saved
                   </Badge>
                 )}
               </div>

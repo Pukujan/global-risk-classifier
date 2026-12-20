@@ -214,7 +214,7 @@ export function WorkspaceShellNav({
             />
 
             <div
-              className={`flex items-center h-9 rounded-[8px] border transition-colors min-w-0 max-w-[185px] sm:max-w-[330px] md:max-w-[390px] ${pillShellCls}`}
+              className={`flex items-center h-9 rounded-[8px] border transition-colors min-w-0 max-w-[235px] sm:max-w-[330px] md:max-w-[390px] ${pillShellCls}`}
             >
               <button
                 type="button"
@@ -239,7 +239,14 @@ export function WorkspaceShellNav({
                   size={13}
                   className={isClarity ? "text-[#15368A] shrink-0" : "text-[#78D5E3] shrink-0"}
                 />
-                <span className="truncate">{pillProductText}</span>
+                {hasProduct ? (
+                  <span className="truncate">{pillProductText}</span>
+                ) : (
+                  <>
+                    <span className="sm:hidden whitespace-nowrap">Projects</span>
+                    <span className="hidden sm:inline truncate">Projects &amp; Uploads</span>
+                  </>
+                )}
               </button>
 
               <span className={`h-4 w-px shrink-0 ${isClarity ? "bg-[#DCE3EE]" : "bg-[#1E2936]"}`} />
