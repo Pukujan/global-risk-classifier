@@ -834,7 +834,7 @@ export async function ingestStructuredStatuteCandidates(
         title: cand.title.slice(0, 160),
         jurisdictionId: cand.jurisdictionId,
         jurisdictionName: cand.jurisdictionName,
-        jurisdictionLevel: cand.jurisdictionId === "us" ? "federal" : "national",
+        jurisdictionLevel: cand.jurisdictionId === "eu" ? "supranational" : "country",
         parentJurisdictionId: null,
         reviewedChecklist: false,
         appliesToProductTypes: ["custom"],

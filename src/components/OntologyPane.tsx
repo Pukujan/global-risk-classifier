@@ -48,6 +48,13 @@ export interface OntologyData {
     autoPromotedCount: number;
     manualPromotedCount: number;
     pendingCount: number;
+    jurisdictionHierarchy?: Array<{
+      parentId: string;
+      parentName: string;
+      children: string[];
+    }>;
+    bridgedHs6Count?: number;
+    activeTariffLanesCount?: number;
   };
   graphStats: {
     provisioned: boolean;
@@ -93,12 +100,12 @@ const GRAPH_NODES: VisualNode[] = [
   {
     id: "Jurisdiction",
     label: "Markets",
-    role: "Countries, states, and cities nested by authority.",
+    role: "Countries, states, and cities nested upward (City → State → Country → Bloc) so local routes inherit parent rules automatically.",
     x: 84,
     y: 52,
     color: "#38bdf8",
     statKey: "Jurisdiction",
-    neighbors: ["LegalInstrument", "ComplianceRequirement"],
+    neighbors: ["LegalInstrument", "ComplianceRequirement", "TariffRule"],
   },
   {
     id: "LegalInstrument",
@@ -131,11 +138,21 @@ const GRAPH_NODES: VisualNode[] = [
   {
     id: "Component",
     label: "Components",
-    role: "Inner parts like lithium cells or compute silicon.",
+    role: "Inner parts and HS6 customs codes bridged directly to duties and safety rules.",
     x: 248,
     y: 170,
     color: "#f472b6",
-    neighbors: ["Product", "CertificationStandard"],
+    neighbors: ["Product", "CertificationStandard", "TariffRule"],
+  },
+  {
+    id: "TariffRule",
+    label: "Duties & HS6",
+    role: "Stacked base duties, surcharges, and FTA rules linked to customs codes and markets.",
+    x: 584,
+    y: 170,
+    color: "#fb923c",
+    statKey: "TariffRule",
+    neighbors: ["Component", "Jurisdiction"],
   },
   {
     id: "CertificationStandard",
@@ -152,7 +169,7 @@ const GRAPH_NODES: VisualNode[] = [
     label: "Proofs",
     role: "Cited government feeds and attached certificates.",
     x: 584,
-    y: 108,
+    y: 66,
     color: "#60a5fa",
     statKey: "AppCertificate",
     neighbors: ["ComplianceRequirement", "CertificationStandard"],
@@ -164,6 +181,8 @@ const GRAPH_EDGES: Array<{ from: string; to: string; label: string }> = [
   { from: "LegalInstrument", to: "ComplianceRequirement", label: "defines" },
   { from: "Product", to: "Component", label: "contains" },
   { from: "Product", to: "ComplianceRequirement", label: "triggers" },
+  { from: "Component", to: "TariffRule", label: "hs6 tariff" },
+  { from: "TariffRule", to: "Jurisdiction", label: "enforced in" },
   { from: "ComplianceRequirement", to: "CertificationStandard", label: "requires" },
   { from: "ComplianceRequirement", to: "EvidenceSource", label: "verified by" },
 ];
@@ -680,6 +699,32 @@ export function OntologyPane({ data, onRefresh }: OntologyPaneProps) {
                 </div>
               )}
             </div>
+            {(data.modularSummary.jurisdictionHierarchy?.length ||
+              (data.modularSummary.bridgedHs6Count ?? 0) > 0) && (
+              <div className="md:col-span-2 rounded-xl border border-zinc-800 bg-zinc-950/75 p-3 grid gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                    <Network className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Place-Tree Inheritance &amp; Customs Bridges</span>
+                  </div>
+                  {(data.modularSummary.bridgedHs6Count ?? 0) > 0 && (
+                    <Badge variant="success">
+                      {data.modularSummary.bridgedHs6Count!.toLocaleString()} HS6 customs codes bridged
+                    </Badge>
+                  )}
+                </div>
+                {data.modularSummary.jurisdictionHierarchy &&
+                  data.modularSummary.jurisdictionHierarchy.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {data.modularSummary.jurisdictionHierarchy.map((ladder) => (
+                        <Badge key={ladder.parentId} variant="outline">
+                          {ladder.parentId.toUpperCase()} ← {ladder.children.join(", ")}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

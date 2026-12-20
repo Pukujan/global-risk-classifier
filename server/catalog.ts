@@ -380,17 +380,72 @@ export const JURISDICTION_ATLAS: JurisdictionSummary[] = [
   },
 ];
 
+const JURISDICTION_ID_ALIASES: Record<string, string> = {
+  gb: "uk",
+};
+
+const EXTERNAL_PARENT_NAMES: Record<string, string> = {
+  uk: "United Kingdom",
+  ca_country: "Canada",
+};
+
 export function resolveJurisdictionChain(jurisdictionId: string): string[] {
-  const byId = new Map(JURISDICTION_ATLAS.map((j) => [j.id, j]));
+  const raw = jurisdictionId.trim().toLowerCase();
+  const startId = JURISDICTION_ID_ALIASES[raw] ?? raw;
+  const byId = new Map(JURISDICTION_ATLAS.map((j) => [j.id.toLowerCase(), j]));
   const chain: string[] = [];
-  let cursor = byId.get(jurisdictionId);
+  let cursor = byId.get(startId);
   const visited = new Set<string>();
-  while (cursor && !visited.has(cursor.id)) {
-    chain.push(cursor.id);
-    visited.add(cursor.id);
-    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+  while (cursor && !visited.has(cursor.id.toLowerCase())) {
+    const cid = cursor.id.toLowerCase();
+    chain.push(cid);
+    visited.add(cid);
+    if (!cursor.parentId) break;
+    const parentId = cursor.parentId.toLowerCase();
+    if (parentId.endsWith("_unreviewed")) break;
+    const next = byId.get(parentId);
+    if (next) {
+      cursor = next;
+    } else {
+      if (!visited.has(parentId)) {
+        chain.push(parentId);
+        visited.add(parentId);
+      }
+      break;
+    }
   }
-  return chain.length > 0 ? chain : [jurisdictionId];
+  return chain.length > 0 ? chain : [startId];
+}
+
+export function getJurisdictionHierarchyLadders(): Array<{
+  parentId: string;
+  parentName: string;
+  children: string[];
+}> {
+  const byId = new Map(JURISDICTION_ATLAS.map((j) => [j.id.toLowerCase(), j]));
+  const grouped = new Map<string, string[]>();
+
+  for (const j of JURISDICTION_ATLAS) {
+    if (!j.parentId) continue;
+    const pId = j.parentId.toLowerCase();
+    if (pId.endsWith("_unreviewed")) continue;
+    const list = grouped.get(pId) ?? [];
+    list.push(j.code || j.id.toUpperCase());
+    grouped.set(pId, list);
+  }
+
+  return Array.from(grouped.entries())
+    .map(([parentId, children]) => {
+      const parentLoc = byId.get(parentId);
+      const parentName =
+        parentLoc?.name ?? EXTERNAL_PARENT_NAMES[parentId] ?? parentId.toUpperCase();
+      return {
+        parentId,
+        parentName,
+        children: Array.from(new Set(children)).sort(),
+      };
+    })
+    .sort((a, b) => b.children.length - a.children.length);
 }
 
 export function searchLocations(query: string): JurisdictionSummary[] {

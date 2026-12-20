@@ -12,6 +12,7 @@ import { octoClient, getOctoConfig } from "./octoClient.js";
 import { ingestUploadedFiles } from "./projectIngest.js";
 import { storage } from "./storage.js";
 import {
+  getJurisdictionHierarchyLadders,
   JURISDICTION_ATLAS,
   PRODUCT_TEMPLATES,
   resolveJurisdictionChain,
@@ -80,6 +81,7 @@ import {
   getCorridorDailyHistory,
   getCorridorEventsForTarget,
   getSanctionsCoverageStatus,
+  getTariffBridgeStats,
   getTariffCoverageStatus,
   hydrateCorridorEventsFromGraph,
   OFFICIAL_SOURCE_REGISTRY,
@@ -96,6 +98,8 @@ import {
 import {
   autoPromoteVerifiedOntologyCandidates,
   buildModularOntologySummary,
+  extractConceptSlug,
+  isNoisyGenericConcept,
 } from "./ontologyPromotion.js";
 import { forecastCorridor30d } from "./feeds/corridorForecaster.js";
 import type { CorridorDailyObservation } from "./dataModel.js";
@@ -1172,10 +1176,27 @@ app.get("/api/ontology", async (_req, res) => {
     octoClient.listFiles(),
   ]);
   const allCandidates = queue.filter((q) => q.itemType === "ontology_candidate");
-  const pendingCandidates = allCandidates.filter((q) => q.status === "pending");
-  const promotedConcepts = allCandidates.filter((q) => q.status === "approved");
+  const cleanCandidates = allCandidates.filter(
+    (q) => q.status !== "rejected" && !isNoisyGenericConcept(extractConceptSlug(q))
+  );
+  const pendingCandidates = cleanCandidates.filter((q) => q.status === "pending");
+  const seenPromotedSlugs = new Set<string>();
+  const promotedConcepts = cleanCandidates
+    .filter((q) => q.status === "approved")
+    .sort((a, b) => (b.resolvedAt ?? b.createdAt).localeCompare(a.resolvedAt ?? a.createdAt))
+    .filter((q) => {
+      const slug = extractConceptSlug(q);
+      if (seenPromotedSlugs.has(slug)) return false;
+      seenPromotedSlugs.add(slug);
+      return true;
+    });
   const effectiveVersion = `1.${promotedConcepts.length}.0`;
-  const modularSummary = buildModularOntologySummary(allCandidates, schema.version);
+  const tariffBridgeStats = getTariffBridgeStats();
+  const modularSummary = buildModularOntologySummary(cleanCandidates, schema.version, {
+    jurisdictionHierarchy: getJurisdictionHierarchyLadders(),
+    bridgedHs6Count: tariffBridgeStats.bridgedHs6Count,
+    activeTariffLanesCount: tariffBridgeStats.activeTariffLanesCount,
+  });
 
   res.json({
     schema: {
