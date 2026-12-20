@@ -10,6 +10,7 @@ import {
   getCorridorSourceLinks,
   getJurisdictionPortals,
 } from "../src/lib/sourceCatalog.js";
+import { formatForecastGap } from "../src/components/spatial/EvidenceDrawer.js";
 
 const FALLBACK = "### Live research model is momentarily unreachable";
 
@@ -115,5 +116,28 @@ describe("sourceCatalog official URLs", () => {
       expect(portals.length, `expected official portals for ${id}`).toBeGreaterThanOrEqual(1);
       expect(portals[0].url).toMatch(/^https:\/\//);
     }
+  });
+});
+
+describe("formatForecastGap", () => {
+  it("translates known corridor gap codes into plain English", () => {
+    expect(formatForecastGap("insufficient_gdelt_history_for_90d_zscore")).toBe(
+      "Not enough 90-day news history collected yet to measure news spikes — relying on ship traffic and historical baseline for now."
+    );
+    expect(formatForecastGap("gdelt_media_signal_unavailable")).toBe(
+      "Global news signal feed is temporarily unavailable for this shipping lane."
+    );
+    expect(formatForecastGap("non_commercial_portwatch_disabled")).toBe(
+      "Research ship-traffic trend feed is turned off in commercial-only mode."
+    );
+  });
+
+  it("humanizes unknown snake_case gap tokens and preserves normal prose", () => {
+    expect(formatForecastGap("missing_canal_draft_data")).toBe(
+      "Missing canal draft data."
+    );
+    expect(formatForecastGap("Official advisory page timed out today.")).toBe(
+      "Official advisory page timed out today."
+    );
   });
 });
