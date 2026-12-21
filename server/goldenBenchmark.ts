@@ -264,7 +264,7 @@ export const PUBLIC_GOLDEN_PACKETS: readonly GoldenPacketDefinition[] = [
           "Part Name,Origin Country,Supplier,HS Code,Part Number",
           "6-Axis Robotic Arm,JP,Fanuc Corp,847950,RBT-600",
           "Edge Vision SoC,CN,HiSilicon,854231,SOC-910",
-          "Radio Telemetry Module,CN,Huawei Technologies Co., Ltd.,851762,RF-5G",
+          'Radio Telemetry Module,CN,"Huawei Technologies Co., Ltd.",851762,RF-5G',
           "Servo Drive Motor,DE,Bosch GmbH,850152,SRV-12",
         ].join("\n")
       ),

@@ -128,6 +128,7 @@ function shouldSkipArchivePath(entryName: string): boolean {
       part === "__MACOSX" ||
       part === "node_modules" ||
       part === ".git" ||
+      part.toUpperCase() === "ANSWER_KEY.MD" ||
       part.startsWith(".")
     ) {
       return true;
@@ -774,6 +775,7 @@ export async function ingestUploadedFiles(params: {
       const systemPrompt = [
         "You are a senior hardware, trade, and regulatory research co-pilot analyzing real files uploaded by a user (PDFs, BOMs, spreadsheets, notes, photos, or ZIP archives).",
         "Extract ONLY facts grounded in the uploaded content. NEVER invent fake e-bike or lithium-battery parts if the files are about another product.",
+        `Today's evaluation date is ${effectiveAsOfDate}. Treat any certificate expiryDate earlier than ${effectiveAsOfDate} as ALREADY EXPIRED (never say 'expires soon'). Always highlight every unreadable/corrupt file and expired certificate.`,
         `Valid jurisdiction IDs for routeStops: ${atlasList}`,
         "Return ONLY valid JSON with this exact shape:",
         JSON.stringify({
@@ -800,7 +802,11 @@ export async function ingestUploadedFiles(params: {
             { role: "system", content: systemPrompt },
             {
               role: "user",
-              content: `Uploaded files (${filesProcessed.map((f) => f.name).join(", ")}):\n\n${combinedText}`,
+              content: `Uploaded files (${filesProcessed.map((f) => f.name).join(", ")}):\n\n${combinedText}${
+                fileGaps.length > 0
+                  ? `\n\nDeterministic file & expiry alerts detected:\n${fileGaps.map((g) => `- ${g}`).join("\n")}`
+                  : ""
+              }`,
             },
           ],
           temperature: 0.2,
@@ -893,10 +899,22 @@ export async function ingestUploadedFiles(params: {
             }
           : null;
 
-        const summaryMarkdown =
+        const baseSummaryMarkdown =
           typeof parsed.summaryMarkdown === "string" && parsed.summaryMarkdown.trim()
             ? parsed.summaryMarkdown.trim()
             : `## Project Files Read: ${projectTitle}\n\nRead **${filesProcessed.filter((f) => f.status === "read").length}** file(s).`;
+
+        const missingFileGapLines = fileGaps.filter((g) => {
+          const fnameMatch = g.match(/([A-Za-z0-9._-]+\.(?:pdf|csv|tsv|xlsx|zip))/i);
+          if (fnameMatch?.[1]) {
+            return !baseSummaryMarkdown.toLowerCase().includes(fnameMatch[1].toLowerCase());
+          }
+          return !baseSummaryMarkdown.toLowerCase().includes("expired");
+        });
+        const summaryMarkdown =
+          missingFileGapLines.length > 0
+            ? `${baseSummaryMarkdown}\n\n### Automated File & Expiry Checks\n${missingFileGapLines.map((g) => `- ${g}`).join("\n")}`
+            : baseSummaryMarkdown;
 
         const mergedParts: ExtractedProjectPart[] = [...extractedParts];
         for (const bp of structuredPdf.bomParts) {
@@ -972,12 +990,38 @@ export async function ingestUploadedFiles(params: {
   if (deterministicStops.length > 0) {
     summaryLines.push(
       `- **Detected route stops:** ${deterministicStops
-        .map(
-          (s) =>
-            JurisdictionName(s.id)
-        )
+        .map((s) => JurisdictionName(s.id))
         .join(" → ")}`
     );
+  }
+  if (structuredPdf.bomParts.length > 0) {
+    summaryLines.push("", "### Extracted Parts & Suppliers");
+    for (const part of structuredPdf.bomParts.slice(0, 12)) {
+      const details = [
+        part.originCountry ? `Origin: ${part.originCountry}` : "",
+        part.supplier ? `Supplier: ${part.supplier}` : "",
+        part.hsCode ? `HS: ${part.hsCode}` : "",
+        part.partNumber ? `Model: ${part.partNumber}` : "",
+      ].filter(Boolean);
+      summaryLines.push(`- **${part.name}**${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`);
+    }
+  }
+  if (structuredPdf.extractedCertificates.length > 0) {
+    summaryLines.push("", "### Extracted Certificates");
+    for (const cert of structuredPdf.extractedCertificates.slice(0, 12)) {
+      const details = [
+        cert.modelNumber ? `Model: ${cert.modelNumber}` : "",
+        cert.expiryDate ? `Expires: ${cert.expiryDate}` : "",
+        cert.sourceFile ? `File: ${cert.sourceFile}` : "",
+      ].filter(Boolean);
+      summaryLines.push(`- **${cert.standard}**${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`);
+    }
+  }
+  if (fileGaps.length > 0) {
+    summaryLines.push("", "### File & Expiry Alerts");
+    for (const gap of fileGaps) {
+      summaryLines.push(`- ${gap}`);
+    }
   }
   summaryLines.push(
     "",
