@@ -10,6 +10,7 @@ import {
 import {
   getAllDatasetManifests,
   getSanctionsCoverageStatus,
+  queryEffectiveLaneTariffs,
   screenEntitiesLocally,
 } from "./prefetchPipeline.js";
 import { parseXlsxBuffer, sheetToCsv } from "./xlsxParser.js";
@@ -55,6 +56,11 @@ export interface ExtractedProjectPart {
   sanctionsVerdict?: "confirmed_match" | "potential_match" | "clear" | "not_screened";
   sanctionsProgram?: string;
   matchedEntityName?: string;
+  dutyPct?: number | null;
+  dutyDestination?: string;
+  dutyFtaPct?: number | null;
+  dutyFtaProgram?: string | null;
+  dutyCitation?: string;
 }
 
 export interface ExtractedCertificateRecord {
@@ -85,9 +91,26 @@ export interface BomScreeningSummary {
   uniqueHsCodes: number;
   origins: Record<string, number>;
   sanctionsHitsCount: number;
+  confirmedSanctionsHitsCount: number;
+  reviewSanctionsHitsCount: number;
   sanctionsHits: BomSanctionsHitSummary[];
   expiredCertificatesCount: number;
   missingHsCount: number;
+  dutyDestination: string;
+  dutiesMatchedCount: number;
+  highDutyPartsCount: number;
+  maxDutyPct: number | null;
+  avgDutyPct: number | null;
+  topDutyParts: Array<{
+    partName: string;
+    partNumber?: string;
+    originCountry?: string;
+    hsCode?: string;
+    rowNumber?: number;
+    dutyPct: number;
+    ftaPct?: number | null;
+    ftaProgram?: string | null;
+  }>;
 }
 
 export interface CopilotTourStep {
@@ -113,6 +136,7 @@ export interface ProjectIngestResult {
   tourSteps: CopilotTourStep[];
   liveAnalyzed: boolean;
   bomScreeningSummary?: BomScreeningSummary;
+  indexedPageCount?: number;
 }
 
 export interface RawUploadedFile {
@@ -774,16 +798,239 @@ async function extractSingleFileContent(params: {
   };
 }
 
+// ============================================================================
+// Session-Scoped Full-Document Page Index (LRU-bounded for deep Chat Q&A)
+// ============================================================================
+
+interface IndexedDocumentChunk {
+  fileName: string;
+  pageNumber?: number;
+  sheetName?: string;
+  text: string;
+  lowerText: string;
+  tokenFreq: Map<string, number>;
+}
+
+const MAX_INDEXED_SESSIONS = 40;
+const MAX_INDEXED_CHARS_PER_SESSION = 1_500_000;
+const sessionDocumentStore = new Map<
+  string,
+  { chunks: IndexedDocumentChunk[]; totalChars: number }
+>();
+
+const PAGE_QA_STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "what", "does", "about",
+  "have", "has", "are", "was", "were", "will", "would", "could", "should", "can",
+  "say", "says", "said", "tell", "show", "find", "give", "how", "why", "when",
+  "where", "which", "who", "into", "over", "under", "your", "our", "their", "its",
+  "my", "me", "of", "in", "on", "at", "to", "by", "is", "it", "be", "as", "or", "an",
+  "page", "pg", "file", "pdf", "doc", "document", "uploaded", "upload", "sheet", "tab",
+]);
+
+function tokenizeForPageSearch(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9._-]+/)
+    .map((t) => t.replace(/^[._-]+|[._-]+$/g, ""))
+    .filter((t) => t.length >= 2 && !PAGE_QA_STOPWORDS.has(t));
+}
+
+function splitTextIntoIndexableChunks(
+  fileName: string,
+  rawText: string
+): Array<{ fileName: string; pageNumber?: number; sheetName?: string; text: string }> {
+  const cleaned = rawText
+    .replace(/\r/g, "")
+    .replace(/^\[(?:PDF|FILE|USER NOTE|IMAGE)[^\]]*\][^\n]*$/gim, "")
+    .trim();
+  if (!cleaned) return [];
+
+  const pageBlocks = splitIntoPageBlocks(cleaned);
+  if (pageBlocks.length > 1 || pageBlocks[0]?.pageNumber !== undefined) {
+    return pageBlocks
+      .filter((b) => b.text.trim().length > 0)
+      .map((b) => ({
+        fileName,
+        ...(b.pageNumber !== undefined ? { pageNumber: b.pageNumber } : {}),
+        text: b.text.trim(),
+      }));
+  }
+
+  const sheetMarkerRe = /(?:^|\n)\[SHEET:\s*([^\]]+)\](?:\n|$)/gi;
+  const sheetMatches = Array.from(cleaned.matchAll(sheetMarkerRe));
+  if (sheetMatches.length > 0) {
+    const out: Array<{ fileName: string; sheetName?: string; text: string }> = [];
+    for (let i = 0; i < sheetMatches.length; i += 1) {
+      const m = sheetMatches[i];
+      const sheetName = (m[1] ?? "").trim();
+      const start = (m.index ?? 0) + m[0].length;
+      const end =
+        i + 1 < sheetMatches.length
+          ? (sheetMatches[i + 1].index ?? cleaned.length)
+          : cleaned.length;
+      const body = cleaned.slice(start, end).trim();
+      if (body) out.push({ fileName, sheetName, text: body });
+    }
+    if (out.length > 0) return out;
+  }
+
+  return [{ fileName, text: cleaned }];
+}
+
+export function storeSessionDocumentChunks(
+  sessionId: string,
+  chunks: Array<{ fileName: string; pageNumber?: number; sheetName?: string; text: string }>
+): number {
+  const sid = sessionId.trim();
+  if (!sid || chunks.length === 0) return 0;
+
+  // Touch LRU order
+  const existing = sessionDocumentStore.get(sid) ?? { chunks: [], totalChars: 0 };
+  sessionDocumentStore.delete(sid);
+
+  for (const ch of chunks) {
+    const text = ch.text.trim();
+    if (!text) continue;
+    if (existing.totalChars + text.length > MAX_INDEXED_CHARS_PER_SESSION) break;
+    const tokenFreq = new Map<string, number>();
+    for (const tok of tokenizeForPageSearch(text)) {
+      tokenFreq.set(tok, (tokenFreq.get(tok) ?? 0) + 1);
+    }
+    existing.chunks.push({
+      fileName: ch.fileName,
+      pageNumber: ch.pageNumber,
+      sheetName: ch.sheetName,
+      text,
+      lowerText: text.toLowerCase(),
+      tokenFreq,
+    });
+    existing.totalChars += text.length;
+  }
+
+  sessionDocumentStore.set(sid, existing);
+  while (sessionDocumentStore.size > MAX_INDEXED_SESSIONS) {
+    const oldestKey = sessionDocumentStore.keys().next().value;
+    if (!oldestKey) break;
+    sessionDocumentStore.delete(oldestKey);
+  }
+  return existing.chunks.length;
+}
+
+export function clearSessionDocuments(sessionId: string): void {
+  sessionDocumentStore.delete(sessionId.trim());
+}
+
+export function retrieveRelevantSessionChunks(
+  sessionId: string,
+  query: string,
+  options?: { maxChunks?: number; maxChars?: number }
+): Array<{
+  fileName: string;
+  pageNumber?: number;
+  sheetName?: string;
+  score: number;
+  excerpt: string;
+}> {
+  const entry = sessionDocumentStore.get(sessionId.trim());
+  if (!entry || entry.chunks.length === 0) return [];
+  const qRaw = query.trim();
+  if (!qRaw) return [];
+
+  const maxChunks = options?.maxChunks ?? 5;
+  const maxChars = options?.maxChars ?? 14_000;
+  const requestedPages = new Set<number>();
+  for (const m of qRaw.matchAll(/\b(?:page|pg\.?|p\.?)\s*(\d{1,4})\b/gi)) {
+    const p = Number.parseInt(m[1], 10);
+    if (Number.isFinite(p)) requestedPages.add(p);
+  }
+
+  const qTokens = Array.from(new Set(tokenizeForPageSearch(qRaw)));
+  const qLower = qRaw.toLowerCase();
+  const n = Math.max(1, entry.chunks.length);
+
+  // Extract distinctive literal codes / decimal numbers (e.g. "ZETA-991", "SAC305", "4.2")
+  const codeTokens = Array.from(
+    qRaw.matchAll(/\b([A-Z0-9]+-[A-Z0-9]+|\d+\.\d+|[A-Z]{2,}\d{2,})\b/gi)
+  ).map((m) => m[1].toLowerCase());
+
+  const df = new Map<string, number>();
+  for (const tok of qTokens) {
+    let count = 0;
+    for (const ch of entry.chunks) {
+      if (ch.tokenFreq.has(tok) || ch.lowerText.includes(tok)) count += 1;
+    }
+    df.set(tok, count);
+  }
+
+  const scored: Array<{
+    fileName: string;
+    pageNumber?: number;
+    sheetName?: string;
+    score: number;
+    excerpt: string;
+  }> = [];
+
+  for (const ch of entry.chunks) {
+    let score = 0;
+    if (ch.pageNumber !== undefined && requestedPages.has(ch.pageNumber)) {
+      score += 50;
+    }
+    const lowerFile = ch.fileName.toLowerCase();
+    const lowerSheet = (ch.sheetName ?? "").toLowerCase();
+    for (const tok of qTokens) {
+      const idf = Math.log((n + 1) / ((df.get(tok) ?? 0) + 1)) + 1;
+      const tf = ch.tokenFreq.get(tok) ?? 0;
+      if (tf > 0) {
+        score += idf * (1 + Math.min(3, Math.log1p(tf)));
+      } else if (tok.length >= 3 && ch.lowerText.includes(tok)) {
+        score += idf * 0.85;
+      }
+      if (lowerFile.includes(tok) || (lowerSheet && lowerSheet.includes(tok))) {
+        score += 1.5;
+      }
+    }
+    for (const code of codeTokens) {
+      if (ch.lowerText.includes(code)) score += 6;
+    }
+    if (qLower.length >= 8 && qTokens.length >= 2 && ch.lowerText.includes(qTokens.slice(0, 2).join(" "))) {
+      score += 3;
+    }
+
+    if (score > 0) {
+      scored.push({
+        fileName: ch.fileName,
+        ...(ch.pageNumber !== undefined ? { pageNumber: ch.pageNumber } : {}),
+        ...(ch.sheetName ? { sheetName: ch.sheetName } : {}),
+        score: Number(score.toFixed(2)),
+        excerpt: ch.text.slice(0, 3200),
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const picked: typeof scored = [];
+  let usedChars = 0;
+  for (const item of scored) {
+    if (picked.length >= maxChunks) break;
+    if (usedChars + item.excerpt.length > maxChars && picked.length > 0) break;
+    picked.push(item);
+    usedChars += item.excerpt.length;
+  }
+  return picked;
+}
+
 function screenAllBomParts(params: {
   parts: ExtractedProjectPart[];
   extractedCertificates: ExtractedCertificateRecord[];
   effectiveAsOfDate: string;
+  destinationCountry?: string;
 }): {
   screenedParts: ExtractedProjectPart[];
   bomScreeningSummary: BomScreeningSummary;
   sanctionsGaps: string[];
 } {
   const { parts, extractedCertificates, effectiveAsOfDate } = params;
+  const dutyDestination = (params.destinationCountry?.trim().toLowerCase() || "us");
   const sanctionsCoverage = getSanctionsCoverageStatus();
   const manifests = getAllDatasetManifests();
   const manifestHasRows = manifests.some(
@@ -797,6 +1044,15 @@ function screenAllBomParts(params: {
       matchedEntityName?: string;
     }
   >();
+  const dutyCache = new Map<
+    string,
+    {
+      dutyPct: number | null;
+      dutyFtaPct: number | null;
+      dutyFtaProgram: string | null;
+      dutyCitation?: string;
+    }
+  >();
 
   let sawAnyHit = false;
   const sanctionsHits: BomSanctionsHitSummary[] = [];
@@ -805,6 +1061,12 @@ function screenAllBomParts(params: {
   const uniqueHsSet = new Set<string>();
   const origins: Record<string, number> = {};
   let missingHsCount = 0;
+  let dutiesMatchedCount = 0;
+  let highDutyPartsCount = 0;
+  let dutySum = 0;
+  let maxDutyPct: number | null = null;
+  const dutyCandidates: BomScreeningSummary["topDutyParts"] = [];
+  const seenDutyTop = new Set<string>();
 
   const screenedParts: ExtractedProjectPart[] = parts.map((part) => {
     const origin = (part.originCountry ?? "").trim().toUpperCase();
@@ -817,9 +1079,66 @@ function screenAllBomParts(params: {
       missingHsCount += 1;
     }
 
+    // Automatic per-part stacked customs duty lookup (only when BOTH HS6 & explicit origin exist)
+    let dutyFields: Pick<
+      ExtractedProjectPart,
+      "dutyPct" | "dutyDestination" | "dutyFtaPct" | "dutyFtaProgram" | "dutyCitation"
+    > = {};
+    if (hsNorm.length >= 6 && origin) {
+      const hs6 = hsNorm.slice(0, 6);
+      const dCacheKey = `${origin.toLowerCase()}|${dutyDestination}|${hs6}`;
+      let dCached = dutyCache.get(dCacheKey);
+      if (!dCached) {
+        const lane = queryEffectiveLaneTariffs({
+          hs6Code: hs6,
+          originId: origin.toLowerCase(),
+          destinationId: dutyDestination,
+          asOfDate: effectiveAsOfDate,
+        })[0];
+        dCached = lane
+          ? {
+              dutyPct: lane.stackedNonFtaPct,
+              dutyFtaPct: lane.bestFtaPct ?? null,
+              dutyFtaProgram: lane.ftaProgram ?? null,
+              dutyCitation: lane.breakdown[0]?.legalCitation,
+            }
+          : { dutyPct: null, dutyFtaPct: null, dutyFtaProgram: null };
+        dutyCache.set(dCacheKey, dCached);
+      }
+      if (dCached.dutyPct !== null) {
+        dutiesMatchedCount += 1;
+        dutySum += dCached.dutyPct;
+        if (maxDutyPct === null || dCached.dutyPct > maxDutyPct) {
+          maxDutyPct = dCached.dutyPct;
+        }
+        if (dCached.dutyPct >= 20) highDutyPartsCount += 1;
+        const topKey = `${part.partNumber ?? part.name}|${hs6}|${origin}`;
+        if (!seenDutyTop.has(topKey)) {
+          seenDutyTop.add(topKey);
+          dutyCandidates.push({
+            partName: part.name,
+            ...(part.partNumber ? { partNumber: part.partNumber } : {}),
+            originCountry: origin,
+            hsCode: hs6,
+            ...(part.rowNumber !== undefined ? { rowNumber: part.rowNumber } : {}),
+            dutyPct: dCached.dutyPct,
+            ftaPct: dCached.dutyFtaPct,
+            ftaProgram: dCached.dutyFtaProgram,
+          });
+        }
+        dutyFields = {
+          dutyPct: dCached.dutyPct,
+          dutyDestination: dutyDestination.toUpperCase(),
+          dutyFtaPct: dCached.dutyFtaPct,
+          dutyFtaProgram: dCached.dutyFtaProgram,
+          ...(dCached.dutyCitation ? { dutyCitation: dCached.dutyCitation } : {}),
+        };
+      }
+    }
+
     const supplier = (part.supplier ?? "").trim();
     if (!supplier) {
-      return { ...part, sanctionsVerdict: "not_screened" as const };
+      return { ...part, ...dutyFields, sanctionsVerdict: "not_screened" as const };
     }
     uniqueSuppliersSet.add(supplier.toLowerCase());
 
@@ -874,11 +1193,12 @@ function screenAllBomParts(params: {
           .filter(Boolean)
           .join(", ");
         sanctionsGaps.push(
-          `Sanctions match on BOM ${locationBits ? `${locationBits} ` : ""}(${part.name}): ${supplier} — ${cached.program ?? "Sanctions List"}`
+          `Confirmed sanctions match on BOM ${locationBits ? `${locationBits} ` : ""}(${part.name}): ${supplier} — ${cached.program ?? "Sanctions List"}`
         );
       }
       return {
         ...part,
+        ...dutyFields,
         sanctionsVerdict: cached.verdict,
         sanctionsProgram: cached.program,
         matchedEntityName: cached.matchedEntityName,
@@ -887,9 +1207,27 @@ function screenAllBomParts(params: {
 
     return {
       ...part,
+      ...dutyFields,
       sanctionsVerdict: "not_screened" as const,
     };
   });
+
+  // Sort confirmed hits before soft review matches
+  sanctionsHits.sort((a, b) => {
+    if (a.verdict === b.verdict) return (a.rowNumber ?? 0) - (b.rowNumber ?? 0);
+    return a.verdict === "confirmed_match" ? -1 : 1;
+  });
+  const confirmedSanctionsHitsCount = sanctionsHits.filter(
+    (h) => h.verdict === "confirmed_match"
+  ).length;
+  const reviewSanctionsHitsCount = sanctionsHits.filter(
+    (h) => h.verdict === "potential_match"
+  ).length;
+
+  dutyCandidates.sort((a, b) => b.dutyPct - a.dutyPct);
+  const topDutyParts = dutyCandidates.slice(0, 5);
+  const avgDutyPct =
+    dutiesMatchedCount > 0 ? Number((dutySum / dutiesMatchedCount).toFixed(1)) : null;
 
   // If official sanctions lists (or test entity pool hits) are active, mark unmatched suppliers honestly as "clear"
   const sanctionsPoolActive = sanctionsCoverage.verifiedFull || manifestHasRows || sawAnyHit;
@@ -914,9 +1252,17 @@ function screenAllBomParts(params: {
       uniqueHsCodes: uniqueHsSet.size,
       origins,
       sanctionsHitsCount: sanctionsHits.length,
+      confirmedSanctionsHitsCount,
+      reviewSanctionsHitsCount,
       sanctionsHits,
       expiredCertificatesCount,
       missingHsCount,
+      dutyDestination: dutyDestination.toUpperCase(),
+      dutiesMatchedCount,
+      highDutyPartsCount,
+      maxDutyPct,
+      avgDutyPct,
+      topDutyParts,
     },
     sanctionsGaps,
   };
@@ -1020,11 +1366,23 @@ function buildIngestionDigest(params: {
       `- Total parts parsed (no rows skipped): ${bomScreeningSummary.totalParts}`,
       `- Unique suppliers: ${bomScreeningSummary.uniqueSuppliers} · Unique HS6 codes: ${bomScreeningSummary.uniqueHsCodes} · Missing HS codes: ${bomScreeningSummary.missingHsCount}`,
       originsText ? `- Origin mix: ${originsText}` : "",
-      `- Sanctions hits: ${bomScreeningSummary.sanctionsHitsCount}`,
+      `- Sanctions: ${bomScreeningSummary.confirmedSanctionsHitsCount} confirmed hit(s), ${bomScreeningSummary.reviewSanctionsHitsCount} possible match(es) needing review`,
+      bomScreeningSummary.dutiesMatchedCount > 0
+        ? `- Duties (→ ${bomScreeningSummary.dutyDestination}): ${bomScreeningSummary.dutiesMatchedCount} parts priced · avg ${bomScreeningSummary.avgDutyPct}% · max ${bomScreeningSummary.maxDutyPct}% · ${bomScreeningSummary.highDutyPartsCount} high-duty (≥20%)`
+        : "",
     ].filter(Boolean);
 
+    if (bomScreeningSummary.topDutyParts.length > 0) {
+      lines.push(`#### Highest Stacked Customs Duties (→ ${bomScreeningSummary.dutyDestination})`);
+      for (const dp of bomScreeningSummary.topDutyParts) {
+        lines.push(
+          `- Row ${dp.rowNumber ?? "?"}: ${dp.partName} (${dp.originCountry ?? "?"} → ${bomScreeningSummary.dutyDestination}, HS ${dp.hsCode ?? "?"}) — ${dp.dutyPct}%${dp.ftaPct !== null && dp.ftaPct !== undefined ? ` (FTA ${dp.ftaPct}% ${dp.ftaProgram ?? ""})` : ""}`
+        );
+      }
+    }
+
     if (bomScreeningSummary.sanctionsHits.length > 0) {
-      lines.push("#### Flagged Sanctions Hits (ALL)");
+      lines.push("#### Flagged Sanctions Hits (Confirmed first, then Review)");
       for (const hit of bomScreeningSummary.sanctionsHits) {
         lines.push(
           `- Row ${hit.rowNumber ?? "?"}${hit.sourceSheet ? ` (${hit.sourceSheet})` : ""} · ${hit.partName}${hit.partNumber ? ` [${hit.partNumber}]` : ""} — Supplier: ${hit.supplier} → ${hit.verdict} (${hit.program}: ${hit.matchedEntityName})`
@@ -1183,6 +1541,8 @@ export async function ingestUploadedFiles(params: {
   facts?: Partial<ClarifyingFacts>;
   asOfDate?: string;
   skipExternalCalls?: boolean;
+  sessionId?: string;
+  destinationCountry?: string;
 }): Promise<ProjectIngestResult> {
   const salesChannel = params.facts?.salesChannel ?? "online";
   const effectiveAsOfDate =
@@ -1293,11 +1653,38 @@ export async function ingestUploadedFiles(params: {
     }
   }
 
+  // Infer product & route stops before duty math so fallback destination stays grounded
+  const inferSource = [
+    params.userNote ?? "",
+    fullCombinedText.slice(0, 24_000),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const deterministicStops = inferSource
+    ? inferStopsFromQuestion(inferSource, []).stops
+    : [];
+  const deterministicProducts = inferSource
+    ? inferProductsFromQuestion(inferSource, [], salesChannel).products
+    : [];
+  const effectiveDestination =
+    params.destinationCountry?.trim().toLowerCase() ||
+    deterministicStops.find((s) => s.role === "sell")?.id ||
+    "us";
+
+  // Build session-scoped full-document page index so Chat can quote any page verbatim
+  const indexableChunks = extractedFileTexts.flatMap((entry) =>
+    splitTextIntoIndexableChunks(entry.name, entry.text)
+  );
+  const indexedPageCount = params.sessionId
+    ? storeSessionDocumentChunks(params.sessionId, indexableChunks)
+    : indexableChunks.length;
+
   const extractedCertificates = Array.from(mergedCertsByKey.values());
   const { screenedParts, bomScreeningSummary, sanctionsGaps } = screenAllBomParts({
     parts: Array.from(mergedBomByKey.values()),
     extractedCertificates,
     effectiveAsOfDate,
+    destinationCountry: effectiveDestination,
   });
 
   const expiredCertGaps = extractedCertificates
@@ -1327,20 +1714,6 @@ export async function ingestUploadedFiles(params: {
     ...expiredCertGaps,
     ...sanctionsGaps,
   ];
-
-  // Infer product & route stops from full digest / sampled head + filename note
-  const inferSource = [
-    params.userNote ?? "",
-    fullCombinedText.slice(0, 24_000),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const deterministicStops = inferSource
-    ? inferStopsFromQuestion(inferSource, []).stops
-    : [];
-  const deterministicProducts = inferSource
-    ? inferProductsFromQuestion(inferSource, [], salesChannel).products
-    : [];
 
   const llmDigest = buildIngestionDigest({
     filesProcessed,
@@ -1545,6 +1918,7 @@ export async function ingestUploadedFiles(params: {
           }),
           liveAnalyzed: true,
           bomScreeningSummary,
+          indexedPageCount,
         };
       }
     } catch {
@@ -1583,12 +1957,21 @@ export async function ingestUploadedFiles(params: {
     summaryLines.push(
       `- **Full BOM parsed:** ${bomScreeningSummary.totalParts} parts · ${bomScreeningSummary.uniqueSuppliers} unique suppliers · ${bomScreeningSummary.uniqueHsCodes} unique HS6 codes${originsSummary ? ` · Origins: ${originsSummary}` : ""}`
     );
+    if (bomScreeningSummary.dutiesMatchedCount > 0) {
+      summaryLines.push(
+        `- **Customs duties (→ ${bomScreeningSummary.dutyDestination}):** ${bomScreeningSummary.dutiesMatchedCount} parts priced · max **${bomScreeningSummary.maxDutyPct}%** · avg **${bomScreeningSummary.avgDutyPct}%** · ${bomScreeningSummary.highDutyPartsCount} high-duty (≥20%)`
+      );
+    }
   }
   if (bomScreeningSummary.sanctionsHits.length > 0) {
-    summaryLines.push("", "### Sanctions Alerts");
+    summaryLines.push(
+      "",
+      `### Sanctions Screening (${bomScreeningSummary.confirmedSanctionsHitsCount} confirmed · ${bomScreeningSummary.reviewSanctionsHitsCount} needs review)`
+    );
     for (const hit of bomScreeningSummary.sanctionsHits) {
+      const label = hit.verdict === "confirmed_match" ? "CONFIRMED HIT" : "Needs review";
       summaryLines.push(
-        `- **${hit.partName}** (row ${hit.rowNumber ?? "?"}${hit.sourceSheet ? `, ${hit.sourceSheet}` : ""}) — **${hit.supplier}** matched **${hit.program}** (${hit.matchedEntityName})`
+        `- **[${label}] ${hit.partName}** (row ${hit.rowNumber ?? "?"}${hit.sourceSheet ? `, ${hit.sourceSheet}` : ""}) — **${hit.supplier}** → ${hit.program} (${hit.matchedEntityName})`
       );
     }
   }
@@ -1654,6 +2037,7 @@ export async function ingestUploadedFiles(params: {
     }),
     liveAnalyzed: false,
     bomScreeningSummary,
+    indexedPageCount,
   };
 }
 

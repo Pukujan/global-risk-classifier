@@ -827,6 +827,8 @@ export function startPrefetchScheduler(intervalMinutes?: number): NodeJS.Timeout
 // Milestone 2: Multi-Domain ELT Serving Caches
 const BASELINE_INGESTED_AT = "2026-01-15T00:00:00.000Z";
 const tariffCache = new Map<string, SilverTariffRate>();
+const tariffByDestHs6 = new Map<string, Map<string, SilverTariffRate>>();
+const tariffByDest = new Map<string, Map<string, SilverTariffRate>>();
 const entityCache = new Map<string, SilverSanctionedEntity>();
 const eventCache = new Map<string, SilverGeopoliticalEvent>();
 const corridorDailyHistoryCache = new Map<string, CorridorDailyObservation[]>();
@@ -937,6 +939,8 @@ let cachedCh99Overlays: Chapter99OverlayEntry[] = [];
 
 export function resetEltCaches(): void {
   tariffCache.clear();
+  tariffByDestHs6.clear();
+  tariffByDest.clear();
   entityCache.clear();
   eventCache.clear();
   cachedIdfWeights = undefined;
@@ -945,7 +949,24 @@ export function resetEltCaches(): void {
 }
 
 export function upsertTariffCache(rows: SilverTariffRate[]): void {
-  for (const r of rows) tariffCache.set(r.tariffId, r);
+  for (const r of rows) {
+    tariffCache.set(r.tariffId, r);
+    const dKey = normalizeTariffTerritory(r.destinationId);
+    let destMap = tariffByDest.get(dKey);
+    if (!destMap) {
+      destMap = new Map<string, SilverTariffRate>();
+      tariffByDest.set(dKey, destMap);
+    }
+    destMap.set(r.tariffId, r);
+
+    const dhKey = `${dKey}|${r.hs6Code}`;
+    let dhMap = tariffByDestHs6.get(dhKey);
+    if (!dhMap) {
+      dhMap = new Map<string, SilverTariffRate>();
+      tariffByDestHs6.set(dhKey, dhMap);
+    }
+    dhMap.set(r.tariffId, r);
+  }
 }
 
 export function upsertEntityCache(rows: SilverSanctionedEntity[]): void {
@@ -1305,8 +1326,26 @@ export function queryEffectiveLaneTariffs(params: {
     if (!destRank.has(id)) destRank.set(id, idx);
   });
 
+  const candidateRows: SilverTariffRate[] = [];
+  const seenTariffIds = new Set<string>();
+  const addFromBucket = (bucket?: Map<string, SilverTariffRate>) => {
+    if (!bucket) return;
+    for (const row of bucket.values()) {
+      if (seenTariffIds.has(row.tariffId)) continue;
+      seenTariffIds.add(row.tariffId);
+      candidateRows.push(row);
+    }
+  };
+  for (const dKey of destChain) {
+    if (hsPrefix.length === 6) {
+      addFromBucket(tariffByDestHs6.get(`${dKey}|${hsPrefix}`));
+    } else {
+      addFromBucket(tariffByDest.get(dKey));
+    }
+  }
+
   const validRows = filterByLicensePolicy(
-    Array.from(tariffCache.values()),
+    candidateRows,
     params.includeNonCommercial
   ).filter((r) => {
     const rOrig = normalizeTariffTerritory(r.originId);
