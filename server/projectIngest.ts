@@ -7,6 +7,12 @@ import {
   inferProductsFromQuestion,
   inferStopsFromQuestion,
 } from "./knowledgeGuide.js";
+import {
+  getAllDatasetManifests,
+  getSanctionsCoverageStatus,
+  screenEntitiesLocally,
+} from "./prefetchPipeline.js";
+import { parseXlsxBuffer, sheetToCsv } from "./xlsxParser.js";
 import type {
   ClarifyingFacts,
   ProductSpec,
@@ -29,6 +35,9 @@ export interface IngestedFileSummary {
   fromArchive?: string;
   status: "read" | "skipped" | "error";
   excerpt: string;
+  pageCount?: number;
+  sheetCount?: number;
+  rowCount?: number;
 }
 
 export interface ExtractedProjectPart {
@@ -38,6 +47,14 @@ export interface ExtractedProjectPart {
   hsCode?: string;
   partNumber?: string;
   notes?: string;
+  quantity?: number;
+  subAssembly?: string;
+  sourceFile?: string;
+  sourceSheet?: string;
+  rowNumber?: number;
+  sanctionsVerdict?: "confirmed_match" | "potential_match" | "clear" | "not_screened";
+  sanctionsProgram?: string;
+  matchedEntityName?: string;
 }
 
 export interface ExtractedCertificateRecord {
@@ -47,6 +64,30 @@ export interface ExtractedCertificateRecord {
   issueDate: string | null;
   expiryDate: string | null;
   sourceFile?: string;
+  pageNumber?: number;
+}
+
+export interface BomSanctionsHitSummary {
+  partName: string;
+  partNumber?: string;
+  supplier: string;
+  originCountry?: string;
+  rowNumber?: number;
+  sourceSheet?: string;
+  verdict: "confirmed_match" | "potential_match";
+  matchedEntityName: string;
+  program: string;
+}
+
+export interface BomScreeningSummary {
+  totalParts: number;
+  uniqueSuppliers: number;
+  uniqueHsCodes: number;
+  origins: Record<string, number>;
+  sanctionsHitsCount: number;
+  sanctionsHits: BomSanctionsHitSummary[];
+  expiredCertificatesCount: number;
+  missingHsCount: number;
 }
 
 export interface CopilotTourStep {
@@ -71,6 +112,7 @@ export interface ProjectIngestResult {
   filesProcessed: IngestedFileSummary[];
   tourSteps: CopilotTourStep[];
   liveAnalyzed: boolean;
+  bomScreeningSummary?: BomScreeningSummary;
 }
 
 export interface RawUploadedFile {
@@ -80,9 +122,10 @@ export interface RawUploadedFile {
   size: number;
 }
 
-const MAX_ARCHIVE_FILES = 25;
-const MAX_TEXT_PER_FILE = 8_000;
-const MAX_TOTAL_CONTEXT = 28_000;
+const MAX_ARCHIVE_FILES = 100;
+const MAX_RAW_PARSE_CHARS = 1_500_000;
+const MAX_LLM_CONTEXT = 24_000;
+const MAX_CHAT_CONTEXT = 24_000;
 const MAX_IMAGES_FOR_VISION = 4;
 
 const TEXT_EXTENSIONS = new Set([
@@ -111,7 +154,17 @@ function classifyFileKind(filename: string, mime = ""): IngestedFileKind {
   if (ext === ".zip" || m.includes("zip")) return "zip";
   if (ext === ".pdf" || m.includes("pdf")) return "pdf";
   if (IMAGE_EXTENSIONS.has(ext) || m.startsWith("image/")) return "image";
-  if (ext === ".csv" || ext === ".tsv" || ext === ".bom") return "spreadsheet";
+  if (
+    ext === ".csv" ||
+    ext === ".tsv" ||
+    ext === ".bom" ||
+    ext === ".xlsx" ||
+    ext === ".xls" ||
+    m.includes("spreadsheetml") ||
+    m === "application/vnd.ms-excel"
+  ) {
+    return "spreadsheet";
+  }
   if (TEXT_EXTENSIONS.has(ext) || m.startsWith("text/") || m.includes("json")) {
     return "text";
   }
@@ -234,18 +287,11 @@ function normalizeCertDateIso(raw?: string | null): string | null {
   return new Date(parsed).toISOString().slice(0, 10);
 }
 
-export function extractStructuredPdfFields(
-  rawText: string,
-  sourceFile?: string
-): {
-  extractedCertificates: ExtractedCertificateRecord[];
-  bomParts: ExtractedProjectPart[];
-} {
-  // Strip wrapper headers like "[PDF: ul2271-valid.pdf]" so filenames never pollute standard matches
-  const normalized = rawText
-    .replace(/\r/g, "")
-    .replace(/^\[(?:PDF|FILE|USER NOTE|IMAGE)[^\]]*\][^\n]*$/gim, "")
-    .trim();
+function extractCertsFromBlock(
+  blockText: string,
+  sourceFile?: string,
+  pageNumber?: number
+): ExtractedCertificateRecord[] {
   const certs: ExtractedCertificateRecord[] = [];
   const seenStandards = new Set<string>();
 
@@ -256,22 +302,33 @@ export function extractStructuredPdfFields(
       .toUpperCase()
       .replace(/^(UL|UN|IEC|ISO|EN)\s*(\d)/, "$1 $2");
 
-  const standardMatches = Array.from(
-    normalized.matchAll(
-      /\b(UL\s*\d{3,5}|UN\s*38\.3|IEC\s*\d{4,5}(?:-\d+)?|ISO\s*\d{4,5}(?:-\d+)?|EU\s*2023\/1542|EU\s*2024\/1689|EN\s*\d{4,5}|FCC\s*Part\s*\d+|CE(?:\s+Marking)?|RoHS|REACH)\b/gi
-    )
-  ).map((m) => normalizeStandardCode(m[1]));
+  const stdRe =
+    /\b(UL\s*\d{3,5}|UN\s*38\.3|IEC\s*\d{4,5}(?:-\d+)?|ISO\s*\d{4,5}(?:-\d+)?|EU\s*2023\/1542|EU\s*2024\/1689|EN\s*\d{4,5}|FCC\s*Part\s*\d+|CE(?:\s+Marking)?|RoHS|REACH)\b/gi;
+  const declaredLineMatch = blockText.match(
+    /^(?:Certificate\s+)?Standard\s*:\s*([^\n]+)$/im
+  );
+  const declaredStandards = declaredLineMatch
+    ? Array.from(declaredLineMatch[1].matchAll(stdRe)).map((m) =>
+        normalizeStandardCode(m[1])
+      )
+    : [];
+  const standardMatches =
+    declaredStandards.length > 0
+      ? declaredStandards
+      : Array.from(blockText.matchAll(stdRe)).map((m) =>
+          normalizeStandardCode(m[1])
+        );
 
-  const modelMatch = normalized.match(
+  const modelMatch = blockText.match(
     /(?:Covered\s+Model|Model\s*(?:No\.?|Number|#)?|Product\s+Model)[:\s]+([A-Z0-9][A-Z0-9._-]{2,40})/i
   );
-  const labMatch = normalized.match(
+  const labMatch = blockText.match(
     /(?:Testing\s+Lab(?:oratory)?|Accredited\s+(?:Lab|By)|Accreditation\s+Lab|Issued\s+By|Notified\s+Body)[:\s]+([^\n|;]{3,70}?)(?=\s*(?:\||Issue\s+Date|Expiry|Valid\s+Until|Model|$))/i
   );
-  const issueMatch = normalized.match(
+  const issueMatch = blockText.match(
     /(?:Issue\s+Date|Issued\s+On|Date\s+of\s+Issue)[:\s]+(\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2},\s+\d{4})/i
   );
-  const expiryMatch = normalized.match(
+  const expiryMatch = blockText.match(
     /(?:Expiry\s+Date|Expiration\s+Date|Valid\s+Until|Expires)[:\s]+(\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2},\s+\d{4})/i
   );
 
@@ -285,17 +342,92 @@ export function extractStructuredPdfFields(
       issueDate: issueMatch?.[1]?.trim() ?? null,
       expiryDate: expiryMatch?.[1]?.trim() ?? null,
       ...(sourceFile ? { sourceFile } : {}),
+      ...(pageNumber !== undefined ? { pageNumber } : {}),
     });
+  }
+
+  return certs;
+}
+
+function splitIntoPageBlocks(
+  text: string
+): Array<{ pageNumber?: number; text: string }> {
+  const markerRe = /(?:^|\n)---\s*PAGE\s+(\d+)\s*---(?:\n|$)/gi;
+  const matches = Array.from(text.matchAll(markerRe));
+  if (matches.length === 0) {
+    return [{ text }];
+  }
+  const blocks: Array<{ pageNumber?: number; text: string }> = [];
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i];
+    const pageNum = Number.parseInt(m[1], 10);
+    const startIdx = (m.index ?? 0) + m[0].length;
+    const endIdx = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+    const body = text.slice(startIdx, endIdx).trim();
+    if (body) {
+      blocks.push({
+        pageNumber: Number.isFinite(pageNum) ? pageNum : undefined,
+        text: body,
+      });
+    }
+  }
+  return blocks.length > 0 ? blocks : [{ text }];
+}
+
+function parseQuantity(raw: string): number | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/,/g, "").trim();
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return undefined;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+}
+
+export function extractStructuredPdfFields(
+  rawText: string,
+  sourceFile?: string
+): {
+  extractedCertificates: ExtractedCertificateRecord[];
+  bomParts: ExtractedProjectPart[];
+} {
+  // Strip wrapper headers like "[PDF: ul2271-valid.pdf]" so filenames never pollute standard matches
+  // Preserve [SHEET: ...] and --- PAGE N --- markers for accurate sheet/page attribution
+  const normalized = rawText
+    .replace(/\r/g, "")
+    .replace(/^\[(?:PDF|FILE|USER NOTE|IMAGE)[^\]]*\][^\n]*$/gim, "")
+    .trim();
+
+  const certs: ExtractedCertificateRecord[] = [];
+  const seenCertKeys = new Set<string>();
+  const pageBlocks = splitIntoPageBlocks(normalized);
+  for (const block of pageBlocks) {
+    const blockCerts = extractCertsFromBlock(block.text, sourceFile, block.pageNumber);
+    for (const c of blockCerts) {
+      const key = `${c.standard}|${c.modelNumber ?? ""}|${c.expiryDate ?? ""}|${c.pageNumber ?? ""}`;
+      if (!seenCertKeys.has(key)) {
+        seenCertKeys.add(key);
+        certs.push(c);
+      }
+    }
   }
 
   const bomParts: ExtractedProjectPart[] = [];
   const seenParts = new Set<string>();
+  const pushPart = (part: ExtractedProjectPart) => {
+    const key = (part.partNumber ? `${part.partNumber}|${part.name}` : part.name).toLowerCase();
+    if (!part.name || seenParts.has(key)) return;
+    seenParts.add(key);
+    bomParts.push(part);
+  };
+
   const lines = normalized
     .split(/\n+|(?=\b(?:Part(?:\s+Name)?|Component):\s)/g)
     .map((l) => l.trim())
     .filter(Boolean);
 
   for (const line of lines) {
+    if (/^\[SHEET:\s*.+\]$/i.test(line) || /^---\s*PAGE\s+\d+\s*---$/i.test(line)) {
+      continue;
+    }
     // Skip CSV/TSV header rows so the key-value PDF regex never parses "Part Name,Origin..." as a part
     if (/^(?:#|no\.?|part|component|item|description)\b[^:|]*[,\t]/i.test(line) && !line.includes(":")) {
       continue;
@@ -310,16 +442,13 @@ export function extractStructuredPdfFields(
       const origin = line.match(/Origin(?:\s+Country)?[:\s]+([^|;]+?)(?=\s*(?:\||;|Supplier|HS|$))/i)?.[1]?.trim();
       const supplier = line.match(/Supplier[:\s]+([^|;]+?)(?=\s*(?:\||;|Origin|HS|$))/i)?.[1]?.trim();
       const hs = line.match(/HS(?:\s*Code)?[:\s]+(\d{4}(?:[.\s]?\d{2}){1,3})/i)?.[1]?.replace(/\s+/g, "");
-      const key = partName.toLowerCase();
-      if (partName && !seenParts.has(key)) {
-        seenParts.add(key);
-        bomParts.push({
-          name: partName,
-          ...(origin ? { originCountry: origin } : {}),
-          ...(supplier ? { supplier } : {}),
-          ...(hs ? { hsCode: hs } : {}),
-        });
-      }
+      pushPart({
+        name: partName,
+        ...(origin ? { originCountry: origin } : {}),
+        ...(supplier ? { supplier } : {}),
+        ...(hs ? { hsCode: hs } : {}),
+        ...(sourceFile ? { sourceFile } : {}),
+      });
       continue;
     }
 
@@ -336,21 +465,20 @@ export function extractStructuredPdfFields(
         const originCountry = cells[startIdx + 1];
         const supplier = cells[startIdx + 2];
         const hsCandidate = cells.find((c) => /^\d{4}(?:\.\d{2}){1,3}$|^\d{6,10}$/.test(c));
-        const key = partName?.toLowerCase() ?? "";
-        if (partName && key && !seenParts.has(key)) {
-          seenParts.add(key);
-          bomParts.push({
-            name: partName,
-            ...(originCountry ? { originCountry } : {}),
-            ...(supplier && supplier !== hsCandidate ? { supplier } : {}),
-            ...(hsCandidate ? { hsCode: hsCandidate } : {}),
-          });
-        }
+        pushPart({
+          name: partName,
+          ...(originCountry ? { originCountry } : {}),
+          ...(supplier && supplier !== hsCandidate ? { supplier } : {}),
+          ...(hsCandidate ? { hsCode: hsCandidate } : {}),
+          ...(sourceFile ? { sourceFile } : {}),
+        });
       }
     }
   }
 
-  // 3. Standard CSV / TSV BOM spreadsheet parsing (RFC-4180 quoted field support)
+  // 3. Standard CSV / TSV / XLSX BOM spreadsheet parsing (RFC-4180 quoted field support + [SHEET: name] tracking)
+  let activeSheet: string | undefined;
+  let globalDataRow = 0;
   let activeHeader: {
     delimiter: "," | "\t";
     nameIdx: number;
@@ -358,9 +486,23 @@ export function extractStructuredPdfFields(
     supplierIdx: number;
     hsIdx: number;
     partNumberIdx: number;
+    qtyIdx: number;
+    subAssemblyIdx: number;
+    notesIdx: number;
   } | null = null;
 
   for (const line of lines) {
+    const sheetMatch = line.match(/^\[SHEET:\s*(.+?)\]$/i);
+    if (sheetMatch?.[1]) {
+      activeSheet = sheetMatch[1].trim();
+      activeHeader = null;
+      continue;
+    }
+    if (/^---\s*PAGE\s+\d+\s*---$/i.test(line)) {
+      activeHeader = null;
+      continue;
+    }
+
     const delimiter: "," | "\t" | null = line.includes("\t")
       ? "\t"
       : line.includes(",")
@@ -372,18 +514,21 @@ export function extractStructuredPdfFields(
     }
 
     const cells = parseDelimitedRow(line, delimiter);
-    const normHeaders = cells.map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+    const normHeaders = cells.map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
 
     const findIdx = (patterns: RegExp[]) =>
       normHeaders.findIndex((h) => patterns.some((re) => re.test(h)));
 
     const hName = findIdx([/^(?:part|part_name|component|component_name|item|item_name|description)$/]);
-    const hOrigin = findIdx([/^(?:origin|origin_country|country|country_of_origin)$/]);
-    const hSupplier = findIdx([/^(?:supplier|vendor|manufacturer|factory)$/]);
-    const hHs = findIdx([/^(?:hs|hs_code|hs6|hs10|tariff|tariff_code|hts|hts_code)$/]);
+    const hOrigin = findIdx([/^(?:origin|origin_country|country|country_of_origin|coo)$/]);
+    const hSupplier = findIdx([/^(?:supplier|vendor|manufacturer|mfr|factory)$/]);
+    const hHs = findIdx([/^(?:hs|hs_code|hs6|hs8|hs10|tariff|tariff_code|hts|hts_code)$/]);
     const hPartNum = findIdx([/^(?:part_number|part_no|sku|model|model_number|mpn)$/]);
+    const hQty = findIdx([/^(?:qty|quantity|count|units)$/]);
+    const hSubAssembly = findIdx([/^(?:sub_assembly|subassembly|subsystem|assembly|category|section|module)$/]);
+    const hNotes = findIdx([/^(?:notes|remarks|comments|spec|specification)$/]);
 
-    const matchedCols = [hName, hOrigin, hSupplier, hHs, hPartNum].filter((i) => i >= 0).length;
+    const matchedCols = [hName, hOrigin, hSupplier, hHs, hPartNum, hQty, hSubAssembly].filter((i) => i >= 0).length;
     if (hName >= 0 && matchedCols >= 2) {
       activeHeader = {
         delimiter,
@@ -392,6 +537,9 @@ export function extractStructuredPdfFields(
         supplierIdx: hSupplier,
         hsIdx: hHs,
         partNumberIdx: hPartNum,
+        qtyIdx: hQty,
+        subAssemblyIdx: hSubAssembly,
+        notesIdx: hNotes,
       };
       continue;
     }
@@ -399,6 +547,7 @@ export function extractStructuredPdfFields(
     if (!activeHeader || delimiter !== activeHeader.delimiter) continue;
     const partName = cells[activeHeader.nameIdx]?.trim() ?? "";
     if (!partName) continue;
+    globalDataRow += 1;
     const originCountry =
       activeHeader.originIdx >= 0 ? cells[activeHeader.originIdx]?.trim() : "";
     const supplier =
@@ -408,18 +557,26 @@ export function extractStructuredPdfFields(
     const hsClean = hsRaw ? hsRaw.replace(/\s+/g, "") : "";
     const partNumber =
       activeHeader.partNumberIdx >= 0 ? cells[activeHeader.partNumberIdx]?.trim() : "";
+    const quantity =
+      activeHeader.qtyIdx >= 0 ? parseQuantity(cells[activeHeader.qtyIdx] ?? "") : undefined;
+    const subAssembly =
+      activeHeader.subAssemblyIdx >= 0 ? cells[activeHeader.subAssemblyIdx]?.trim() : "";
+    const notes =
+      activeHeader.notesIdx >= 0 ? cells[activeHeader.notesIdx]?.trim() : "";
 
-    const key = partName.toLowerCase();
-    if (!seenParts.has(key)) {
-      seenParts.add(key);
-      bomParts.push({
-        name: partName,
-        ...(originCountry ? { originCountry } : {}),
-        ...(supplier ? { supplier } : {}),
-        ...(hsClean ? { hsCode: hsClean } : {}),
-        ...(partNumber ? { partNumber } : {}),
-      });
-    }
+    pushPart({
+      name: partName,
+      ...(originCountry ? { originCountry } : {}),
+      ...(supplier ? { supplier } : {}),
+      ...(hsClean ? { hsCode: hsClean } : {}),
+      ...(partNumber ? { partNumber } : {}),
+      ...(quantity !== undefined ? { quantity } : {}),
+      ...(subAssembly ? { subAssembly } : {}),
+      ...(notes ? { notes } : {}),
+      ...(sourceFile ? { sourceFile } : {}),
+      ...(activeSheet ? { sourceSheet: activeSheet } : {}),
+      rowNumber: globalDataRow,
+    });
   }
 
   return { extractedCertificates: certs, bomParts };
@@ -433,34 +590,49 @@ async function extractSingleFileContent(params: {
   visionBudget: { remaining: number };
 }): Promise<{ summary: IngestedFileSummary; text: string }> {
   const { name, mime, buffer, fromArchive, visionBudget } = params;
+  const ext = path.extname(name).toLowerCase();
   const kind = classifyFileKind(name, mime);
 
   if (kind === "pdf") {
     try {
       const result = await extractText(new Uint8Array(buffer), {
-        mergePages: true,
+        mergePages: false,
       });
-      const rawText = Array.isArray(result.text)
-        ? result.text.join("\n")
-        : String(result.text ?? "");
-      const cleaned = rawText
-        .replace(/\r/g, "")
-        .replace(/[ \t]+/g, " ")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim()
-        .slice(0, MAX_TEXT_PER_FILE);
+      const rawPages: string[] = Array.isArray(result.text)
+        ? result.text.map((p) => String(p ?? ""))
+        : [String(result.text ?? "")];
+      const cleanedPages = rawPages.map((p) =>
+        p
+          .replace(/\r/g, "")
+          .replace(/[ \t]+/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+      );
+      const nonEmptyPages = cleanedPages
+        .map((text, idx) => ({ pageNum: idx + 1, text }))
+        .filter((p) => p.text.length > 0);
+      const pageCount =
+        typeof result.totalPages === "number" && result.totalPages > 0
+          ? result.totalPages
+          : rawPages.length;
+      const joined = nonEmptyPages
+        .map((p) => `--- PAGE ${p.pageNum} ---\n${p.text}`)
+        .join("\n\n")
+        .slice(0, MAX_RAW_PARSE_CHARS);
+      const firstReadable = nonEmptyPages[0]?.text.replace(/\s+/g, " ").slice(0, 180) ?? "";
       return {
         summary: {
           name,
           kind,
           sizeBytes: buffer.byteLength,
           fromArchive,
-          status: cleaned ? "read" : "skipped",
-          excerpt: cleaned
-            ? cleaned.replace(/\s+/g, " ").slice(0, 180)
+          status: joined ? "read" : "skipped",
+          pageCount: pageCount || undefined,
+          excerpt: joined
+            ? `${pageCount > 1 ? `${pageCount} pages · ` : ""}${firstReadable}`
             : "PDF had no selectable text layer (scanned image PDF).",
         },
-        text: cleaned ? `[PDF: ${name}]\n${cleaned}` : `[PDF: ${name}] (no selectable text)`,
+        text: joined ? `[PDF: ${name}]\n${joined}` : `[PDF: ${name}] (no selectable text)`,
       };
     } catch {
       return {
@@ -477,12 +649,73 @@ async function extractSingleFileContent(params: {
     }
   }
 
+  if (ext === ".xls" || (mime.toLowerCase() === "application/vnd.ms-excel" && ext !== ".xlsx")) {
+    return {
+      summary: {
+        name,
+        kind: "spreadsheet",
+        sizeBytes: buffer.byteLength,
+        fromArchive,
+        status: "error",
+        excerpt:
+          "Legacy binary .xls format is not supported — please save as .xlsx or .csv and re-upload.",
+      },
+      text: "",
+    };
+  }
+
+  if (ext === ".xlsx" || mime.toLowerCase().includes("spreadsheetml")) {
+    try {
+      const sheets = parseXlsxBuffer(buffer);
+      const sheetBlocks: string[] = [];
+      let totalDataRows = 0;
+      const sheetNames: string[] = [];
+      for (const sheet of sheets) {
+        if (sheet.rows.length === 0) continue;
+        sheetNames.push(sheet.name);
+        // Count non-empty rows beyond the first row (header)
+        totalDataRows += Math.max(0, sheet.rows.length - 1);
+        sheetBlocks.push(`[SHEET: ${sheet.name}]\n${sheetToCsv(sheet)}`);
+      }
+      const joined = sheetBlocks.join("\n\n").slice(0, MAX_RAW_PARSE_CHARS);
+      return {
+        summary: {
+          name,
+          kind: "spreadsheet",
+          sizeBytes: buffer.byteLength,
+          fromArchive,
+          status: joined ? "read" : "skipped",
+          sheetCount: sheetNames.length,
+          rowCount: totalDataRows,
+          excerpt: joined
+            ? `Excel workbook: ${totalDataRows} row${totalDataRows === 1 ? "" : "s"} across ${sheetNames.length} sheet${sheetNames.length === 1 ? "" : "s"} (${sheetNames.join(", ")}).`
+            : "Excel workbook contained no readable rows.",
+        },
+        text: joined ? `[FILE: ${name}]\n${joined}` : "",
+      };
+    } catch {
+      return {
+        summary: {
+          name,
+          kind: "spreadsheet",
+          sizeBytes: buffer.byteLength,
+          fromArchive,
+          status: "error",
+          excerpt: "Could not read this .xlsx Excel workbook (corrupt or invalid format).",
+        },
+        text: "",
+      };
+    }
+  }
+
   if (kind === "text" || kind === "spreadsheet") {
     const cleaned = buffer
       .toString("utf8")
       .replace(/\0/g, "")
       .trim()
-      .slice(0, MAX_TEXT_PER_FILE);
+      .slice(0, MAX_RAW_PARSE_CHARS);
+    const nonEmptyLines = cleaned ? cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0).length : 0;
+    const rowCount = kind === "spreadsheet" && nonEmptyLines > 1 ? nonEmptyLines - 1 : undefined;
     return {
       summary: {
         name,
@@ -490,7 +723,10 @@ async function extractSingleFileContent(params: {
         sizeBytes: buffer.byteLength,
         fromArchive,
         status: cleaned ? "read" : "skipped",
-        excerpt: cleaned ? cleaned.slice(0, 180) : "Empty text file.",
+        ...(rowCount !== undefined ? { rowCount } : {}),
+        excerpt: cleaned
+          ? `${rowCount !== undefined ? `${rowCount} rows · ` : ""}${cleaned.slice(0, 180)}`
+          : "Empty text file.",
       },
       text: cleaned ? `[FILE: ${name}]\n${cleaned}` : "",
     };
@@ -536,6 +772,327 @@ async function extractSingleFileContent(params: {
     },
     text: "",
   };
+}
+
+function screenAllBomParts(params: {
+  parts: ExtractedProjectPart[];
+  extractedCertificates: ExtractedCertificateRecord[];
+  effectiveAsOfDate: string;
+}): {
+  screenedParts: ExtractedProjectPart[];
+  bomScreeningSummary: BomScreeningSummary;
+  sanctionsGaps: string[];
+} {
+  const { parts, extractedCertificates, effectiveAsOfDate } = params;
+  const sanctionsCoverage = getSanctionsCoverageStatus();
+  const manifests = getAllDatasetManifests();
+  const manifestHasRows = manifests.some(
+    (m) => m.dataset.startsWith("grc-sanctions-") && m.rowCount > 0
+  );
+  const lookupCache = new Map<
+    string,
+    {
+      verdict: "confirmed_match" | "potential_match" | "none";
+      program?: string;
+      matchedEntityName?: string;
+    }
+  >();
+
+  let sawAnyHit = false;
+  const sanctionsHits: BomSanctionsHitSummary[] = [];
+  const sanctionsGaps: string[] = [];
+  const uniqueSuppliersSet = new Set<string>();
+  const uniqueHsSet = new Set<string>();
+  const origins: Record<string, number> = {};
+  let missingHsCount = 0;
+
+  const screenedParts: ExtractedProjectPart[] = parts.map((part) => {
+    const origin = (part.originCountry ?? "").trim().toUpperCase();
+    if (origin) origins[origin] = (origins[origin] ?? 0) + 1;
+
+    const hsNorm = (part.hsCode ?? "").replace(/\D/g, "");
+    if (hsNorm.length >= 4) {
+      uniqueHsSet.add(hsNorm.slice(0, 6));
+    } else {
+      missingHsCount += 1;
+    }
+
+    const supplier = (part.supplier ?? "").trim();
+    if (!supplier) {
+      return { ...part, sanctionsVerdict: "not_screened" as const };
+    }
+    uniqueSuppliersSet.add(supplier.toLowerCase());
+
+    const cacheKey = `${supplier.toLowerCase()}|${origin.toLowerCase()}`;
+    let cached = lookupCache.get(cacheKey);
+    if (!cached) {
+      const hits = screenEntitiesLocally({
+        name: supplier,
+        country: origin || undefined,
+      });
+      const confirmed = hits.find((h) => h.verdict === "confirmed_match");
+      const potential = !confirmed
+        ? hits.find((h) => h.verdict === "potential_match_review")
+        : undefined;
+      if (confirmed) {
+        sawAnyHit = true;
+        cached = {
+          verdict: "confirmed_match",
+          program: confirmed.effectiveProgram,
+          matchedEntityName: confirmed.canonicalName,
+        };
+      } else if (potential) {
+        sawAnyHit = true;
+        cached = {
+          verdict: "potential_match",
+          program: potential.effectiveProgram,
+          matchedEntityName: potential.canonicalName,
+        };
+      } else {
+        cached = { verdict: "none" };
+      }
+      lookupCache.set(cacheKey, cached);
+    }
+
+    if (cached.verdict === "confirmed_match" || cached.verdict === "potential_match") {
+      sanctionsHits.push({
+        partName: part.name,
+        ...(part.partNumber ? { partNumber: part.partNumber } : {}),
+        supplier,
+        ...(origin ? { originCountry: origin } : {}),
+        ...(part.rowNumber !== undefined ? { rowNumber: part.rowNumber } : {}),
+        ...(part.sourceSheet ? { sourceSheet: part.sourceSheet } : {}),
+        verdict: cached.verdict,
+        matchedEntityName: cached.matchedEntityName ?? supplier,
+        program: cached.program ?? "Sanctions List",
+      });
+      if (cached.verdict === "confirmed_match") {
+        const locationBits = [
+          part.rowNumber !== undefined ? `row ${part.rowNumber}` : "",
+          part.sourceSheet ? `sheet ${part.sourceSheet}` : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        sanctionsGaps.push(
+          `Sanctions match on BOM ${locationBits ? `${locationBits} ` : ""}(${part.name}): ${supplier} — ${cached.program ?? "Sanctions List"}`
+        );
+      }
+      return {
+        ...part,
+        sanctionsVerdict: cached.verdict,
+        sanctionsProgram: cached.program,
+        matchedEntityName: cached.matchedEntityName,
+      };
+    }
+
+    return {
+      ...part,
+      sanctionsVerdict: "not_screened" as const,
+    };
+  });
+
+  // If official sanctions lists (or test entity pool hits) are active, mark unmatched suppliers honestly as "clear"
+  const sanctionsPoolActive = sanctionsCoverage.verifiedFull || manifestHasRows || sawAnyHit;
+  const finalParts = sanctionsPoolActive
+    ? screenedParts.map((p) =>
+        p.supplier && p.sanctionsVerdict === "not_screened"
+          ? { ...p, sanctionsVerdict: "clear" as const }
+          : p
+      )
+    : screenedParts;
+
+  const expiredCertificatesCount = extractedCertificates.filter((c) => {
+    const expIso = normalizeCertDateIso(c.expiryDate);
+    return Boolean(expIso && expIso < effectiveAsOfDate);
+  }).length;
+
+  return {
+    screenedParts: finalParts,
+    bomScreeningSummary: {
+      totalParts: finalParts.length,
+      uniqueSuppliers: uniqueSuppliersSet.size,
+      uniqueHsCodes: uniqueHsSet.size,
+      origins,
+      sanctionsHitsCount: sanctionsHits.length,
+      sanctionsHits,
+      expiredCertificatesCount,
+      missingHsCount,
+    },
+    sanctionsGaps,
+  };
+}
+
+function sampleRelevantText(extractedFileTexts: Array<{ name: string; text: string }>, budget: number): string {
+  const chunks: string[] = [];
+  let used = 0;
+
+  for (const entry of extractedFileTexts) {
+    if (used >= budget) break;
+    const remaining = budget - used;
+    if (entry.text.length <= remaining) {
+      chunks.push(entry.text);
+      used += entry.text.length + 2;
+      continue;
+    }
+
+    // For multi-page PDFs, prioritize page 1, pages containing certificates/standards/expiry dates, and the last page
+    const pageBlocks = splitIntoPageBlocks(entry.text);
+    if (pageBlocks.length > 1 && pageBlocks[0].pageNumber !== undefined) {
+      const important = pageBlocks.filter((p, idx) => {
+        if (idx === 0 || idx === pageBlocks.length - 1) return true;
+        return /(?:standard|certificate|declaration|expiry|valid\s+until|ul\s*\d|un\s*38\.3|fcc|eu\s*2023|iso|iec|rohs|reach|model)/i.test(
+          p.text
+        );
+      });
+      let snippet = `[PDF: ${entry.name} — sampled ${important.length} of ${pageBlocks.length} pages]\n`;
+      for (const p of important) {
+        const piece = `--- PAGE ${p.pageNumber} ---\n${p.text.slice(0, 1800)}\n\n`;
+        if (snippet.length + piece.length > remaining) break;
+        snippet += piece;
+      }
+      chunks.push(snippet.trim());
+      used += snippet.length + 2;
+    } else {
+      const headBudget = Math.min(Math.floor(remaining * 0.65), remaining);
+      const tailBudget = Math.max(0, remaining - headBudget - 120);
+      const snippet =
+        tailBudget > 200
+          ? `${entry.text.slice(0, headBudget)}\n... [middle rows deterministically parsed in full] ...\n${entry.text.slice(-tailBudget)}`
+          : entry.text.slice(0, remaining);
+      chunks.push(snippet);
+      used += snippet.length + 2;
+    }
+  }
+
+  return chunks.join("\n\n").slice(0, budget);
+}
+
+function buildIngestionDigest(params: {
+  filesProcessed: IngestedFileSummary[];
+  userNote?: string;
+  screenedParts: ExtractedProjectPart[];
+  extractedCertificates: ExtractedCertificateRecord[];
+  bomScreeningSummary: BomScreeningSummary;
+  fileGaps: string[];
+  extractedFileTexts: Array<{ name: string; text: string }>;
+  effectiveAsOfDate: string;
+}): string {
+  const {
+    filesProcessed,
+    userNote,
+    screenedParts,
+    extractedCertificates,
+    bomScreeningSummary,
+    fileGaps,
+    extractedFileTexts,
+    effectiveAsOfDate,
+  } = params;
+
+  const sections: string[] = [];
+  if (userNote?.trim()) {
+    sections.push(`[USER NOTE]\n${userNote.trim()}`);
+  }
+
+  sections.push(
+    [
+      "### Uploaded File Inventory",
+      ...filesProcessed.map((f) => {
+        const meta = [
+          f.status.toUpperCase(),
+          f.pageCount ? `${f.pageCount} pages` : "",
+          f.sheetCount ? `${f.sheetCount} sheets` : "",
+          f.rowCount !== undefined ? `${f.rowCount} rows` : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        return `- ${f.name} (${meta}): ${f.excerpt}`;
+      }),
+    ].join("\n")
+  );
+
+  if (bomScreeningSummary.totalParts > 0) {
+    const originsText = Object.entries(bomScreeningSummary.origins)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(", ");
+    const lines = [
+      "### Full BOM Deterministic Screening Summary",
+      `- Total parts parsed (no rows skipped): ${bomScreeningSummary.totalParts}`,
+      `- Unique suppliers: ${bomScreeningSummary.uniqueSuppliers} · Unique HS6 codes: ${bomScreeningSummary.uniqueHsCodes} · Missing HS codes: ${bomScreeningSummary.missingHsCount}`,
+      originsText ? `- Origin mix: ${originsText}` : "",
+      `- Sanctions hits: ${bomScreeningSummary.sanctionsHitsCount}`,
+    ].filter(Boolean);
+
+    if (bomScreeningSummary.sanctionsHits.length > 0) {
+      lines.push("#### Flagged Sanctions Hits (ALL)");
+      for (const hit of bomScreeningSummary.sanctionsHits) {
+        lines.push(
+          `- Row ${hit.rowNumber ?? "?"}${hit.sourceSheet ? ` (${hit.sourceSheet})` : ""} · ${hit.partName}${hit.partNumber ? ` [${hit.partNumber}]` : ""} — Supplier: ${hit.supplier} → ${hit.verdict} (${hit.program}: ${hit.matchedEntityName})`
+        );
+      }
+    }
+
+    const repParts = [
+      ...screenedParts.slice(0, 12),
+      ...screenedParts.filter(
+        (p) =>
+          p.sanctionsVerdict === "confirmed_match" ||
+          p.sanctionsVerdict === "potential_match"
+      ),
+    ];
+    const seenRep = new Set<string>();
+    lines.push("#### Representative & Flagged BOM Rows");
+    for (const p of repParts) {
+      const k = `${p.rowNumber ?? ""}|${p.partNumber ?? ""}|${p.name}`;
+      if (seenRep.has(k)) continue;
+      seenRep.add(k);
+      const bits = [
+        p.partNumber ? `MPN: ${p.partNumber}` : "",
+        p.originCountry ? `COO: ${p.originCountry}` : "",
+        p.supplier ? `Supplier: ${p.supplier}` : "",
+        p.hsCode ? `HS: ${p.hsCode}` : "",
+        p.sourceSheet ? `Sheet: ${p.sourceSheet}` : "",
+        p.sanctionsVerdict === "confirmed_match" || p.sanctionsVerdict === "potential_match"
+          ? `SANCTIONS: ${p.sanctionsProgram ?? p.sanctionsVerdict}`
+          : "",
+      ].filter(Boolean);
+      lines.push(`- Row ${p.rowNumber ?? "?"}: ${p.name}${bits.length ? ` (${bits.join(" | ")})` : ""}`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (extractedCertificates.length > 0) {
+    sections.push(
+      [
+        `### Extracted Certificates (as of ${effectiveAsOfDate})`,
+        ...extractedCertificates.map((c) => {
+          const expIso = normalizeCertDateIso(c.expiryDate);
+          const status = expIso && expIso < effectiveAsOfDate ? "EXPIRED" : expIso ? "VALID" : "DATE_UNSPECIFIED";
+          return `- ${c.standard} [${status}] · Model: ${c.modelNumber ?? "unspecified"} · Lab: ${c.accreditationLab ?? "unspecified"} · Expires: ${c.expiryDate ?? "unspecified"} · File: ${c.sourceFile ?? "upload"}${c.pageNumber ? ` (Page ${c.pageNumber})` : ""}`;
+        }),
+      ].join("\n")
+    );
+  }
+
+  if (fileGaps.length > 0) {
+    sections.push(
+      [
+        "### Automated File, Expiry & Sanctions Alerts",
+        ...fileGaps.map((g) => `- ${g}`),
+      ].join("\n")
+    );
+  }
+
+  const headerText = sections.join("\n\n");
+  const remainingBudget = Math.max(0, MAX_LLM_CONTEXT - headerText.length - 40);
+  if (remainingBudget > 400 && extractedFileTexts.length > 0) {
+    const sampled = sampleRelevantText(extractedFileTexts, remainingBudget);
+    if (sampled.trim()) {
+      return `${headerText}\n\n### Source Document Excerpts\n${sampled}`.slice(0, MAX_LLM_CONTEXT);
+    }
+  }
+
+  return headerText.slice(0, MAX_LLM_CONTEXT);
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -658,14 +1215,14 @@ export async function ingestUploadedFiles(params: {
 
         for (const entry of entries) {
           const entryBuf = entry.getData();
-          if (entryBuf.byteLength > 12 * 1024 * 1024) {
+          if (entryBuf.byteLength > 25 * 1024 * 1024) {
             filesProcessed.push({
               name: entry.entryName,
               kind: classifyFileKind(entry.entryName),
               sizeBytes: entryBuf.byteLength,
               fromArchive: file.originalname,
               status: "skipped",
-              excerpt: "Skipped file larger than 12 MB inside archive.",
+              excerpt: "Skipped file larger than 25 MB inside archive.",
             });
             continue;
           }
@@ -706,52 +1263,51 @@ export async function ingestUploadedFiles(params: {
     }
   }
 
-  const combinedText = [
+  // Deterministic parsing runs across FULL extracted text (zero 8,000-char truncation!)
+  const fullCombinedText = [
     params.userNote?.trim() ? `[USER NOTE]\n${params.userNote.trim()}` : "",
     ...textChunks,
   ]
     .filter(Boolean)
     .join("\n\n")
-    .slice(0, MAX_TOTAL_CONTEXT);
+    .slice(0, MAX_RAW_PARSE_CHARS);
 
-  const deterministicStops = combinedText
-    ? inferStopsFromQuestion(combinedText, []).stops
-    : [];
-  const deterministicProducts = combinedText
-    ? inferProductsFromQuestion(combinedText, [], salesChannel).products
-    : [];
-
-  // Extract certificates and BOM rows per individual file so model numbers and expiry dates never bleed across uploads
   const mergedCertsByKey = new Map<string, ExtractedCertificateRecord>();
   const mergedBomByKey = new Map<string, ExtractedProjectPart>();
   const perFileInputs =
     extractedFileTexts.length > 0
       ? extractedFileTexts
-      : combinedText
-      ? [{ name: "user-note", text: combinedText }]
+      : fullCombinedText
+      ? [{ name: "user-note", text: fullCombinedText }]
       : [];
 
   for (const entry of perFileInputs) {
     const parsedFile = extractStructuredPdfFields(entry.text, entry.name);
     for (const cert of parsedFile.extractedCertificates) {
-      const key = `${cert.standard}|${cert.modelNumber ?? ""}|${cert.sourceFile ?? ""}`;
+      const key = `${cert.standard}|${cert.modelNumber ?? ""}|${cert.sourceFile ?? ""}|${cert.pageNumber ?? ""}`;
       if (!mergedCertsByKey.has(key)) mergedCertsByKey.set(key, cert);
     }
     for (const part of parsedFile.bomParts) {
-      const key = part.name.toLowerCase();
+      const key = (part.partNumber ? `${part.partNumber}|${part.name}` : part.name).toLowerCase();
       if (!mergedBomByKey.has(key)) mergedBomByKey.set(key, part);
     }
   }
-  const structuredPdf = {
-    extractedCertificates: Array.from(mergedCertsByKey.values()),
-    bomParts: Array.from(mergedBomByKey.values()),
-  };
 
-  const expiredCertGaps = structuredPdf.extractedCertificates
+  const extractedCertificates = Array.from(mergedCertsByKey.values());
+  const { screenedParts, bomScreeningSummary, sanctionsGaps } = screenAllBomParts({
+    parts: Array.from(mergedBomByKey.values()),
+    extractedCertificates,
+    effectiveAsOfDate,
+  });
+
+  const expiredCertGaps = extractedCertificates
     .map((c) => {
       const expIso = normalizeCertDateIso(c.expiryDate);
       if (expIso && expIso < effectiveAsOfDate) {
-        return `Certificate ${c.standard} (${c.sourceFile ?? c.modelNumber ?? "upload"}) expired on ${expIso} (before ${effectiveAsOfDate}).`;
+        const loc = [c.sourceFile ?? c.modelNumber ?? "upload", c.pageNumber ? `page ${c.pageNumber}` : ""]
+          .filter(Boolean)
+          .join(", ");
+        return `Certificate ${c.standard} (${loc}) expired on ${expIso} (before ${effectiveAsOfDate}).`;
       }
       return null;
     })
@@ -759,23 +1315,53 @@ export async function ingestUploadedFiles(params: {
 
   const fileGaps = [
     ...filesProcessed
-      .filter((f) => f.kind === "pdf" && (f.status === "error" || f.status === "skipped"))
-      .map((f) =>
-        f.status === "error"
+      .filter((f) => (f.kind === "pdf" || f.kind === "spreadsheet") && (f.status === "error" || f.status === "skipped"))
+      .map((f) => {
+        if (f.kind === "spreadsheet") {
+          return f.excerpt || `Could not read spreadsheet ${f.name}.`;
+        }
+        return f.status === "error"
           ? `Could not extract text from ${f.name} (corrupt or invalid PDF structure).`
-          : `PDF ${f.name} contains no selectable text layer (OCR required).`
-      ),
+          : `PDF ${f.name} contains no selectable text layer (OCR required).`;
+      }),
     ...expiredCertGaps,
+    ...sanctionsGaps,
   ];
 
+  // Infer product & route stops from full digest / sampled head + filename note
+  const inferSource = [
+    params.userNote ?? "",
+    fullCombinedText.slice(0, 24_000),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const deterministicStops = inferSource
+    ? inferStopsFromQuestion(inferSource, []).stops
+    : [];
+  const deterministicProducts = inferSource
+    ? inferProductsFromQuestion(inferSource, [], salesChannel).products
+    : [];
+
+  const llmDigest = buildIngestionDigest({
+    filesProcessed,
+    userNote: params.userNote,
+    screenedParts,
+    extractedCertificates,
+    bomScreeningSummary,
+    fileGaps,
+    extractedFileTexts,
+    effectiveAsOfDate,
+  });
+  const chatDocumentContext = llmDigest.slice(0, MAX_CHAT_CONTEXT);
+
   const cfg = getOctoConfig();
-  if (!params.skipExternalCalls && cfg.vaultItemMistral && combinedText.trim().length > 0) {
+  if (!params.skipExternalCalls && cfg.vaultItemMistral && llmDigest.trim().length > 0) {
     try {
       const atlasList = JURISDICTION_ATLAS.map((j) => `${j.id}=${j.name}`).join(", ");
       const systemPrompt = [
-        "You are a senior hardware, trade, and regulatory research co-pilot analyzing real files uploaded by a user (PDFs, BOMs, spreadsheets, notes, photos, or ZIP archives).",
+        "You are a senior hardware, trade, and regulatory research co-pilot analyzing real files uploaded by a user (multi-page PDFs, Excel .xlsx workbooks, large CSV/TSV BOMs, notes, photos, or ZIP archives).",
         "Extract ONLY facts grounded in the uploaded content. NEVER invent fake e-bike or lithium-battery parts if the files are about another product.",
-        `Today's evaluation date is ${effectiveAsOfDate}. Treat any certificate expiryDate earlier than ${effectiveAsOfDate} as ALREADY EXPIRED (never say 'expires soon'). Always highlight every unreadable/corrupt file and expired certificate.`,
+        `Today's evaluation date is ${effectiveAsOfDate}. Treat any certificate expiryDate earlier than ${effectiveAsOfDate} as ALREADY EXPIRED (never say 'expires soon'). Always highlight every unreadable/corrupt file, expired certificate (including page number), and every sanctions match (including row/sheet).`,
         `Valid jurisdiction IDs for routeStops: ${atlasList}`,
         "Return ONLY valid JSON with this exact shape:",
         JSON.stringify({
@@ -787,7 +1373,7 @@ export async function ingestUploadedFiles(params: {
           ],
           certificatesFound: ["CE", "ISO 13485"],
           gapsAndRisks: ["Concrete gap or compliance risk spotted in their files"],
-          summaryMarkdown: "## What I Read From Your Files\nClear plain-English summary with bullet points covering the product, parts/suppliers found, existing certifications, and top risks or missing items.",
+          summaryMarkdown: "## What I Read From Your Files\nClear plain-English summary with bullet points covering the product, full BOM size & origin mix, existing certifications (with page numbers), and every sanctions hit, expired certificate, or unreadable file.",
         }),
       ].join("\n");
 
@@ -802,11 +1388,7 @@ export async function ingestUploadedFiles(params: {
             { role: "system", content: systemPrompt },
             {
               role: "user",
-              content: `Uploaded files (${filesProcessed.map((f) => f.name).join(", ")}):\n\n${combinedText}${
-                fileGaps.length > 0
-                  ? `\n\nDeterministic file & expiry alerts detected:\n${fileGaps.map((g) => `- ${g}`).join("\n")}`
-                  : ""
-              }`,
+              content: `Uploaded files (${filesProcessed.map((f) => f.name).join(", ")}):\n\n${llmDigest}`,
             },
           ],
           temperature: 0.2,
@@ -850,10 +1432,9 @@ export async function ingestUploadedFiles(params: {
         const routeStops =
           validatedStops.length > 0 ? validatedStops : deterministicStops;
 
-        const extractedParts: ExtractedProjectPart[] = Array.isArray(parsed.extractedParts)
+        const llmParts: ExtractedProjectPart[] = Array.isArray(parsed.extractedParts)
           ? (parsed.extractedParts as Array<Record<string, unknown>>)
               .filter((p) => p && typeof p.name === "string" && p.name.trim())
-              .slice(0, 12)
               .map((p) => ({
                 name: String(p.name).trim(),
                 originCountry:
@@ -879,14 +1460,14 @@ export async function ingestUploadedFiles(params: {
           ? parsed.certificatesFound
               .map((c) => String(c ?? "").trim())
               .filter(Boolean)
-              .slice(0, 12)
+              .slice(0, 30)
           : [];
 
         const gapsAndRisks = Array.isArray(parsed.gapsAndRisks)
           ? parsed.gapsAndRisks
               .map((g) => String(g ?? "").trim())
               .filter(Boolean)
-              .slice(0, 8)
+              .slice(0, 20)
           : [];
 
         const productSpec: ProductSpec | null = productName
@@ -904,47 +1485,46 @@ export async function ingestUploadedFiles(params: {
             ? parsed.summaryMarkdown.trim()
             : `## Project Files Read: ${projectTitle}\n\nRead **${filesProcessed.filter((f) => f.status === "read").length}** file(s).`;
 
+        const lowerSummary = baseSummaryMarkdown.toLowerCase();
         const missingFileGapLines = fileGaps.filter((g) => {
-          const fnameMatch = g.match(/([A-Za-z0-9._-]+\.(?:pdf|csv|tsv|xlsx|zip))/i);
+          const fnameMatch = g.match(/([A-Za-z0-9._-]+\.(?:pdf|csv|tsv|xlsx|xls|zip))/i);
           if (fnameMatch?.[1]) {
-            return !baseSummaryMarkdown.toLowerCase().includes(fnameMatch[1].toLowerCase());
+            return !lowerSummary.includes(fnameMatch[1].toLowerCase());
           }
-          return !baseSummaryMarkdown.toLowerCase().includes("expired");
+          if (/sanctions match/i.test(g)) {
+            const supplierPart = g.match(/\):\s*([^—]+?)(?:\s*—|$)/)?.[1]?.trim().toLowerCase();
+            if (supplierPart) return !lowerSummary.includes(supplierPart);
+          }
+          return !lowerSummary.includes("expired");
         });
         const summaryMarkdown =
           missingFileGapLines.length > 0
-            ? `${baseSummaryMarkdown}\n\n### Automated File & Expiry Checks\n${missingFileGapLines.map((g) => `- ${g}`).join("\n")}`
+            ? `${baseSummaryMarkdown}\n\n### Automated File, Expiry & Sanctions Checks\n${missingFileGapLines.map((g) => `- ${g}`).join("\n")}`
             : baseSummaryMarkdown;
 
-        const mergedParts: ExtractedProjectPart[] = [...extractedParts];
-        for (const bp of structuredPdf.bomParts) {
+        // Deterministic BOM rows are authoritative & NEVER sliced to 12
+        const mergedParts: ExtractedProjectPart[] = screenedParts.map((p) => ({ ...p }));
+        for (const lp of llmParts) {
           const existing = mergedParts.find(
-            (p) => p.name.toLowerCase() === bp.name.toLowerCase()
+            (p) => p.name.toLowerCase() === lp.name.toLowerCase()
           );
           if (!existing) {
-            mergedParts.push(bp);
+            mergedParts.push(lp);
           } else {
-            if (!existing.originCountry && bp.originCountry) {
-              existing.originCountry = bp.originCountry;
-            }
-            if (!existing.supplier && bp.supplier) {
-              existing.supplier = bp.supplier;
-            }
-            if (!existing.hsCode && bp.hsCode) {
-              existing.hsCode = bp.hsCode;
-            }
-            if (!existing.partNumber && bp.partNumber) {
-              existing.partNumber = bp.partNumber;
-            }
+            if (!existing.originCountry && lp.originCountry) existing.originCountry = lp.originCountry;
+            if (!existing.supplier && lp.supplier) existing.supplier = lp.supplier;
+            if (!existing.hsCode && lp.hsCode) existing.hsCode = lp.hsCode;
+            if (!existing.notes && lp.notes) existing.notes = lp.notes;
           }
         }
+
         const mergedCertsFound = Array.from(
           new Set([
             ...certificatesFound,
-            ...structuredPdf.extractedCertificates.map((c) => c.standard),
+            ...extractedCertificates.map((c) => c.standard),
           ])
-        ).slice(0, 12);
-        const mergedGaps = Array.from(new Set([...gapsAndRisks, ...fileGaps])).slice(0, 8);
+        ).slice(0, 30);
+        const mergedGaps = Array.from(new Set([...fileGaps, ...gapsAndRisks])).slice(0, 30);
 
         return {
           projectTitle,
@@ -952,10 +1532,10 @@ export async function ingestUploadedFiles(params: {
           routeStops,
           extractedParts: mergedParts,
           certificatesFound: mergedCertsFound,
-          extractedCertificates: structuredPdf.extractedCertificates,
+          extractedCertificates,
           gapsAndRisks: mergedGaps,
           summaryMarkdown,
-          documentContext: combinedText.slice(0, 12_000),
+          documentContext: chatDocumentContext,
           filesProcessed,
           tourSteps: buildDefaultTourSteps({
             productName,
@@ -964,6 +1544,7 @@ export async function ingestUploadedFiles(params: {
             gapsAndRisks: mergedGaps,
           }),
           liveAnalyzed: true,
+          bomScreeningSummary,
         };
       }
     } catch {
@@ -994,9 +1575,26 @@ export async function ingestUploadedFiles(params: {
         .join(" → ")}`
     );
   }
-  if (structuredPdf.bomParts.length > 0) {
+  if (bomScreeningSummary.totalParts > 0) {
+    const originsSummary = Object.entries(bomScreeningSummary.origins)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k} (${v})`)
+      .join(", ");
+    summaryLines.push(
+      `- **Full BOM parsed:** ${bomScreeningSummary.totalParts} parts · ${bomScreeningSummary.uniqueSuppliers} unique suppliers · ${bomScreeningSummary.uniqueHsCodes} unique HS6 codes${originsSummary ? ` · Origins: ${originsSummary}` : ""}`
+    );
+  }
+  if (bomScreeningSummary.sanctionsHits.length > 0) {
+    summaryLines.push("", "### Sanctions Alerts");
+    for (const hit of bomScreeningSummary.sanctionsHits) {
+      summaryLines.push(
+        `- **${hit.partName}** (row ${hit.rowNumber ?? "?"}${hit.sourceSheet ? `, ${hit.sourceSheet}` : ""}) — **${hit.supplier}** matched **${hit.program}** (${hit.matchedEntityName})`
+      );
+    }
+  }
+  if (screenedParts.length > 0) {
     summaryLines.push("", "### Extracted Parts & Suppliers");
-    for (const part of structuredPdf.bomParts.slice(0, 12)) {
+    for (const part of screenedParts.slice(0, 12)) {
       const details = [
         part.originCountry ? `Origin: ${part.originCountry}` : "",
         part.supplier ? `Supplier: ${part.supplier}` : "",
@@ -1005,20 +1603,28 @@ export async function ingestUploadedFiles(params: {
       ].filter(Boolean);
       summaryLines.push(`- **${part.name}**${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`);
     }
+    if (screenedParts.length > 12) {
+      summaryLines.push(
+        `- ... and **${screenedParts.length - 12}** more parts (browse, search, and filter all parts in **Uploads & Parts**)`
+      );
+    }
   }
-  if (structuredPdf.extractedCertificates.length > 0) {
+  if (extractedCertificates.length > 0) {
     summaryLines.push("", "### Extracted Certificates");
-    for (const cert of structuredPdf.extractedCertificates.slice(0, 12)) {
+    for (const cert of extractedCertificates.slice(0, 20)) {
+      const expIso = normalizeCertDateIso(cert.expiryDate);
+      const expTag = expIso && expIso < effectiveAsOfDate ? " [EXPIRED]" : "";
       const details = [
         cert.modelNumber ? `Model: ${cert.modelNumber}` : "",
-        cert.expiryDate ? `Expires: ${cert.expiryDate}` : "",
+        cert.expiryDate ? `Expires: ${cert.expiryDate}${expTag}` : "",
         cert.sourceFile ? `File: ${cert.sourceFile}` : "",
+        cert.pageNumber ? `Page: ${cert.pageNumber}` : "",
       ].filter(Boolean);
       summaryLines.push(`- **${cert.standard}**${details.length > 0 ? ` — ${details.join(" · ")}` : ""}`);
     }
   }
   if (fileGaps.length > 0) {
-    summaryLines.push("", "### File & Expiry Alerts");
+    summaryLines.push("", "### File, Expiry & Sanctions Alerts");
     for (const gap of fileGaps) {
       summaryLines.push(`- ${gap}`);
     }
@@ -1028,25 +1634,26 @@ export async function ingestUploadedFiles(params: {
     "Ask any follow-up question in Chat and I'll reason directly over the text extracted from these files."
   );
 
-  const deterministicCerts = structuredPdf.extractedCertificates.map((c) => c.standard);
+  const deterministicCerts = Array.from(new Set(extractedCertificates.map((c) => c.standard)));
   return {
     projectTitle: fallbackTitle,
     productSpec: fallbackProduct,
     routeStops: deterministicStops,
-    extractedParts: structuredPdf.bomParts,
+    extractedParts: screenedParts,
     certificatesFound: deterministicCerts,
-    extractedCertificates: structuredPdf.extractedCertificates,
+    extractedCertificates,
     gapsAndRisks: fileGaps,
     summaryMarkdown: summaryLines.join("\n"),
-    documentContext: combinedText.slice(0, 12_000),
+    documentContext: chatDocumentContext,
     filesProcessed,
     tourSteps: buildDefaultTourSteps({
       productName: fallbackProduct?.name ?? fallbackTitle,
       routeStops: deterministicStops,
-      extractedParts: structuredPdf.bomParts,
+      extractedParts: screenedParts,
       gapsAndRisks: fileGaps,
     }),
     liveAnalyzed: false,
+    bomScreeningSummary,
   };
 }
 

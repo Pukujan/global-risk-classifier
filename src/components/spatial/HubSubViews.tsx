@@ -44,6 +44,7 @@ import type {
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { GoldenSuiteReport } from "../../../server/goldenBenchmark.js";
 import type { ProductSpec, RouteStop } from "../../../server/types.js";
+import type { ProjectIngestResult } from "../../../server/projectIngest.js";
 import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import {
   filterCorridorsForRoute,
@@ -1137,14 +1138,27 @@ export function UploadsView({
   uploadingFiles,
   onUploadFiles,
   onOpenProjects,
+  lastIngestResult = null,
+  onAskRule,
 }: {
   hasUploadedDocs: boolean;
   uploadingFiles: boolean;
   onUploadFiles?: (files: File[], note?: string) => void;
   onOpenProjects?: () => void;
+  lastIngestResult?: ProjectIngestResult | null;
+  onAskRule?: (question: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [selectedSlotLabel, setSelectedSlotLabel] = useState("BOM / Spec / Certificate");
+  const [loadingFullSample, setLoadingFullSample] = useState(false);
+  const [partSearch, setPartSearch] = useState("");
+  const [partFilter, setPartFilter] = useState<"all" | "sanctions" | "missing_hs">("all");
+  const [partPage, setPartPage] = useState(0);
+  const PAGE_SIZE = 25;
+
+  useEffect(() => {
+    setPartPage(0);
+  }, [lastIngestResult, partSearch, partFilter]);
 
   const triggerSlotPicker = (slotLabel: string) => {
     setSelectedSlotLabel(slotLabel);
@@ -1156,6 +1170,63 @@ export function UploadsView({
     const file = new File([sample.content], sample.fileName, { type: sample.mimeType });
     onUploadFiles([file], sample.note);
   };
+
+  const runFullScaleDossierSample = async () => {
+    if (!onUploadFiles || uploadingFiles || loadingFullSample) return;
+    setLoadingFullSample(true);
+    try {
+      const res = await fetch("/api/benchmarks/golden-packets/full-scale-drone-bom-dossier/download");
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const file = new File([blob], "full-scale-drone-bom-dossier.zip", {
+        type: "application/zip",
+      });
+      onUploadFiles(
+        [file],
+        "Screen full-scale 85-part Excel BOM (.xlsx) and 6-page compliance dossier (.pdf)"
+      );
+    } finally {
+      setLoadingFullSample(false);
+    }
+  };
+
+  const allParts = lastIngestResult?.extractedParts ?? [];
+  const summary = lastIngestResult?.bomScreeningSummary;
+  const certs = lastIngestResult?.extractedCertificates ?? [];
+  const files = lastIngestResult?.filesProcessed ?? [];
+  const totalPages = files.reduce((acc, f) => acc + (f.pageCount ?? 0), 0);
+  const totalSheets = files.reduce((acc, f) => acc + (f.sheetCount ?? 0), 0);
+  const evalDateIso = new Date().toISOString().slice(0, 10);
+
+  const isCertExpired = (expiryDate: string | null) => {
+    if (!expiryDate) return false;
+    const iso = expiryDate.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+    if (iso) return iso < evalDateIso;
+    const ts = Date.parse(expiryDate);
+    return Number.isFinite(ts) && new Date(ts).toISOString().slice(0, 10) < evalDateIso;
+  };
+
+  const filteredParts = allParts.filter((p) => {
+    if (partFilter === "sanctions") {
+      if (p.sanctionsVerdict !== "confirmed_match" && p.sanctionsVerdict !== "potential_match") {
+        return false;
+      }
+    } else if (partFilter === "missing_hs") {
+      if ((p.hsCode ?? "").replace(/\D/g, "").length >= 4) return false;
+    }
+    const q = partSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [p.name, p.partNumber, p.supplier, p.hsCode, p.originCountry, p.subAssembly, p.sourceSheet]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+
+  const pageCount = Math.max(1, Math.ceil(filteredParts.length / PAGE_SIZE));
+  const safePage = Math.min(partPage, pageCount - 1);
+  const visibleParts = filteredParts.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const sanctionsAlertCount = summary?.sanctionsHitsCount ?? 0;
+  const expiredCertCount = certs.filter((c) => isCertExpired(c.expiryDate)).length;
+  const fileAlertCount = files.filter((f) => f.status === "error").length;
 
   return (
     <div id="hub-uploads" className="grid gap-5">
@@ -1172,9 +1243,9 @@ export function UploadsView({
         accept=".csv,.tsv,.txt,.md,.json,.pdf,.xlsx,.xls,.zip"
         className="hidden"
         onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          if (files.length > 0 && onUploadFiles) {
-            onUploadFiles(files, `Screen uploaded ${selectedSlotLabel}`);
+          const filesPicked = Array.from(e.target.files ?? []);
+          if (filesPicked.length > 0 && onUploadFiles) {
+            onUploadFiles(filesPicked, `Screen uploaded ${selectedSlotLabel}`);
           }
           e.target.value = "";
         }}
@@ -1183,14 +1254,19 @@ export function UploadsView({
       {/* 4 Clean Guided Upload Slots */}
       <section className={CARD_CLS}>
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-          <h2 className="m-0 text-base font-semibold text-[#0F172A]">
-            Upload Factory Files for Exact Screening
-          </h2>
+          <div className="grid gap-0.5">
+            <h2 className="m-0 text-base font-semibold text-foreground">
+              Upload Factory Files for Exact Screening
+            </h2>
+            <p className="m-0 text-xs text-muted-foreground">
+              Reads full multi-page PDFs, multi-sheet Excel (.xlsx) workbooks, CSV/TSV BOMs, and ZIP archives without cutting off rows.
+            </p>
+          </div>
           {onOpenProjects && (
             <button
               type="button"
               onClick={onOpenProjects}
-              className="px-3 py-1.5 rounded-[7px] border border-[#DCE3EE] bg-[#F5F7FA] hover:border-[#15368A] text-xs font-semibold text-[#15368A] cursor-pointer"
+              className="px-3 py-1.5 rounded-[7px] border border-border bg-secondary hover:border-[var(--accent)] text-xs font-semibold text-[var(--accent)] cursor-pointer"
             >
               Open Saved Projects
             </button>
@@ -1199,10 +1275,10 @@ export function UploadsView({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {[
-            { label: "Parts List (BOM CSV / XLSX)", desc: "Exact part numbers, HS codes & origins", icon: FileSpreadsheet },
-            { label: "Product Spec Sheet (PDF)", desc: "Battery Wh, voltage, RF, spray specs", icon: FileText },
-            { label: "Safety Certificate (UL / CE / UN 38.3)", desc: "Validates exact lab ID & model match", icon: ShieldCheck },
-            { label: "Supplier & Factory List", desc: "Screens corporate parents & forced-labor lists", icon: CheckCircle2 },
+            { label: "Parts List (BOM CSV / XLSX)", desc: "Multi-sheet Excel & CSV — part numbers, HS codes & origins", icon: FileSpreadsheet },
+            { label: "Product Spec Sheet (PDF)", desc: "Multi-page spec sheets, battery Wh, voltage & RF details", icon: FileText },
+            { label: "Safety Certificate (UL / CE / UN 38.3)", desc: "Checks every page for model match, lab ID & expiry", icon: ShieldCheck },
+            { label: "Supplier & Factory List", desc: "Screens every vendor row against official sanctions lists", icon: CheckCircle2 },
           ].map((slot) => {
             const Icon = slot.icon;
             return (
@@ -1211,32 +1287,68 @@ export function UploadsView({
                 type="button"
                 disabled={uploadingFiles || !onUploadFiles}
                 onClick={() => triggerSlotPicker(slot.label)}
-                className="rounded-xl border border-[#DCE3EE] bg-[#F5F7FA]/80 hover:border-[#15368A] hover:bg-[#FFFFFF] p-4 text-left flex items-start justify-between gap-3 cursor-pointer transition-colors disabled:opacity-50"
+                className="rounded-xl border border-border bg-secondary/60 hover:border-[var(--accent)] hover:bg-card p-4 text-left flex items-start justify-between gap-3 cursor-pointer transition-colors disabled:opacity-50"
               >
                 <div className="flex items-start gap-3">
-                  <div className="h-9 w-9 rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] flex items-center justify-center shrink-0">
-                    <Icon size={17} className="text-[#15368A]" />
+                  <div className="h-9 w-9 rounded-lg border border-border bg-card flex items-center justify-center shrink-0">
+                    <Icon size={17} className="text-[var(--accent)]" />
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-[#0F172A]">{slot.label}</div>
-                    <div className="text-[11px] text-[#5B677A] mt-0.5">{slot.desc}</div>
+                    <div className="text-xs font-semibold text-foreground">{slot.label}</div>
+                    <div className="text-[11px] text-muted-foreground mt-0.5">{slot.desc}</div>
                   </div>
                 </div>
-                <ArrowUpRight size={15} className="text-[#15368A] shrink-0 mt-0.5" />
+                <ArrowUpRight size={15} className="text-[var(--accent)] shrink-0 mt-0.5" />
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* One-Click Synthetic Sample Packs */}
+      {/* Full-Scale Sample + One-Click Synthetic Sample Packs */}
       <section className={CARD_CLS}>
         <div className="flex items-center gap-2 mb-3">
-          <Sparkles size={16} className="text-[#15368A]" />
-          <h3 className="m-0 text-sm font-semibold text-[#0F172A]">
+          <Sparkles size={16} className="text-[var(--accent)]" />
+          <h3 className="m-0 text-sm font-semibold text-foreground">
             One-Click Sample Files to Test Real Ingestion
           </h3>
         </div>
+
+        <div className="mb-3 rounded-xl border border-[var(--accent)]/35 bg-secondary/75 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 grid gap-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                Full-Scale 85-Part Excel BOM + 6-Page PDF Dossier
+              </span>
+              <Badge className="border-[var(--accent)]/30 bg-card text-[var(--accent)]">
+                Recommended
+              </Badge>
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              2-sheet Excel workbook (85 parts) + 6-page compliance PDF with buried sanctions hits (rows 54 &amp; 78) and an expired FCC report on page 4.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href="/api/benchmarks/golden-packets/full-scale-drone-bom-dossier/download"
+              download="full-scale-drone-bom-dossier.zip"
+              className="px-2.5 py-1.5 rounded-lg border border-border bg-card hover:border-[var(--accent)] text-[11px] font-semibold text-foreground inline-flex items-center gap-1"
+            >
+              <Download size={12} />
+              <span>Download ZIP</span>
+            </a>
+            <button
+              type="button"
+              disabled={uploadingFiles || loadingFullSample || !onUploadFiles}
+              onClick={() => void runFullScaleDossierSample()}
+              className="px-3 py-1.5 rounded-lg bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <span>{loadingFullSample ? "Loading…" : "Test Full 85-Part BOM"}</span>
+              <ArrowUpRight size={12} />
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {SAMPLE_FILES.map((sample) => (
             <button
@@ -1244,11 +1356,11 @@ export function UploadsView({
               type="button"
               disabled={uploadingFiles || !onUploadFiles}
               onClick={() => runSamplePack(sample)}
-              className="rounded-lg border border-[#DCE3EE] bg-[#FFFFFF] hover:border-[#15368A] hover:bg-[#F5F7FA] px-3.5 py-2.5 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors disabled:opacity-50"
+              className="rounded-lg border border-border bg-card hover:border-[var(--accent)] hover:bg-secondary/60 px-3.5 py-2.5 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors disabled:opacity-50"
             >
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#0F172A] truncate">{sample.title}</div>
-                <div className="text-[11px] text-[#5B677A] truncate">{sample.subtitle}</div>
+                <div className="text-xs font-semibold text-foreground truncate">{sample.title}</div>
+                <div className="text-[11px] text-muted-foreground truncate">{sample.subtitle}</div>
               </div>
               <span className="px-2 py-1 rounded bg-[#15368A] text-[#FFFFFF] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
                 <span>Test</span>
@@ -1257,14 +1369,382 @@ export function UploadsView({
             </button>
           ))}
         </div>
-        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[#5B677A]">
+        <div className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <Info size={13} className="shrink-0" />
           <span>Running a sample file streams live analysis through your backend ingestion &amp; screening pipeline.</span>
         </div>
       </section>
 
-      {hasUploadedDocs && (
-        <div className="rounded-xl border border-[#15368A]/30 bg-[#EEF2F7] px-4 py-3 text-xs text-[#15368A] flex items-center gap-2 font-medium">
+      {/* Interactive Ingested BOM & Document Inspector */}
+      {lastIngestResult && (
+        <section aria-label="Ingested package inspector" className={CARD_CLS}>
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <div className="grid gap-0.5">
+              <h3 className="m-0 text-base font-semibold text-foreground">
+                Ingested Package: {lastIngestResult.projectTitle}
+              </h3>
+              <p className="m-0 text-xs text-muted-foreground">
+                Every readable row, page, certificate, and supplier screening result from your latest upload.
+              </p>
+            </div>
+            {onAskRule && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAskRule(
+                    `Summarize all flagged risks, sanctions hits, expired certificates, and missing items from my uploaded package (${lastIngestResult.projectTitle}).`
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles size={13} />
+                <span>Summarize Flagged Risks in Chat</span>
+              </button>
+            )}
+          </div>
+
+          {/* 4 Summary KPI Tiles */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+            <div className="rounded-xl border border-border bg-secondary/60 p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Files Processed
+              </div>
+              <div className="text-xl font-bold text-foreground mt-1">{files.length}</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {totalPages > 0 ? `${totalPages} PDF pages` : "0 PDF pages"}
+                {totalSheets > 0 ? ` · ${totalSheets} sheets` : ""}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-secondary/60 p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Parts Extracted
+              </div>
+              <div className="text-xl font-bold text-foreground mt-1">{allParts.length}</div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {summary
+                  ? `${summary.uniqueSuppliers} suppliers · ${summary.uniqueHsCodes} HS6 codes`
+                  : "Parsed across upload"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-secondary/60 p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Certificates Checked
+              </div>
+              <div className="flex items-center gap-2 mt-1">
+                <span className="text-xl font-bold text-foreground">{certs.length}</span>
+                {expiredCertCount > 0 && (
+                  <Badge className="border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]">
+                    {expiredCertCount} expired
+                  </Badge>
+                )}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {certs.length > 0 ? "Isolated per file & page" : "No certificates detected"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-secondary/60 p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Sanctions &amp; File Alerts
+              </div>
+              <div className="flex items-center gap-2 mt-1">
+                <span
+                  className={`text-xl font-bold ${
+                    sanctionsAlertCount + fileAlertCount > 0 ? "text-[#DC2626]" : "text-foreground"
+                  }`}
+                >
+                  {sanctionsAlertCount + fileAlertCount}
+                </span>
+                {sanctionsAlertCount > 0 && (
+                  <Badge className="border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]">
+                    {sanctionsAlertCount} sanctions
+                  </Badge>
+                )}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {fileAlertCount > 0 ? `${fileAlertCount} unreadable file(s)` : "All files parsed cleanly"}
+              </div>
+            </div>
+          </div>
+
+          {/* Files Read List */}
+          {files.length > 0 && (
+            <div className="mb-5">
+              <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Files Read
+              </h4>
+              <div className="grid gap-1.5">
+                {files.map((f, idx) => (
+                  <div
+                    key={`${f.name}-${idx}`}
+                    className="rounded-lg border border-border bg-secondary/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground break-all">{f.name}</span>
+                      <span className="text-[10px] uppercase font-mono-code px-1.5 py-0.5 rounded border border-border bg-card text-muted-foreground">
+                        {f.kind}
+                      </span>
+                      {f.pageCount ? (
+                        <span className="text-[11px] text-muted-foreground">{f.pageCount} pages</span>
+                      ) : null}
+                      {f.sheetCount ? (
+                        <span className="text-[11px] text-muted-foreground">{f.sheetCount} sheets</span>
+                      ) : null}
+                      {f.rowCount !== undefined ? (
+                        <span className="text-[11px] text-muted-foreground">{f.rowCount} rows</span>
+                      ) : null}
+                    </div>
+                    <Badge
+                      className={
+                        f.status === "read"
+                          ? "border-[#0F9D7A]/35 bg-[#ECFDF5] text-[#047857]"
+                          : f.status === "error"
+                          ? "border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]"
+                          : "border-border bg-card text-muted-foreground"
+                      }
+                    >
+                      {f.status === "read" ? "Read" : f.status === "error" ? "Error" : "Skipped"}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Extracted Certificates Table */}
+          {certs.length > 0 && (
+            <div className="mb-5">
+              <h4 className="m-0 mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Extracted Certificates
+              </h4>
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-secondary/70 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <th className="py-2 px-3 font-semibold">Standard</th>
+                      <th className="py-2 px-3 font-semibold">Model</th>
+                      <th className="py-2 px-3 font-semibold">Testing Lab</th>
+                      <th className="py-2 px-3 font-semibold">Expiry Date</th>
+                      <th className="py-2 px-3 font-semibold">Source / Page</th>
+                      <th className="py-2 px-3 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {certs.map((c, idx) => {
+                      const expired = isCertExpired(c.expiryDate);
+                      return (
+                        <tr
+                          key={`${c.standard}-${c.pageNumber ?? idx}-${idx}`}
+                          className="border-b last:border-b-0 border-border bg-card"
+                        >
+                          <td className="py-2 px-3 font-semibold text-foreground">{c.standard}</td>
+                          <td className="py-2 px-3 font-mono-code text-foreground">
+                            {c.modelNumber ?? "—"}
+                          </td>
+                          <td className="py-2 px-3 text-muted-foreground">
+                            {c.accreditationLab ?? "—"}
+                          </td>
+                          <td className="py-2 px-3 font-mono-code text-foreground">
+                            {c.expiryDate ?? "—"}
+                          </td>
+                          <td className="py-2 px-3 text-muted-foreground">
+                            {c.sourceFile ?? "upload"}
+                            {c.pageNumber ? ` · p.${c.pageNumber}` : ""}
+                          </td>
+                          <td className="py-2 px-3">
+                            <Badge
+                              className={
+                                expired
+                                  ? "border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]"
+                                  : c.expiryDate
+                                  ? "border-[#0F9D7A]/35 bg-[#ECFDF5] text-[#047857]"
+                                  : "border-border bg-secondary text-muted-foreground"
+                              }
+                            >
+                              {expired ? "Expired" : c.expiryDate ? "Valid" : "No date"}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Searchable, Filterable, Paginated BOM Parts Table */}
+          {allParts.length > 0 && (
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h4 className="m-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Bill of Materials ({filteredParts.length} of {allParts.length} parts)
+                </h4>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: `All Parts (${allParts.length})` },
+                      { id: "sanctions", label: `Sanctions Alerts (${sanctionsAlertCount})` },
+                      {
+                        id: "missing_hs",
+                        label: `Missing HS (${allParts.filter((p) => (p.hsCode ?? "").replace(/\D/g, "").length < 4).length})`,
+                      },
+                    ] as const
+                  ).map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      aria-pressed={partFilter === btn.id}
+                      onClick={() => setPartFilter(btn.id)}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        partFilter === btn.id
+                          ? "border-[var(--accent)] bg-secondary text-[var(--accent)]"
+                          : "border-border bg-card text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="relative mb-3">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                />
+                <input
+                  type="text"
+                  value={partSearch}
+                  onChange={(e) => setPartSearch(e.target.value)}
+                  placeholder="Search part name, MPN, supplier, HS code, origin, or sheet…"
+                  aria-label="Search uploaded BOM parts"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-secondary/60 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-secondary/70 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <th className="py-2 px-3 font-semibold"># / Sheet</th>
+                      <th className="py-2 px-3 font-semibold">Part &amp; MPN</th>
+                      <th className="py-2 px-3 font-semibold">Origin</th>
+                      <th className="py-2 px-3 font-semibold">Supplier</th>
+                      <th className="py-2 px-3 font-semibold">HS Code</th>
+                      <th className="py-2 px-3 font-semibold text-right">Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleParts.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="py-6 px-3 text-center text-xs text-muted-foreground bg-card"
+                        >
+                          No parts match your current search or filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      visibleParts.map((p, idx) => {
+                        const isHit =
+                          p.sanctionsVerdict === "confirmed_match" ||
+                          p.sanctionsVerdict === "potential_match";
+                        return (
+                          <tr
+                            key={`${p.rowNumber ?? idx}-${p.partNumber ?? ""}-${p.name}`}
+                            className={`border-b last:border-b-0 border-border ${
+                              isHit ? "bg-[#FEF2F2]/60" : "bg-card"
+                            }`}
+                          >
+                            <td className="py-2 px-3 whitespace-nowrap text-muted-foreground">
+                              <span className="font-mono-code font-semibold text-foreground">
+                                {p.rowNumber ?? safePage * PAGE_SIZE + idx + 1}
+                              </span>
+                              {p.sourceSheet ? (
+                                <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                                  {p.sourceSheet}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="font-semibold text-foreground">{p.name}</div>
+                              <div className="text-[10px] text-muted-foreground flex flex-wrap gap-1.5">
+                                {p.partNumber && (
+                                  <span className="font-mono-code">{p.partNumber}</span>
+                                )}
+                                {p.subAssembly && <span>· {p.subAssembly}</span>}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 font-mono-code text-foreground whitespace-nowrap">
+                              {p.originCountry ? p.originCountry.toUpperCase() : "—"}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="text-foreground">{p.supplier ?? "—"}</div>
+                              {isHit && (
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                  <Badge className="border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]">
+                                    <ShieldAlert size={10} className="mr-1" />
+                                    Sanctions Hit
+                                  </Badge>
+                                  {p.sanctionsProgram && (
+                                    <span className="text-[10px] text-[#B91C1C] font-medium">
+                                      {p.sanctionsProgram}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 font-mono-code text-foreground whitespace-nowrap">
+                              {p.hsCode ?? "—"}
+                            </td>
+                            <td className="py-2 px-3 font-mono-code text-foreground text-right whitespace-nowrap">
+                              {p.quantity ?? "—"}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredParts.length > PAGE_SIZE && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Showing {safePage * PAGE_SIZE + 1}–
+                    {Math.min((safePage + 1) * PAGE_SIZE, filteredParts.length)} of{" "}
+                    {filteredParts.length} parts
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePage === 0}
+                      onClick={() => setPartPage((p) => Math.max(0, p - 1))}
+                      className="px-2.5 py-1 rounded-md border border-border bg-card text-foreground text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <span className="font-mono-code text-[11px]">
+                      {safePage + 1} / {pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePage >= pageCount - 1}
+                      onClick={() => setPartPage((p) => Math.min(pageCount - 1, p + 1))}
+                      className="px-2.5 py-1 rounded-md border border-border bg-card text-foreground text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {hasUploadedDocs && !lastIngestResult && (
+        <div className="rounded-xl border border-[var(--accent)]/30 bg-secondary px-4 py-3 text-xs text-[var(--accent)] flex items-center gap-2 font-medium">
           <AlertTriangle size={14} className="shrink-0" />
           <span>Uploaded document context is attached to your active research session.</span>
         </div>

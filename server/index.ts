@@ -158,7 +158,7 @@ app.post("/api/workshop/agent", workshopAgent);
 
 const projectUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 12 },
+  limits: { fileSize: 50 * 1024 * 1024, files: 40 },
 });
 
 // Active SSE stream subscribers per runId
@@ -2316,7 +2316,7 @@ app.post("/api/chat/stream", async (req, res) => {
 
   const documentContext =
     typeof req.body?.documentContext === "string"
-      ? req.body.documentContext.trim().slice(0, 12_000)
+      ? req.body.documentContext.trim().slice(0, 24_000)
       : "";
 
   const audienceMode: "friendly" | "technical" =
@@ -3234,7 +3234,7 @@ app.get("/api/research/stream/:runId", (req, res) => {
 
 app.post(
   "/api/projects/ingest",
-  projectUpload.array("files", 12),
+  projectUpload.array("files", 40),
   async (req, res) => {
     const uploaded = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (uploaded.length === 0) {

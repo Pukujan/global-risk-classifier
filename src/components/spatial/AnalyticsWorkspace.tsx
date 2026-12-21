@@ -47,6 +47,7 @@ import type { ComplianceAnalyticsData } from "../AnalyticsDropdown.js";
 import type { LocationAnalyticsItem } from "../FullScreenGlobe.js";
 import type { SupplyChainAnalysis } from "../../../server/supplyChainEngine.js";
 import type { ProductSpec, RouteStop } from "../../../server/types.js";
+import type { ProjectIngestResult } from "../../../server/projectIngest.js";
 import {
   buildFivePillarScorecard,
   filterAnalyticsForResearch,
@@ -436,6 +437,7 @@ export function AnalyticsWorkspace({
   onUploadFiles,
   uploadingFiles = false,
   hasUploadedDocs = false,
+  lastIngestResult = null,
   sessionId = null,
   onOpenProjects,
   onSelectDomain,
@@ -456,6 +458,7 @@ export function AnalyticsWorkspace({
   onUploadFiles?: (files: File[], note?: string) => void;
   uploadingFiles?: boolean;
   hasUploadedDocs?: boolean;
+  lastIngestResult?: ProjectIngestResult | null;
   sessionId?: string | null;
   onOpenProjects?: () => void;
   onSelectDomain?: (domain?: ScoreDomain) => void;
@@ -934,6 +937,8 @@ export function AnalyticsWorkspace({
             uploadingFiles={uploadingFiles}
             onUploadFiles={onUploadFiles}
             onOpenProjects={onOpenProjects}
+            lastIngestResult={lastIngestResult}
+            onAskRule={onAskRule}
           />
         )}
 

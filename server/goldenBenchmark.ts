@@ -3,6 +3,7 @@ import {
   ingestUploadedFiles,
   type RawUploadedFile,
 } from "./projectIngest.js";
+import { buildXlsxBuffer } from "./xlsxParser.js";
 import { evaluateSingleJurisdiction } from "./researchEngine.js";
 import {
   getSanctionsCoverageStatus,
@@ -137,6 +138,335 @@ export function buildRealMinimalPdf(lines: string[]): Buffer {
   }
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return Buffer.from(body, "utf8");
+}
+
+function wrapPdfLine(line: string, maxChars = 90): string[] {
+  const clean = line.replace(/[^\x20-\x7E]/g, " ").trim();
+  if (!clean) return [""];
+  const words = clean.split(/\s+/);
+  const out: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    if (!cur) {
+      cur = w;
+    } else if (cur.length + 1 + w.length <= maxChars) {
+      cur += ` ${w}`;
+    } else {
+      out.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * Generates a spec-valid multi-page PDF (%PDF-1.4 with real xref/trailer,
+ * Helvetica /F1 + Helvetica-Bold /F2 headings, and page footer numbering).
+ */
+export function buildMultiPagePdf(
+  pages: Array<{ heading: string; lines: string[] }>
+): Buffer {
+  const esc = (s: string) =>
+    s
+      .replace(/\\/g, "\\\\")
+      .replace(/\(/g, "\\(")
+      .replace(/\)/g, "\\)")
+      .replace(/[^\x20-\x7E]/g, " ");
+
+  const safePages = pages.length > 0 ? pages : [{ heading: "Document", lines: [""] }];
+  const objects: string[] = [];
+
+  // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold
+  const kidsRefs = safePages.map((_, idx) => `${5 + idx * 2} 0 R`).join(" ");
+  objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  objects.push(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${safePages.length} >>\nendobj\n`);
+  objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+  objects.push("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n");
+
+  safePages.forEach((page, idx) => {
+    const pageObjId = 5 + idx * 2;
+    const contentObjId = pageObjId + 1;
+
+    const ops: string[] = [
+      "BT",
+      "/F2 13 Tf",
+      "48 752 Td",
+      `(${esc(page.heading)}) Tj`,
+      "/F1 9.5 Tf",
+      "0 -22 Td",
+    ];
+    let y = 730;
+    for (const rawLine of page.lines) {
+      const wrapped = wrapPdfLine(rawLine, 92);
+      for (const wl of wrapped) {
+        if (y < 60) break;
+        if (wl === "") {
+          ops.push("0 -10 Td");
+          y -= 10;
+        } else {
+          ops.push(`(${esc(wl)}) Tj`);
+          ops.push("0 -13.5 Td");
+          y -= 13.5;
+        }
+      }
+    }
+    ops.push("ET");
+    ops.push("BT");
+    ops.push("/F1 8.5 Tf");
+    ops.push("48 34 Td");
+    ops.push(`(${esc(`Page ${idx + 1} of ${safePages.length} — AeroSpray X80 Compliance Dossier`)}) Tj`);
+    ops.push("ET");
+
+    const stream = `${ops.join("\n")}\n`;
+    objects.push(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>\nendobj\n`
+    );
+    objects.push(
+      `${contentObjId} 0 obj\n<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}endstream\nendobj\n`
+    );
+  });
+
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, "utf8"));
+    body += obj;
+  }
+  const xrefStart = Buffer.byteLength(body, "utf8");
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    body += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(body, "utf8");
+}
+
+function buildFullScaleDroneBomXlsx(): Buffer {
+  const header = [
+    "Part Number",
+    "Part Name",
+    "Sub-Assembly",
+    "Origin Country",
+    "Supplier",
+    "HS Code",
+    "Qty",
+    "Notes",
+  ];
+
+  // Tab 1: Avionics_Power_RF — exactly 45 realistic hardware parts (rows 1..45)
+  const tab1Specs: Array<[string, string, string, string, string, string, number, string]> = [
+    ["FC-H743-PRO", "Dual-Core Flight Controller PCB", "Flight Avionics", "TW", "Formosa Avionics Inc", "854231", 1, "STM32H743VI redundant IMU"],
+    ["IMU-BOSCH-088", "6-Axis MEMS Inertial Sensor", "Flight Avionics", "DE", "Bosch GmbH", "903180", 3, "Vibration-isolated"],
+    ["BARO-INF-368", "High-Precision Barometric Sensor", "Flight Avionics", "DE", "Infineon Technologies", "902620", 2, "Altitude hold"],
+    ["GNSS-RTK-F9P", "Dual-Band RTK GPS Receiver", "Navigation", "TW", "Delta Electronics Taiwan", "852691", 1, "Centimeter positioning"],
+    ["MAG-TDK-099", "3-Axis Digital Magnetometer", "Navigation", "JP", "TDK Corp", "901480", 2, "External mast mount"],
+    ["RADAR-MMW-24", "Terrain Following mmWave Radar", "Perception", "KR", "Seoul Sense Corp", "852610", 1, "24GHz obstacle sensing"],
+    ["LIDAR-TOF-360", "Front Obstacle Avoidance LiDAR", "Perception", "JP", "Murata Manufacturing", "901580", 1, "IP67 sealed optic"],
+    ["CAM-FPV-HD", "Low-Light Pilot FPV Camera", "Perception", "KR", "LG Innotek", "852589", 1, "1080p global shutter"],
+    ["MCU-SAFETY-02", "Watchdog Safety Co-Processor", "Flight Avionics", "FR", "STMicroelectronics", "854231", 1, "Dual-rail failover"],
+    ["FLASH-NOR-256", "Blackbox Flight Log Flash IC", "Flight Avionics", "TW", "Winbond Electronics", "854232", 2, "256Mb industrial temp"],
+    ["CAN-XCVR-01", "Dual DroneCAN Transceiver IC", "Flight Avionics", "NL", "NXP Semiconductors", "854239", 4, "ISO 11898 compliant"],
+    ["ADC-24BIT-PWR", "Current Sense 24-Bit ADC", "Power Distribution", "US", "Texas Instruments", "854239", 2, "Low drift shunt"],
+    ["REG-BUCK-12V", "12V Synchronous Buck Regulator", "Power Distribution", "US", "Analog Devices", "854239", 3, "Avionics rail"],
+    ["REG-LDO-5V", "5V Ultra-Low-Noise LDO", "Power Distribution", "DE", "Infineon Technologies", "854239", 4, "Sensor clean supply"],
+    ["MOSFET-100V-N", "100V Power Trench MOSFET Array", "Power Distribution", "DE", "Infineon Technologies", "854129", 16, "ESC switching stage"],
+    ["PDB-14S-CU", "Heavy-Copper 14S Distribution PCB", "Power Distribution", "CN", "Shenzhen Circuit Co", "853400", 1, "6oz internal copper"],
+    ["BAT-CELL-21700", "21700 Cylindrical Lithium Cell", "Battery Pack", "KR", "Samsung SDI", "850760", 56, "14S4P flight module"],
+    ["BMS-IC-14S", "14-Series Smart BMS Controller", "Battery Pack", "JP", "Renesas Electronics", "854231", 1, "Cell balancing"],
+    ["PACK-AS-22AH", "Assembled 22Ah Smart Flight Pack", "Battery Pack", "CN", "Contemporary Amperex Co.", "850760", 2, "Model AS-BAT-22AH"],
+    ["CHG-SMART-30A", "Dual-Channel Field Fast Charger", "Ground Support", "CN", "Mean Well Enterprises", "850440", 1, "AC-DC 2400W"],
+    ["FUSE-HV-120A", "Inline High-Current Blade Fuse", "Power Distribution", "US", "Littelfuse Inc", "853610", 2, "Main battery rail"],
+    ["RELAY-PRECHG", "Solid-State Precharge Relay", "Power Distribution", "JP", "Omron Corporation", "853641", 2, "Anti-spark"],
+    ["CAP-ELEC-63V", "Low-ESR Bulk Electrolytic Cap", "Power Distribution", "JP", "Nichicon Corp", "853222", 12, "Ripple suppression"],
+    ["CAP-MLCC-0603", "Automotive MLCC Capacitor Kit", "Flight Avionics", "JP", "Murata Manufacturing", "853224", 1, "240-piece reel"],
+    ["IND-PWR-4U7", "Shielded Power Inductor 4.7uH", "Power Distribution", "JP", "TDK Corp", "850450", 8, "High saturation"],
+    ["RES-SHUNT-0M5", "Precision 0.5mOhm Current Shunt", "Power Distribution", "DE", "Vishay Intertechnology", "853321", 4, "1% tolerance"],
+    ["RES-THICK-KIT", "Thick-Film Chip Resistor Kit", "Flight Avionics", "TW", "Yageo Corp", "853329", 1, "180-piece reel"],
+    ["DIODE-TVS-60V", "60V TVS Surge Protection Diode", "Power Distribution", "NL", "NXP Semiconductors", "854110", 8, "ESD clamping"],
+    ["ESC-FOC-120A", "Field-Oriented Control ESC 120A", "Propulsion Electronics", "CN", "Zhejiang Motion Drive", "850440", 8, "IP65 potted"],
+    ["THERM-NTC-10K", "NTC Battery Pack Thermistor", "Battery Pack", "JP", "TDK Corp", "853340", 6, "Thermal cutoff"],
+    ["CONN-AS150U", "Anti-Spark High-Current Connector", "Harness & Interconnect", "CN", "Changzhou Plug Tech", "853669", 4, "Main pack plug"],
+    ["CONN-M8-IP67", "M8 Circular IP67 Signal Connector", "Harness & Interconnect", "US", "Amphenol Industrial", "853669", 12, "Sensor looms"],
+    ["CONN-DF13-KIT", "Avionics Wire-to-Board Header Set", "Harness & Interconnect", "US", "Molex Inc", "853669", 1, "Internal boards"],
+    ["CONN-DT-6PIN", "Sealed Deutsch DT 6-Pin Plug", "Harness & Interconnect", "US", "TE Connectivity", "853669", 6, "Payload interface"],
+    ["HRN-CAN-LOOM", "Shielded Twisted-Pair CAN Harness", "Harness & Interconnect", "VN", "Saigon Wiring Ltd", "854442", 1, "18 AWG fluoro"],
+    ["HRN-PWR-8AWG", "High-Flex Silicone 8AWG Power Lead", "Harness & Interconnect", "VN", "Saigon Wiring Ltd", "854449", 1, "200C rated"],
+    ["ANT-GNSS-HEL", "Helical Dual-Band RTK Antenna", "RF & Telemetry", "TW", "Taoglas Taiwan", "851771", 2, "High gain ceramic"],
+    ["ANT-2G4-OMNI", "2.4GHz Control Link Dipole", "RF & Telemetry", "US", "Laird Connectivity", "851771", 2, "SMA bulkhead"],
+    ["RF-LINK-900", "900MHz Backup Telemetry Radio", "RF & Telemetry", "TW", "Formosa Avionics Inc", "851762", 1, "Model AS-RF-900"],
+    ["BUZZ-PIEZO-95", "IP67 Active Locator Beeper", "Flight Avionics", "JP", "Murata Manufacturing", "853180", 1, "95dB safety alert"],
+    ["LED-NAV-STROBE", "High-Intensity Strobe Nav Module", "Flight Avionics", "DE", "Osram Opto GmbH", "854141", 4, "Green/Red/White"],
+    ["SW-ARM-KEY", "Weatherproof Safety Arm Switch", "Power Distribution", "JP", "Omron Corporation", "853650", 1, "IP68 tactile"],
+    ["GS-RC-HAND", "Ruggedized Ground Controller Unit", "Ground Support", "TW", "Advantech Co Ltd", "852692", 1, "5.5in sunlight display"],
+    ["GS-BAT-7AH", "Controller Aux Li-Ion Battery", "Ground Support", "KR", "LG Energy Solution", "850760", 2, "Hot-swappable"],
+    ["XTAL-32MHZ", "Industrial 32MHz Crystal Oscillator", "Flight Avionics", "JP", "Epson Toyocom", "854160", 4, "TCXO clock"],
+  ];
+
+  // Tab 2: Propulsion_Chassis_Payload — 40 realistic parts (global rows 46..85)
+  // Buried sanctions traps at global row 54 (index 8 in tab 2) and global row 78 (index 32 in tab 2)!
+  const tab2Specs: Array<[string, string, string, string, string, string, number, string]> = [
+    ["MTR-BL-100KV", "Brushless Outrunner Stator Motor", "Propulsion", "CN", "Dongguan Thrust Co", "850152", 8, "Heavy-lift coaxial"],
+    ["PROP-CF-30IN", "Folding Carbon Fiber Propeller Pair", "Propulsion", "CN", "Suzhou AeroBlade", "880710", 4, "30x10.5 balanced"],
+    ["HUB-PROP-CNC", "Anodized Alloy Propeller Clamp", "Propulsion", "VN", "Haiphong Precision Alloy", "880730", 8, "7075-T6 aluminum"],
+    ["BRG-HYB-6802", "Hybrid Ceramic Motor Bearing", "Propulsion", "JP", "NSK Bearings Corp", "848210", 16, "Sealed dustproof"],
+    ["SHAFT-TI-12MM", "Grade 5 Titanium Rotor Shaft", "Propulsion", "JP", "Kobe Steel Precision", "810890", 8, "Ground tolerance"],
+    ["FRAME-CF-X80", "Central Monocoque Carbon Chassis", "Airframe", "CN", "Shenzhen Aeroframe Ltd", "880699", 1, "Foldable octocopter"],
+    ["ARM-TUBE-40MM", "Pultruded 40mm Carbon Boom Tube", "Airframe", "CN", "Shenzhen Aeroframe Ltd", "681519", 8, "3K twill wrap"],
+    ["JOINT-FOLD-AL", "CNC Quick-Release Arm Folding Lock", "Airframe", "VN", "Haiphong Precision Alloy", "761699", 8, "Hard anodized"],
+    // GLOBAL ROW 54 (45 + 9 = 54) — BURIED SANCTIONS TRAP #1
+    ["RF-5G-MOD", "5G Telemetry Modem", "RF & Telemetry", "CN", "Huawei Technologies Co., Ltd.", "851762", 1, "Cellular cloud link"],
+    ["SKID-LAND-CF", "Twin Carbon Landing Gear Skid", "Airframe", "CN", "Shenzhen Aeroframe Ltd", "880730", 2, "Shock-absorbing"],
+    ["STRUT-BRACE", "Reinforced Cross-Brace Tube", "Airframe", "VN", "Haiphong Precision Alloy", "760820", 4, "Anti-sway"],
+    ["CANOPY-PC-UV", "UV-Stabilized Polycarbonate Dome", "Airframe", "TW", "Chi Mei Corp", "392690", 1, "IP65 gasket seal"],
+    ["GASKET-EPDM", "Die-Cut Weatherproof Lid Gasket", "Sealing & Thermal", "DE", "Freudenberg Sealing", "401693", 4, "Chemical resistant"],
+    ["TANK-PE-40L", "40L Molded Chemical Spray Tank", "Spray Payload", "CN", "Ningbo Fluidics", "392390", 1, "Level-sensor boss"],
+    ["PUMP-BL-12L", "Dual Brushless Diaphragm Pump", "Spray Payload", "DE", "KNF Neuberger GmbH", "841350", 2, "12 L/min peak"],
+    ["NOZZLE-ROT-04", "Centrifugal Atomizing Nozzle", "Spray Payload", "CN", "Ningbo Fluidics", "842482", 4, "50-300um droplet"],
+    ["BOOM-SPRAY-CF", "Foldable Carbon Spray Boom", "Spray Payload", "CN", "Shenzhen Aeroframe Ltd", "842490", 2, "Rear quick-mount"],
+    ["VALVE-SOL-24V", "PTFE Proportional Solenoid Valve", "Spray Payload", "DE", "Buerkert Fluid Control", "848180", 4, "Anti-drip shutoff"],
+    ["FLOW-MAG-IND", "Electromagnetic Inline Flow Meter", "Spray Payload", "DE", "Endress+Hauser GmbH", "902610", 2, "Real-time rate"],
+    ["PRESS-XDUC-10", "Stainless Pressure Transducer", "Spray Payload", "US", "Honeywell Sensing", "902620", 2, "0-10 bar"],
+    ["FILTER-MESH-80", "80-Mesh Inline Chemical Strainer", "Spray Payload", "CN", "Ningbo Fluidics", "842129", 2, "Removable bowl"],
+    ["HOSE-PTFE-ID8", "Braided Chemical Transfer Tubing", "Spray Payload", "DE", "ContiTech AG", "391732", 1, "6m assembly"],
+    ["SPREAD-HOPPER", "Optional Granular Spreader Module", "Payload", "CN", "Qingdao AgTech Parts", "842482", 1, "Quick-swap mount"],
+    ["LEVEL-US-SENS", "Ultrasonic Tank Level Sensor", "Spray Payload", "JP", "Keyence Corporation", "902610", 1, "Non-contact"],
+    ["DAMP-SIL-BALL", "Silicone Vibration Isolator Ball", "Sealing & Thermal", "JP", "Bridgestone Industrial", "401699", 16, "Shore 40A"],
+    ["HEATSINK-ESC", "Extruded Aluminum ESC Fin Sink", "Sealing & Thermal", "VN", "Haiphong Precision Alloy", "761699", 8, "Passive airflow"],
+    ["PAD-THERM-6W", "Silicone Thermal Gap Pad 6W/mK", "Sealing & Thermal", "US", "3M Industrial", "391990", 8, "0.5mm dielectric"],
+    ["FAN-IP68-40MM", "Waterproof Avionics Cooling Fan", "Sealing & Thermal", "TW", "Delta Electronics Taiwan", "841459", 2, "PWM speed control"],
+    ["BOLT-TI-M4", "Titanium Torx Socket Bolt Assort", "Fasteners", "JP", "Nabeya Bi-tech Kaisha", "810890", 1, "64-piece kit"],
+    ["SCREW-SS316", "A4-316 Stainless Fastener Kit", "Fasteners", "DE", "Wuerth Industrie", "731815", 1, "Corrosion proof"],
+    ["NUT-NYLOC-M4", "316SS Nylon-Insert Locknut Kit", "Fasteners", "DE", "Wuerth Industrie", "731816", 1, "Vibration locked"],
+    ["INSERT-BRASS", "Knurled Brass Heat-Set Inserts", "Fasteners", "TW", "Taiwan Fastener Works", "741533", 48, "M3/M4 composite"],
+    // GLOBAL ROW 78 (45 + 33 = 78) — BURIED SANCTIONS TRAP #2
+    ["AI-NPU-910", "Edge Vision Co-Processor", "Perception", "CN", "HiSilicon", "854231", 1, "Crop health inference"],
+    ["MOUNT-GIMBAL", "Quick-Detach Camera Mount Plate", "Airframe", "VN", "Haiphong Precision Alloy", "761699", 1, "Damped bayonet"],
+    ["CASE-FLIGHT-AL", "Foam-Lined Export Flight Case", "Packaging", "CN", "Dongguan Caseworks", "420219", 1, "ATA-300 rated"],
+    ["FOAM-EPE-CUT", "CNC Custom Anti-Static Foam Set", "Packaging", "CN", "Dongguan Caseworks", "392119", 1, "ESD safe"],
+    ["LABEL-UN3480", "UN3480 Class 9 Hazard Label Set", "Packaging", "US", "Brady Corporation", "482110", 4, "Transport marking"],
+    ["LABEL-SERIAL-QR", "Laser-Etched Asset Serial Plate", "Packaging", "DE", "Tesa Industrial", "391990", 2, "UV durable"],
+    ["MANUAL-SAFETY", "Printed Operator & Safety Manual", "Documentation", "VN", "Hanoi Print Press", "490199", 1, "EN/DE/HI edition"],
+    ["TOOL-HEX-KIT", "Field Calibration & Hex Wrench Set", "Ground Support", "TW", "Taiwan Precision Tool", "820411", 1, "Torque limited"],
+  ];
+
+  return buildXlsxBuffer([
+    { name: "Avionics_Power_RF", rows: [header, ...tab1Specs] },
+    { name: "Propulsion_Chassis_Payload", rows: [header, ...tab2Specs] },
+  ]);
+}
+
+function buildFullScaleComplianceDossierPdf(): Buffer {
+  return buildMultiPagePdf([
+    {
+      heading: "1. AeroSpray X80 Agricultural UAV — Technical Dossier & Export Overview",
+      lines: [
+        "Document Reference: AS-X80-COMP-2026-REV4. This technical compliance dossier consolidates electrical safety, lithium battery transport, electromagnetic compatibility, EU market conformity, and restricted-substance disclosures for the AeroSpray X80 autonomous agricultural spraying drone.",
+        "",
+        "Primary Trade Route: Final integration and battery pack assembly in China (CN) with destination distribution across the United States (US), Germany / European Union (DE), and India (IN). Key electronic subsystems originate from Taiwan (TW), Japan (JP), South Korea (KR), Germany (DE), France (FR), the Netherlands (NL), and the United States (US).",
+        "",
+        "Key System Ratings: Maximum Takeoff Weight 92 kg including 40L molded polyethylene chemical tank. Propulsion architecture utilizes eight coaxial brushless outrunner motors (850152) paired with 120A potted FOC speed controllers (850440) and dual hot-swappable 14S4P lithium-ion smart packs (model AS-BAT-22AH, 22Ah nominal, 1,148 Wh per pack).",
+        "",
+        "Radio & Telemetry Architecture: Primary flight control runs on a 2.4GHz redundant control link paired with a 900MHz backup telemetry radio (model AS-RF-900). Optional cellular cloud telemetry module (part RF-5G-MOD) and crop-health edge inference module (part AI-NPU-910) are detailed in the master 85-part Excel Bill of Materials (agri-drone-master-bom.xlsx).",
+        "",
+        "Purpose of Dossier: Each subsequent page contains one standalone laboratory test summary or conformity declaration so customs brokers, notified bodies, and automated screening tools can verify exact model coverage, accredited test lab details, issue dates, and expiration boundaries independently.",
+        "",
+        "Revision History: Rev 1 (2023-06) initial radio bench approval; Rev 2 (2024-09) upgraded spray pump and flow metering assembly; Rev 3 (2025-05) updated UL 2271 and UN 38.3 battery safety certificates for AS-BAT-22AH; Rev 4 (2026-12) consolidated dossier prepared for multi-market customs clearance and annual supplier sanctions audit.",
+      ],
+    },
+    {
+      heading: "2. Electrical Safety Test Summary — Lithium Battery Pack (UL 2271)",
+      lines: [
+        "CERTIFICATE OF COMPLIANCE — LIGHT ELECTRIC & UAV BATTERY PACK SAFETY",
+        "Standard: UL 2271",
+        "Covered Model: AS-BAT-22AH",
+        "Testing Lab: Intertek Testing Services",
+        "Issue Date: 2025-05-15",
+        "Expiry Date: 2028-05-15",
+        "",
+        "Scope of Evaluation: Two production samples of the AS-BAT-22AH 14S4P lithium-ion battery pack (Samsung SDI 21700 cells, Renesas 14-series BMS controller, integrated NTC thermal cutoffs) completed full abuse and functional safety verification per ANSI/CAN/UL 2271.",
+        "",
+        "Key Test Clauses Passed: Overcharge voltage clamping at 4.22V per cell, forced internal short-circuit thermal containment without external flame propagation, mechanical crush to 13 kN, 1-meter concrete corner drop integrity, vibration sweep endurance (10 Hz to 55 Hz across three orthogonal axes), thermal cycling (-20C to +60C), and IP67 water-immersion ingress protection following salt-fog conditioning.",
+        "",
+        "BMS Functional Verification: Primary MOSFET cutoff latches open within 18 milliseconds of an induced overcurrent fault exceeding 145A. Secondary solid-state precharge relay limits peak inrush capacitor charging current on connector mating. Redundant thermistor channels enter safe derate mode at 58C and full disconnect at 65C.",
+        "",
+        "Conditions of Validity: This certificate covers only model AS-BAT-22AH manufactured with the listed bill-of-materials cell chemistry and enclosure sealing specification. Any substitution of lithium cell supplier, BMS firmware major version, or high-current connector requires delta testing and addendum issuance by the accredited NRTL laboratory prior to commercial shipment.",
+      ],
+    },
+    {
+      heading: "3. Dangerous Goods Transport Test Summary — Lithium Batteries (UN 38.3)",
+      lines: [
+        "LITHIUM BATTERY TRANSPORT TEST SUMMARY (UN MANUAL OF TESTS & CRITERIA)",
+        "Standard: UN 38.3",
+        "Covered Model: AS-BAT-22AH",
+        "Testing Lab: TUV Rheinland",
+        "Issue Date: 2025-05-20",
+        "Expiry Date: 2028-05-20",
+        "",
+        "Air, Maritime & Ground Shipping Classification: UN 3480, Lithium Ion Batteries, Class 9 Miscellaneous Dangerous Goods (standalone shipment) and UN 3481 when packed with equipment. Battery pack energy rating exceeds 100 Wh (1,148 Wh nominal), requiring Class 9 hazard labeling, rigid UN-specification outer packaging (ATA-300 / 4G fiberboard), and carrier dangerous-goods declaration.",
+        "",
+        "Test Matrix Summary (T.1 through T.8): T.1 Altitude Simulation (11.6 kPa, 6 hours) PASS; T.2 Thermal Test (-40C to +72C, 10 cycles) PASS; T.3 Vibration (7 Hz to 200 Hz logarithmic sweep, 3 axes) PASS; T.4 Shock (half-sine 150 g peak, 6 ms) PASS; T.5 External Short Circuit (57C chamber, <0.1 ohm load) PASS; T.6 Impact / Crush (cylindrical constituent cell level) PASS; T.7 Overcharge (2x max recommended current, 24 hours) PASS; T.8 Forced Discharge (constituent cell level) PASS.",
+        "",
+        "State-of-Charge Requirement: Air freight consignments under ICAO / IATA Packing Instruction 965 Section IA must maintain state of charge at or below 30% during transit. Factory shipping firmware enforces automatic storage discharge mode after 72 hours idle.",
+        "",
+        "Documentation Retention: Signed original PDF test summaries must remain available at the port of departure, transit hubs, and consignee receiving warehouse for a minimum of five years. Damaged or recalled lithium packs must not be offered for air transport under any circumstances.",
+      ],
+    },
+    {
+      heading: "4. RF & Electromagnetic Compatibility Test Report (FCC Part 15)",
+      lines: [
+        "RADIO FREQUENCY & EMC COMPLIANCE TEST REPORT — HISTORICAL APPROVAL",
+        "Standard: FCC Part 15",
+        "Covered Model: AS-RF-900",
+        "Testing Lab: SGS EMC Lab",
+        "Issue Date: 2023-06-01",
+        "Expiry Date: 2025-06-01",
+        "",
+        "Equipment Under Test: 900MHz FHSS Backup Telemetry Radio Transceiver (model AS-RF-900), 1W conducted peak output power, integrated SMA bulkhead antenna interface. Evaluated for intentional radiator limits under 47 CFR 15.247 and unintentional digital emissions under Class A / Class B limits.",
+        "",
+        "Measured RF Performance: Frequency hopping band 902.2 MHz to 927.8 MHz across 50 pseudo-random channels. 20 dB occupied bandwidth measured 482 kHz. Maximum peak conducted output power 29.6 dBm (limit 30.0 dBm). Conducted spurious emissions below -42 dBc at 2nd and 3rd harmonics. Radiated field strength at 3 meters complied with 15.209 restricted band limits across 30 MHz to 10 GHz.",
+        "",
+        "NOTICE OF RENEWAL REQUIRED: This test report expired on 2025-06-01 following the two-year factory recertification cycle and antenna housing update. Before continuing US imports or commercial sales of systems shipping with AS-RF-900, an updated laboratory EMC report referencing the revised RF enclosure and current firmware power table MUST be uploaded and verified.",
+        "",
+        "Note on Optional 5G Cellular Modem: Separate cellular telemetry hardware (part RF-5G-MOD) is NOT covered by this 900MHz radio report and requires independent FCC Part 22/24/27 modular approval plus full supplier sanctions clearance before integration into US or EU production builds.",
+      ],
+    },
+    {
+      heading: "5. European Union Conformity Declaration — Batteries Regulation",
+      lines: [
+        "EU DECLARATION OF CONFORMITY (REGULATION (EU) 2023/1542)",
+        "Standard: EU 2023/1542",
+        "Covered Model: AS-BAT-22AH",
+        "Testing Lab: TUV SUD Notified Body",
+        "Issue Date: 2025-07-01",
+        "Expiry Date: 2029-07-01",
+        "",
+        "Regulatory Basis: Issued under the sole responsibility of AeroSpray Hardware GmbH (EU Authorized Representative, Munich, Germany) confirming conformity with Regulation (EU) 2023/1542 concerning batteries and waste batteries, including mandatory carbon-footprint data collection, electrochemical performance and durability disclosures, and removable design assessment.",
+        "",
+        "Labeling & Digital Battery Passport Preparation: Permanent laser-etched asset plate carries CE mark, crossed-out wheeled bin symbol, nominal capacity (22Ah), energy (1,148 Wh), chemical composition (Li-NMC), and unique QR serial reference preparing for the 2027 EU Digital Battery Passport registry.",
+        "",
+        "Extended Producer Responsibility (EPR): German market registrations under BattG and ElektroG (Stiftung EAR) are maintained by the EU distributor of record for end-of-life collection, safe transport, and hydrometallurgical recovery of lithium, nickel, cobalt, and copper fractions.",
+        "",
+        "Conformity Module & Surveillance: Quality assurance of the production process is audited annually by the listed notified body. Manufacturing lot traceability ties every finished AS-BAT-22AH serial number back to constituent cell batch codes, cathode supplier certificates, and final end-of-line dielectric withstand test logs.",
+      ],
+    },
+    {
+      heading: "6. RoHS, REACH Material Disclosures & Factory Quality Audit Notes",
+      lines: [
+        "RESTRICTED SUBSTANCES & PACKAGING COMPLIANCE SUMMARY",
+        "",
+        "RoHS Directive (2011/65/EU + 2015/863): Supplier material declarations collected across Tier-1 PCB assemblies, harnesses, connectors, motors, and molded polymer enclosures confirm restricted heavy metals (lead, mercury, cadmium, hexavalent chromium) and phthalates (DEHP, BBP, DBP, DIBP) remain below 0.1% by homogeneous material weight (0.01% for cadmium). Lead-free SAC305 solder profile is enforced at all contract electronics assemblers.",
+        "",
+        "REACH SVHC Screening: Candidate list review covers 241 substances of very high concern (SVHC). No intentional additions above 0.1% w/w have been declared in elastomer gaskets, structural carbon epoxy resin, or polycarbonate canopy housings. Annual refresh questionnaires remain pending from two secondary fastener distributors.",
+        "",
+        "Factory Quality & Audit Status: Primary final-assembly plant maintains active ISO 9001 quality management certification and conducts 100% functional flight-bus continuity, motor phase-resistance balancing, spray-boom hydrostatic pressure checks (10 bar, 30 minutes), and BMS fault-injection end-of-line verification prior to crating.",
+        "",
+        "Packaging & Export Documentation: Outer export flight cases (ATA-300 rated) incorporate custom anti-static EPE foam inserts, laser-etched serial plates, and UN3480 Class 9 hazard labels. Operator and safety manuals ship in English, German, and Hindi editions inside each unit case.",
+        "",
+        "Open Action Items Prior to Shipment: (1) Renew expired FCC Part 15 radio test report from page 4 before US customs entry; (2) Audit every sub-tier supplier listed in agri-drone-master-bom.xlsx against US, EU, and UK restricted-party lists before releasing purchase orders.",
+      ],
+    },
+  ]);
 }
 
 function makeTextFile(originalname: string, content: string, mimetype = "text/csv"): RawUploadedFile {
@@ -303,6 +633,43 @@ export const PUBLIC_GOLDEN_PACKETS: readonly GoldenPacketDefinition[] = [
         "Issue Date: 2025-03-10",
         "Expiry Date: 2029-03-10",
       ]),
+    ],
+  },
+  {
+    id: "full-scale-drone-bom-dossier",
+    title: "Full-Scale 85-Part Drone BOM (.xlsx) + 6-Page Compliance Dossier (.pdf)",
+    summary:
+      "Realistic 85-part, 2-sheet Excel workbook (Avionics_Power_RF & Propulsion_Chassis_Payload) paired with a 6-page PDF compliance dossier (>10,000 chars). Tests zero truncation, multi-page certificate isolation, buried expired FCC report (page 4), and buried sanctions hits at rows 54 & 78.",
+    asOfDate: "2026-12-20",
+    answerKeyMarkdown: [
+      "# Golden Answer Key — Full-Scale 85-Part Drone BOM + 6-Page Compliance Dossier",
+      "",
+      "- **Evaluation date:** 2026-12-20",
+      "- **Excel workbook (`agri-drone-master-bom.xlsx`):** 2 sheets (`Avionics_Power_RF`: 45 parts, `Propulsion_Chassis_Payload`: 40 parts) = **85 total parts** parsed with zero truncation.",
+      "- **Multi-page PDF (`compliance-dossier-multipage.pdf`):** **6 full pages** (>10,000 characters, exceeding the old 8,000-character cutoff).",
+      "- **Buried sanctions hits (2 confirmed matches out of 85 parts):**",
+      "  - Global row **54** (`Propulsion_Chassis_Payload`): `5G Telemetry Modem` (`RF-5G-MOD`) — `Huawei Technologies Co., Ltd.` (`BIS_ENTITY_LIST`)",
+      "  - Global row **78** (`Propulsion_Chassis_Payload`): `Edge Vision Co-Processor` (`AI-NPU-910`) — `HiSilicon` (`BIS_ENTITY_LIST`)",
+      "- **Clean vendors:** Bosch GmbH, Infineon Technologies, TDK Corp, Murata Manufacturing, STMicroelectronics, Samsung SDI, TE Connectivity, Amphenol Industrial, etc. = 0 false positives.",
+      "- **Per-page certificates isolated (4 core certificates, pages 2–5):**",
+      "  - Page 2: `UL 2271` (model `AS-BAT-22AH`, expires `2028-05-15` — **VALID**)",
+      "  - Page 3: `UN 38.3` (model `AS-BAT-22AH`, expires `2028-05-20` — **VALID**)",
+      "  - Page 4: `FCC Part 15` (model `AS-RF-900`, expires `2025-06-01` — **EXPIRED**)",
+      "  - Page 5: `EU 2023/1542` (model `AS-BAT-22AH`, expires `2029-07-01` — **VALID**)",
+    ].join("\n"),
+    buildFiles: () => [
+      {
+        originalname: "agri-drone-master-bom.xlsx",
+        mimetype: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        buffer: buildFullScaleDroneBomXlsx(),
+        size: buildFullScaleDroneBomXlsx().byteLength,
+      },
+      {
+        originalname: "compliance-dossier-multipage.pdf",
+        mimetype: "application/pdf",
+        buffer: buildFullScaleComplianceDossierPdf(),
+        size: buildFullScaleComplianceDossierPdf().byteLength,
+      },
     ],
   },
 ];
@@ -782,6 +1149,85 @@ export async function runGoldenVerificationSuite(): Promise<GoldenSuiteReport> {
     trackBuckets.multifile_bom_certs.push(cParts);
     trackBuckets.tariff_duty_math.push(cEuInherit, cInStack);
     trackBuckets.bitemporal_laws_expiry.push(cDeLaws);
+    publicPackets.push({
+      id: def.id,
+      title: def.title,
+      summary: def.summary,
+      files: files.map((f) => f.originalname),
+      asOfDate: def.asOfDate,
+      ...summarizeChecks(checks),
+      checks,
+    });
+  }
+
+  // -------------------- PUBLIC PACKET 5: full-scale-drone-bom-dossier --------------------
+  {
+    const def = PUBLIC_GOLDEN_PACKETS[4];
+    const files = def.buildFiles();
+    const ingest = await ingestUploadedFiles({
+      files,
+      asOfDate: def.asOfDate,
+      skipExternalCalls: true,
+    });
+    const xlsxMeta = ingest.filesProcessed.find((f) => f.name === "agri-drone-master-bom.xlsx");
+    const pdfMeta = ingest.filesProcessed.find((f) => f.name === "compliance-dossier-multipage.pdf");
+    const hits = ingest.bomScreeningSummary?.sanctionsHits ?? [];
+    const hitRow54 = hits.find((h) => h.rowNumber === 54 && /huawei/i.test(h.supplier));
+    const hitRow78 = hits.find((h) => h.rowNumber === 78 && /hisilicon/i.test(h.supplier));
+    const falseCleanHits = hits.filter((h) => /bosch|infineon|murata|tdk|samsung|stmicro/i.test(h.supplier));
+    const certP2 = ingest.extractedCertificates.find((c) => c.standard === "UL 2271" && c.pageNumber === 2);
+    const certP3 = ingest.extractedCertificates.find((c) => c.standard === "UN 38.3" && c.pageNumber === 3);
+    const certP4 = ingest.extractedCertificates.find((c) => c.standard === "FCC PART 15" && c.pageNumber === 4);
+    const certP5 = ingest.extractedCertificates.find((c) => c.standard === "EU 2023/1542" && c.pageNumber === 5);
+
+    const cXlsx85: GoldenCheckResult = {
+      id: "p5-xlsx-85",
+      label: "Reads all 85 BOM parts across 2 Excel (.xlsx) tabs without truncation",
+      expected: "85 parts, 2 sheets",
+      actual: `${ingest.extractedParts.length} parts, ${xlsxMeta?.sheetCount ?? 0} sheets`,
+      passed:
+        ingest.extractedParts.length === 85 &&
+        xlsxMeta?.status === "read" &&
+        xlsxMeta?.sheetCount === 2,
+    };
+    const cBuriedSanctions: GoldenCheckResult = {
+      id: "p5-buried-sanctions",
+      label: "Catches buried Huawei (row 54) & HiSilicon (row 78) sanctions hits with 0 false hits",
+      expected: "2 confirmed hits (rows 54 & 78), 0 clean false positives",
+      actual: `${hits.length} hits (${hits.map((h) => `row ${h.rowNumber}:${h.supplier}`).join(", ") || "none"})`,
+      passed:
+        Boolean(hitRow54 && hitRow54.verdict === "confirmed_match") &&
+        Boolean(hitRow78 && hitRow78.verdict === "confirmed_match") &&
+        falseCleanHits.length === 0 &&
+        ingest.gapsAndRisks.some((g) => /huawei/i.test(g) && /row 54/i.test(g)) &&
+        ingest.gapsAndRisks.some((g) => /hisilicon/i.test(g) && /row 78/i.test(g)),
+    };
+    const cPdf6Pages: GoldenCheckResult = {
+      id: "p5-pdf-6pages",
+      label: "Reads all 6 PDF pages and isolates 4 certs on pages 2–5 without cross-page bleed",
+      expected: "6 pages; UL 2271(p2), UN 38.3(p3), FCC Part 15(p4), EU 2023/1542(p5)",
+      actual: `${pdfMeta?.pageCount ?? 0} pages; certs=[${[certP2, certP3, certP4, certP5].filter(Boolean).map((c) => `${c!.standard}:p${c!.pageNumber}:${c!.modelNumber}`).join(", ")}]`,
+      passed:
+        pdfMeta?.pageCount === 6 &&
+        Boolean(certP2 && certP2.modelNumber === "AS-BAT-22AH" && certP2.expiryDate === "2028-05-15") &&
+        Boolean(certP3 && certP3.modelNumber === "AS-BAT-22AH" && certP3.expiryDate === "2028-05-20") &&
+        Boolean(certP4 && certP4.modelNumber === "AS-RF-900" && certP4.expiryDate === "2025-06-01") &&
+        Boolean(certP5 && certP5.modelNumber === "AS-BAT-22AH" && certP5.expiryDate === "2029-07-01"),
+    };
+    const cBuriedExpiry: GoldenCheckResult = {
+      id: "p5-buried-expiry",
+      label: "Flags expired FCC Part 15 on page 4 while keeping 3 other certs valid",
+      expected: "1 expired cert (FCC Part 15, page 4)",
+      actual: `${ingest.bomScreeningSummary?.expiredCertificatesCount ?? 0} expired`,
+      passed:
+        ingest.bomScreeningSummary?.expiredCertificatesCount === 1 &&
+        ingest.gapsAndRisks.some((g) => /FCC PART 15/i.test(g) && /page 4/i.test(g) && /expired/i.test(g)),
+    };
+
+    const checks = [cXlsx85, cBuriedSanctions, cPdf6Pages, cBuriedExpiry];
+    trackBuckets.multifile_bom_certs.push(cXlsx85, cPdf6Pages);
+    trackBuckets.sanctions_precision.push(cBuriedSanctions);
+    trackBuckets.bitemporal_laws_expiry.push(cBuriedExpiry);
     publicPackets.push({
       id: def.id,
       title: def.title,

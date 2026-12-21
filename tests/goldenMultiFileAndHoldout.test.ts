@@ -6,6 +6,7 @@ import {
   runGoldenVerificationSuite,
 } from "../server/goldenBenchmark.js";
 import { extractStructuredPdfFields, ingestUploadedFiles } from "../server/projectIngest.js";
+import { buildXlsxBuffer, parseXlsxBuffer } from "../server/xlsxParser.js";
 import {
   fetchIndiaCbicTariffSchedule,
   parseEuTaricHeading,
@@ -172,8 +173,8 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     });
   });
 
-  it("builds valid downloadable ZIP archives for all 4 public packets and blocks unknown/hidden IDs", () => {
-    expect(PUBLIC_GOLDEN_PACKETS).toHaveLength(4);
+  it("builds valid downloadable ZIP archives for all 5 public packets and blocks unknown/hidden IDs", () => {
+    expect(PUBLIC_GOLDEN_PACKETS).toHaveLength(5);
     for (const pkt of PUBLIC_GOLDEN_PACKETS) {
       const built = buildGoldenPacketZip(pkt.id);
       expect(built).toBeTruthy();
@@ -187,7 +188,40 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     expect(buildGoldenPacketZip("nonexistent-id")).toBeNull();
   });
 
-  it("passes 100% across all 4 public multi-file packets and all 6 sealed hidden holdout tracks (H7–H12)", async () => {
+  it("round-trips multi-sheet Excel (.xlsx) workbooks with sparse columns, numbers, and XML entities", () => {
+    const buf = buildXlsxBuffer([
+      {
+        name: "Electronics",
+        rows: [
+          ["Part Number", "Part Name", "Supplier", "Origin", "HS Code", "Qty", "Notes"],
+          ["MCU-1", 'Chip "Pro" & <Sensor>', "Bosch & Co.", "", "854231", 12, "Sparse origin cell"],
+        ],
+      },
+      {
+        name: "Mechanical",
+        rows: [
+          ["Part Number", "Part Name", "Qty"],
+          ["FRM-9", "Carbon Frame", 2],
+        ],
+      },
+    ]);
+    const parsed = parseXlsxBuffer(buf);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].name).toBe("Electronics");
+    expect(parsed[0].rows[1]).toEqual([
+      "MCU-1",
+      'Chip "Pro" & <Sensor>',
+      "Bosch & Co.",
+      "",
+      "854231",
+      "12",
+      "Sparse origin cell",
+    ]);
+    expect(parsed[1].name).toBe("Mechanical");
+    expect(parsed[1].rows[1]).toEqual(["FRM-9", "Carbon Frame", "2"]);
+  });
+
+  it("passes 100% across all 5 public multi-file packets and all 6 sealed hidden holdout tracks (H7–H12)", async () => {
     await seedRealisticCachesForGoldenSuite();
     const report = await runGoldenVerificationSuite();
 
@@ -251,5 +285,65 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     expect(trapRes.summaryMarkdown).toContain("WRONG-999");
     expect(trapRes.summaryMarkdown).toContain("ul2271-expired.pdf");
     expect(trapRes.summaryMarkdown).toMatch(/expired/i);
+  });
+
+  it("ingests the full-scale 85-part Excel BOM and 6-page PDF dossier without truncation or cross-page bleed", async () => {
+    await seedRealisticCachesForGoldenSuite();
+    const fullZip = buildGoldenPacketZip("full-scale-drone-bom-dossier")!;
+    const res = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: fullZip.filename,
+          mimetype: "application/zip",
+          buffer: fullZip.buffer,
+          size: fullZip.buffer.byteLength,
+        },
+      ],
+      asOfDate: "2026-12-20",
+      skipExternalCalls: true,
+    });
+
+    expect(res.filesProcessed.some((f) => /ANSWER_KEY\.md/i.test(f.name))).toBe(false);
+    const xlsxMeta = res.filesProcessed.find((f) => f.name === "agri-drone-master-bom.xlsx");
+    const pdfMeta = res.filesProcessed.find((f) => f.name === "compliance-dossier-multipage.pdf");
+    expect(xlsxMeta).toMatchObject({ status: "read", sheetCount: 2, rowCount: 85 });
+    expect(pdfMeta).toMatchObject({ status: "read", pageCount: 6 });
+
+    expect(res.extractedParts).toHaveLength(85);
+    const row54 = res.extractedParts.find((p) => p.rowNumber === 54);
+    const row78 = res.extractedParts.find((p) => p.rowNumber === 78);
+    expect(row54).toMatchObject({
+      name: "5G Telemetry Modem",
+      partNumber: "RF-5G-MOD",
+      sourceSheet: "Propulsion_Chassis_Payload",
+      supplier: "Huawei Technologies Co., Ltd.",
+      sanctionsVerdict: "confirmed_match",
+    });
+    expect(row78).toMatchObject({
+      name: "Edge Vision Co-Processor",
+      partNumber: "AI-NPU-910",
+      sourceSheet: "Propulsion_Chassis_Payload",
+      supplier: "HiSilicon",
+      sanctionsVerdict: "confirmed_match",
+    });
+    expect(res.bomScreeningSummary?.sanctionsHitsCount).toBe(2);
+    expect(res.gapsAndRisks.some((g) => /row 54/i.test(g) && /huawei/i.test(g))).toBe(true);
+    expect(res.gapsAndRisks.some((g) => /row 78/i.test(g) && /hisilicon/i.test(g))).toBe(true);
+    expect(res.gapsAndRisks.some((g) => /FCC PART 15/i.test(g) && /page 4/i.test(g) && /expired/i.test(g))).toBe(true);
+
+    const p2 = res.extractedCertificates.find((c) => c.standard === "UL 2271" && c.pageNumber === 2);
+    const p3 = res.extractedCertificates.find((c) => c.standard === "UN 38.3" && c.pageNumber === 3);
+    const p4 = res.extractedCertificates.find((c) => c.standard === "FCC PART 15" && c.pageNumber === 4);
+    const p5 = res.extractedCertificates.find((c) => c.standard === "EU 2023/1542" && c.pageNumber === 5);
+    expect(p2).toMatchObject({ modelNumber: "AS-BAT-22AH", expiryDate: "2028-05-15" });
+    expect(p3).toMatchObject({ modelNumber: "AS-BAT-22AH", expiryDate: "2028-05-20" });
+    expect(p4).toMatchObject({ modelNumber: "AS-RF-900", expiryDate: "2025-06-01" });
+    expect(p5).toMatchObject({ modelNumber: "AS-BAT-22AH", expiryDate: "2029-07-01" });
+
+    // Confirm documentContext preserves buried alerts for follow-up Chat queries
+    expect(res.documentContext).toContain("Huawei Technologies Co., Ltd.");
+    expect(res.documentContext).toContain("HiSilicon");
+    expect(res.documentContext).toContain("FCC PART 15");
+    expect(res.summaryMarkdown).toContain("and **73** more parts");
   });
 });
