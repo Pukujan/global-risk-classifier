@@ -494,6 +494,41 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     });
     expect(ingestRes.indexedPageCount).toBe(20);
 
+    // Re-uploading the same file replaces its indexed pages cleanly (stays at 20, not 40)
+    const reuploadRes = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: "battery-manual-20p.pdf",
+          mimetype: "application/pdf",
+          buffer: pdfBuf,
+          size: pdfBuf.byteLength,
+        },
+      ],
+      sessionId: sid,
+      skipExternalCalls: true,
+    });
+    expect(reuploadRes.indexedPageCount).toBe(20);
+
+    // Verify CN -> DE EU TARIC duty math (850760 = 2.7%)
+    await seedRealisticCachesForGoldenSuite();
+    const deZip = buildGoldenPacketZip("full-scale-drone-bom-dossier")!;
+    const deRes = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: deZip.filename,
+          mimetype: "application/zip",
+          buffer: deZip.buffer,
+          size: deZip.buffer.byteLength,
+        },
+      ],
+      asOfDate: "2026-12-20",
+      destinationCountry: "de",
+      skipExternalCalls: true,
+    });
+    const deBattery = deRes.extractedParts.find((p) => p.partNumber === "PACK-AS-22AH");
+    expect(deRes.bomScreeningSummary?.dutyDestination).toBe("DE");
+    expect(deBattery?.dutyPct).toBeCloseTo(2.7, 1);
+
     const byClause = retrieveRelevantSessionChunks(sid, "ceramic separator thickness");
     expect(byClause[0]?.pageNumber).toBe(19);
     expect(byClause[0]?.excerpt).toContain("4.2 microns");
