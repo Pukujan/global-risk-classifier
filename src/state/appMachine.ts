@@ -54,7 +54,7 @@ export const DEFAULT_FACTS: ClarifyingFacts = {
   isStandalone: true,
   isRefurbished: false,
   salesChannel: "online",
-  asOfDate: "2026-12-10",
+  asOfDate: new Date().toISOString().slice(0, 10),
   knownDestination: true,
 };
 

@@ -884,9 +884,14 @@ export function storeSessionDocumentChunks(
   const sid = sessionId.trim();
   if (!sid || chunks.length === 0) return 0;
 
-  // Touch LRU order
+  // Touch LRU order and replace any previous chunks for re-uploaded filenames
   const existing = sessionDocumentStore.get(sid) ?? { chunks: [], totalChars: 0 };
   sessionDocumentStore.delete(sid);
+  const incomingFiles = new Set(chunks.map((c) => c.fileName));
+  if (existing.chunks.length > 0 && incomingFiles.size > 0) {
+    existing.chunks = existing.chunks.filter((c) => !incomingFiles.has(c.fileName));
+    existing.totalChars = existing.chunks.reduce((sum, c) => sum + c.text.length, 0);
+  }
 
   for (const ch of chunks) {
     const text = ch.text.trim();

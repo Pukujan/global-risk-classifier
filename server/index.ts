@@ -222,25 +222,27 @@ app.get("/api/traces", async (_req, res) => {
   res.json({ traces, graphStats });
 });
 
+const todayIsoDate = (): string => new Date().toISOString().slice(0, 10);
+
 const DEFAULT_FACTS: ClarifyingFacts = {
   isStandalone: true,
   isRefurbished: false,
   salesChannel: "online",
-  asOfDate: "2026-12-09",
+  asOfDate: todayIsoDate(),
   knownDestination: true,
 };
 
 const VALID_JURISDICTION_IDS = new Set(JURISDICTION_ATLAS.map((j) => j.id));
 
 function normalizeFactsInput(raw: unknown): ClarifyingFacts {
-  if (!raw || typeof raw !== "object") return { ...DEFAULT_FACTS };
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_FACTS, asOfDate: todayIsoDate() };
   const f = raw as Partial<ClarifyingFacts>;
   return {
     isStandalone: f.isStandalone !== undefined ? f.isStandalone : DEFAULT_FACTS.isStandalone,
     isRefurbished: Boolean(f.isRefurbished),
     salesChannel:
       f.salesChannel === "retail" || f.salesChannel === "b2b" ? f.salesChannel : "online",
-    asOfDate: typeof f.asOfDate === "string" && f.asOfDate.trim() ? f.asOfDate : DEFAULT_FACTS.asOfDate,
+    asOfDate: typeof f.asOfDate === "string" && f.asOfDate.trim() ? f.asOfDate : todayIsoDate(),
     knownDestination: f.knownDestination !== undefined ? Boolean(f.knownDestination) : true,
   };
 }
@@ -1448,7 +1450,7 @@ app.post("/api/sessions", async (req, res) => {
       isStandalone: true,
       isRefurbished: false,
       salesChannel: "online",
-      asOfDate: "2026-12-09",
+      asOfDate: todayIsoDate(),
       knownDestination: true,
       ...(req.body?.facts ?? {}),
     },
@@ -1641,7 +1643,7 @@ app.post("/api/research/run", async (req, res) => {
     isStandalone: product.type === "replacement_battery" ? true : false,
     isRefurbished: false,
     salesChannel: "online",
-    asOfDate: "2026-12-09",
+    asOfDate: todayIsoDate(),
     knownDestination: jurisdictionIds.length > 0,
     ...(facts ?? {}),
   };
