@@ -524,6 +524,7 @@ export default function App() {
     requestedChatFullscreen || (isPhone && activePanel === "chat" && !overviewOpen);
   const railWidthPx = overviewOpen || chatFullscreen ? 0 : railExpanded ? 220 : 56;
   const [uploadedDocContext, setUploadedDocContext] = useState<string>("");
+  const [lastIngestResult, setLastIngestResult] = useState<ProjectIngestResult | null>(null);
   const [uploadingFiles, setUploadingFiles] = useState<boolean>(false);
   const [chatDragOver, setChatDragOver] = useState<boolean>(false);
   const chatFileInputRef = useRef<HTMLInputElement>(null);
@@ -1052,6 +1053,7 @@ export default function App() {
     setBusyQuery(false);
     setUploadingFiles(false);
     setUploadedDocContext("");
+    setLastIngestResult(null);
     setCopilotTour(null);
     setFollowUps([]);
     setWalkStops([]);
@@ -1744,10 +1746,11 @@ export default function App() {
       }
 
       const data = (await res.json()) as ProjectIngestResult;
+      setLastIngestResult(data);
       if (data.documentContext) {
         setUploadedDocContext((prev) =>
           prev
-            ? `${prev}\n\n${data.documentContext}`.slice(-12_000)
+            ? `${prev}\n\n${data.documentContext}`.slice(-24_000)
             : data.documentContext
         );
       }
@@ -2375,6 +2378,7 @@ export default function App() {
                 onUploadFiles={(files, note) => void handleUploadProjectFiles(files, note)}
                 uploadingFiles={uploadingFiles}
                 hasUploadedDocs={Boolean(uploadedDocContext.trim())}
+                lastIngestResult={lastIngestResult}
                 sessionId={activeSessionId}
                 onOpenProjects={() => send({ type: "TOGGLE_PANEL", panel: "projects" })}
                 onOpenApiPanel={() => selectHubTab("benchmarks")}
