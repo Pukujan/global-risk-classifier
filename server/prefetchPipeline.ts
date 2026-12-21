@@ -31,9 +31,10 @@ import {
 } from "./dataModel.js";
 import type { RawRegulatoryRecord } from "../ontology/validator.js";
 import {
-  computeIdfWeights,
+  buildEntitySearchIndex,
   screenEntityPool,
   type EntityMatchVerdict,
+  type EntitySearchIndex,
 } from "./feeds/entityResolution.js";
 import { syncAllSanctionsFeeds } from "./feeds/sanctionsFeeds.js";
 import {
@@ -931,6 +932,7 @@ export function getTariffCoverageStatus(
 }
 
 let cachedIdfWeights: Map<string, number> | undefined;
+let cachedEntityIndex: EntitySearchIndex | undefined;
 let cachedCh99Overlays: Chapter99OverlayEntry[] = [];
 
 export function resetEltCaches(): void {
@@ -938,6 +940,7 @@ export function resetEltCaches(): void {
   entityCache.clear();
   eventCache.clear();
   cachedIdfWeights = undefined;
+  cachedEntityIndex = undefined;
   cachedCh99Overlays = [];
 }
 
@@ -947,7 +950,8 @@ export function upsertTariffCache(rows: SilverTariffRate[]): void {
 
 export function upsertEntityCache(rows: SilverSanctionedEntity[]): void {
   for (const r of rows) entityCache.set(r.entityId, r);
-  cachedIdfWeights = computeIdfWeights(Array.from(entityCache.values()));
+  cachedEntityIndex = buildEntitySearchIndex(Array.from(entityCache.values()));
+  cachedIdfWeights = cachedEntityIndex.idfWeights;
 }
 
 export function upsertEventCache(rows: SilverGeopoliticalEvent[]): void {
@@ -1431,8 +1435,9 @@ export function screenEntitiesLocally(params: {
     lei: params.lei,
     minScore: params.minScore ?? 0.75,
     includeNonCommercial: params.includeNonCommercial,
-    pool: Array.from(entityCache.values()),
+    pool: cachedEntityIndex?.pool ?? Array.from(entityCache.values()),
     idfWeights: cachedIdfWeights,
+    searchIndex: cachedEntityIndex,
   });
 }
 
