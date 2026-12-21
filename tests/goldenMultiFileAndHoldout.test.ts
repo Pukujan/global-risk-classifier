@@ -5,7 +5,7 @@ import {
   PUBLIC_GOLDEN_PACKETS,
   runGoldenVerificationSuite,
 } from "../server/goldenBenchmark.js";
-import { extractStructuredPdfFields } from "../server/projectIngest.js";
+import { extractStructuredPdfFields, ingestUploadedFiles } from "../server/projectIngest.js";
 import {
   fetchIndiaCbicTariffSchedule,
   parseEuTaricHeading,
@@ -201,5 +201,55 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     expect(report.publicPackets.every((p) => p.allPassed)).toBe(true);
     expect(report.hiddenHoldoutSummary.trackCount).toBe(6);
     expect(report.hiddenHoldoutSummary.passedTracks).toBe(6);
+  });
+
+  it("skips ANSWER_KEY.md in uploaded ZIPs, preserves quoted commas, and shows parts & alerts in fallback summaries", async () => {
+    const sanctionsZip = buildGoldenPacketZip("sanctions-and-corrupt-pdf")!;
+    const sanctionsRes = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: sanctionsZip.filename,
+          mimetype: "application/zip",
+          buffer: sanctionsZip.buffer,
+          size: sanctionsZip.buffer.byteLength,
+        },
+      ],
+      asOfDate: "2026-12-20",
+      skipExternalCalls: true,
+    });
+    expect(sanctionsRes.filesProcessed.some((f) => /ANSWER_KEY\.md/i.test(f.name))).toBe(false);
+    expect(sanctionsRes.extractedParts).toHaveLength(4);
+    const radio = sanctionsRes.extractedParts.find((p) => p.name === "Radio Telemetry Module");
+    expect(radio).toMatchObject({
+      originCountry: "CN",
+      supplier: "Huawei Technologies Co., Ltd.",
+      hsCode: "851762",
+      partNumber: "RF-5G",
+    });
+    expect(sanctionsRes.summaryMarkdown).toContain("6-Axis Robotic Arm");
+    expect(sanctionsRes.summaryMarkdown).toContain("Huawei Technologies Co., Ltd.");
+    expect(sanctionsRes.summaryMarkdown).toContain("851762");
+    expect(sanctionsRes.summaryMarkdown).toContain("corrupt-cert.pdf");
+
+    const trapZip = buildGoldenPacketZip("cert-trap-bitemporal")!;
+    const trapRes = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: trapZip.filename,
+          mimetype: "application/zip",
+          buffer: trapZip.buffer,
+          size: trapZip.buffer.byteLength,
+        },
+      ],
+      asOfDate: "2026-12-20",
+      skipExternalCalls: true,
+    });
+    expect(trapRes.filesProcessed.some((f) => /ANSWER_KEY\.md/i.test(f.name))).toBe(false);
+    expect(trapRes.summaryMarkdown).toContain("UL 2271");
+    expect(trapRes.summaryMarkdown).toContain("UL 2849");
+    expect(trapRes.summaryMarkdown).toContain("BAT-X200");
+    expect(trapRes.summaryMarkdown).toContain("WRONG-999");
+    expect(trapRes.summaryMarkdown).toContain("ul2271-expired.pdf");
+    expect(trapRes.summaryMarkdown).toMatch(/expired/i);
   });
 });
