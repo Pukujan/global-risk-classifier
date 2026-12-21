@@ -9,7 +9,11 @@ import express from "express";
 import cors from "cors";
 import multer from "multer";
 import { octoClient, getOctoConfig } from "./octoClient.js";
-import { ingestUploadedFiles } from "./projectIngest.js";
+import {
+  clearSessionDocuments,
+  ingestUploadedFiles,
+  retrieveRelevantSessionChunks,
+} from "./projectIngest.js";
 import {
   buildGoldenPacketZip,
   runGoldenVerificationSuite,
@@ -1510,6 +1514,7 @@ app.patch("/api/sessions/:id", async (req, res) => {
 });
 
 app.delete("/api/sessions/:id", async (req, res) => {
+  clearSessionDocuments(req.params.id);
   await storage.deleteSession(req.params.id);
   res.json({ ok: true, id: req.params.id });
 });
@@ -2318,6 +2323,27 @@ app.post("/api/chat/stream", async (req, res) => {
     typeof req.body?.documentContext === "string"
       ? req.body.documentContext.trim().slice(0, 24_000)
       : "";
+  const retrievedDocChunks = sessionId
+    ? retrieveRelevantSessionChunks(sessionId, question, {
+        maxChunks: 5,
+        maxChars: 14_000,
+      })
+    : [];
+  const retrievedDocBlock =
+    retrievedDocChunks.length > 0
+      ? [
+          "Verbatim passages retrieved from the user's uploaded documents (always cite the filename and page/sheet number when referencing these facts):",
+          ...retrievedDocChunks.map((chunk) => {
+            const loc = chunk.pageNumber
+              ? `Page ${chunk.pageNumber}`
+              : chunk.sheetName
+              ? `Sheet ${chunk.sheetName}`
+              : "Document";
+            return `[Source: ${chunk.fileName} · ${loc}]\n${chunk.excerpt}`;
+          }),
+        ].join("\n\n")
+      : "";
+  const hasUploadedDocs = Boolean(documentContext || retrievedDocBlock);
 
   const audienceMode: "friendly" | "technical" =
     req.body?.audienceMode === "technical" ? "technical" : "friendly";
@@ -2326,11 +2352,12 @@ app.post("/api/chat/stream", async (req, res) => {
   const systemPrompt = [
     "You are a deeply knowledgeable global trade, hardware innovation, supply-chain strategy, and product regulations advisor inside a live 3D VR workspace.",
     buildAudienceInstruction(audienceMode),
-    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — if suggesting an example, label it clearly as a starting example assumed (not your confirmed setup yet)"}, uploadedFilesAttached=${documentContext ? "yes" : "no (NO suppliers or certificates uploaded — NEVER claim suppliers or certs were screened)"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
+    `Active workspace state: screen=${spatialState.overviewOpen ? "360_vr_room" : spatialState.workspace ?? "globe"}, product=${effectiveProducts.length > 0 ? effectiveProducts.map((p) => p.name).join(", ") : "none yet — if suggesting an example, label it clearly as a starting example assumed (not your confirmed setup yet)"}, uploadedFilesAttached=${hasUploadedDocs ? "yes" : "no (NO suppliers or certificates uploaded — NEVER claim suppliers or certs were screened)"}, sales=${facts.salesChannel}${overrideSummary ? `, user live hub swaps=[${overrideSummary}]` : ""}.`,
     "",
     documentContext
       ? `Uploaded user project files (ground your answers in these real details):\n${documentContext}\n`
       : "",
+    retrievedDocBlock ? `${retrievedDocBlock}\n` : "",
     "Route stops and roles:",
     routeRoleContext || "None yet — infer countries/hubs directly from the user's question.",
     "",
@@ -3244,6 +3271,10 @@ app.post(
 
     const sessionId = typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
     const userNote = typeof req.body?.note === "string" ? req.body.note.trim() : "";
+    const destinationCountry =
+      typeof req.body?.destinationCountry === "string"
+        ? req.body.destinationCountry.trim().toLowerCase()
+        : undefined;
     let facts: Partial<ClarifyingFacts> = {};
     if (typeof req.body?.facts === "string") {
       try {
@@ -3263,6 +3294,8 @@ app.post(
         })),
         userNote,
         facts,
+        sessionId: sessionId || undefined,
+        destinationCountry: destinationCountry || undefined,
       });
 
       res.json(result);

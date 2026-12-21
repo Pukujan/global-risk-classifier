@@ -2,10 +2,16 @@ import AdmZip from "adm-zip";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildGoldenPacketZip,
+  buildMultiPagePdf,
   PUBLIC_GOLDEN_PACKETS,
   runGoldenVerificationSuite,
 } from "../server/goldenBenchmark.js";
-import { extractStructuredPdfFields, ingestUploadedFiles } from "../server/projectIngest.js";
+import {
+  clearSessionDocuments,
+  extractStructuredPdfFields,
+  ingestUploadedFiles,
+  retrieveRelevantSessionChunks,
+} from "../server/projectIngest.js";
 import { buildXlsxBuffer, parseXlsxBuffer } from "../server/xlsxParser.js";
 import {
   buildEntitySearchIndex,
@@ -254,6 +260,7 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
         },
       ],
       asOfDate: "2026-12-20",
+      destinationCountry: "us",
       skipExternalCalls: true,
     });
     expect(sanctionsRes.filesProcessed.some((f) => /ANSWER_KEY\.md/i.test(f.name))).toBe(false);
@@ -281,6 +288,7 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
         },
       ],
       asOfDate: "2026-12-20",
+      destinationCountry: "us",
       skipExternalCalls: true,
     });
     expect(trapRes.filesProcessed.some((f) => /ANSWER_KEY\.md/i.test(f.name))).toBe(false);
@@ -305,6 +313,7 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
         },
       ],
       asOfDate: "2026-12-20",
+      destinationCountry: "us",
       skipExternalCalls: true,
     });
 
@@ -332,6 +341,13 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
       sanctionsVerdict: "confirmed_match",
     });
     expect(res.bomScreeningSummary?.sanctionsHitsCount).toBe(2);
+    expect(res.bomScreeningSummary?.confirmedSanctionsHitsCount).toBe(2);
+    expect(res.bomScreeningSummary?.reviewSanctionsHitsCount).toBe(0);
+    expect(res.bomScreeningSummary?.dutyDestination).toBe("US");
+    expect(res.bomScreeningSummary?.dutiesMatchedCount).toBeGreaterThanOrEqual(1);
+    expect(res.bomScreeningSummary?.highDutyPartsCount).toBeGreaterThanOrEqual(1);
+    const cnBatteryPack = res.extractedParts.find((p) => p.partNumber === "PACK-AS-22AH");
+    expect(cnBatteryPack?.dutyPct).toBeCloseTo(28.4, 1);
     expect(res.gapsAndRisks.some((g) => /row 54/i.test(g) && /huawei/i.test(g))).toBe(true);
     expect(res.gapsAndRisks.some((g) => /row 78/i.test(g) && /hisilicon/i.test(g))).toBe(true);
     expect(res.gapsAndRisks.some((g) => /FCC PART 15/i.test(g) && /page 4/i.test(g) && /expired/i.test(g))).toBe(true);
@@ -440,5 +456,54 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
       });
     }
     expect(Date.now() - t0).toBeLessThan(500);
+  });
+
+  it("indexes every page of a 20-page PDF and retrieves page 19 verbatim clauses accurately", async () => {
+    const pages = Array.from({ length: 20 }, (_, i) => {
+      const pageNum = i + 1;
+      if (pageNum === 19) {
+        return {
+          heading: `Section 19 — Separator Material Qualification`,
+          lines: [
+            "Clause 19.4: Ceramic separator thickness 4.2 microns — Lot ZETA-991 verified by laser profilometry.",
+            "Thermal shrinkage at 150C measured under 1.2 percent across both machine and transverse directions.",
+          ],
+        };
+      }
+      return {
+        heading: `Section ${pageNum} — General Assembly Notes`,
+        lines: [
+          `Routine production inspection checklist for assembly batch ${pageNum}00 covering torque and housing fit.`,
+          "Standard packaging, warehousing humidity limits, and incoming visual quality verification apply.",
+        ],
+      };
+    });
+    const pdfBuf = buildMultiPagePdf(pages);
+    const sid = "sess-20p-test";
+    const ingestRes = await ingestUploadedFiles({
+      files: [
+        {
+          originalname: "battery-manual-20p.pdf",
+          mimetype: "application/pdf",
+          buffer: pdfBuf,
+          size: pdfBuf.byteLength,
+        },
+      ],
+      sessionId: sid,
+      skipExternalCalls: true,
+    });
+    expect(ingestRes.indexedPageCount).toBe(20);
+
+    const byClause = retrieveRelevantSessionChunks(sid, "ceramic separator thickness");
+    expect(byClause[0]?.pageNumber).toBe(19);
+    expect(byClause[0]?.excerpt).toContain("4.2 microns");
+    expect(byClause[0]?.excerpt).toContain("ZETA-991");
+
+    const byPageNum = retrieveRelevantSessionChunks(sid, "What does page 19 say?");
+    expect(byPageNum[0]?.pageNumber).toBe(19);
+    expect(byPageNum[0]?.excerpt).toContain("4.2 microns");
+
+    clearSessionDocuments(sid);
+    expect(retrieveRelevantSessionChunks(sid, "ceramic separator thickness")).toEqual([]);
   });
 });

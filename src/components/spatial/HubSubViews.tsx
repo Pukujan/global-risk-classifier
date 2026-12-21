@@ -1152,8 +1152,11 @@ export function UploadsView({
   const [selectedSlotLabel, setSelectedSlotLabel] = useState("BOM / Spec / Certificate");
   const [loadingFullSample, setLoadingFullSample] = useState(false);
   const [partSearch, setPartSearch] = useState("");
-  const [partFilter, setPartFilter] = useState<"all" | "sanctions" | "missing_hs">("all");
+  const [partFilter, setPartFilter] = useState<
+    "all" | "confirmed" | "review" | "high_duty" | "missing_hs"
+  >("all");
   const [partPage, setPartPage] = useState(0);
+  const [pageQuestion, setPageQuestion] = useState("");
   const PAGE_SIZE = 25;
 
   useEffect(() => {
@@ -1207,10 +1210,12 @@ export function UploadsView({
   };
 
   const filteredParts = allParts.filter((p) => {
-    if (partFilter === "sanctions") {
-      if (p.sanctionsVerdict !== "confirmed_match" && p.sanctionsVerdict !== "potential_match") {
-        return false;
-      }
+    if (partFilter === "confirmed") {
+      if (p.sanctionsVerdict !== "confirmed_match") return false;
+    } else if (partFilter === "review") {
+      if (p.sanctionsVerdict !== "potential_match") return false;
+    } else if (partFilter === "high_duty") {
+      if (typeof p.dutyPct !== "number" || p.dutyPct < 20) return false;
     } else if (partFilter === "missing_hs") {
       if ((p.hsCode ?? "").replace(/\D/g, "").length >= 4) return false;
     }
@@ -1221,10 +1226,27 @@ export function UploadsView({
       .some((v) => String(v).toLowerCase().includes(q));
   });
 
-  const pageCount = Math.max(1, Math.ceil(filteredParts.length / PAGE_SIZE));
+  const sortedParts =
+    partFilter === "high_duty"
+      ? [...filteredParts].sort((a, b) => (b.dutyPct ?? -1) - (a.dutyPct ?? -1))
+      : filteredParts;
+
+  const pageCount = Math.max(1, Math.ceil(sortedParts.length / PAGE_SIZE));
   const safePage = Math.min(partPage, pageCount - 1);
-  const visibleParts = filteredParts.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
-  const sanctionsAlertCount = summary?.sanctionsHitsCount ?? 0;
+  const visibleParts = sortedParts.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const confirmedSanctionsCount =
+    summary?.confirmedSanctionsHitsCount ??
+    allParts.filter((p) => p.sanctionsVerdict === "confirmed_match").length;
+  const reviewSanctionsCount =
+    summary?.reviewSanctionsHitsCount ??
+    allParts.filter((p) => p.sanctionsVerdict === "potential_match").length;
+  const highDutyCount =
+    summary?.highDutyPartsCount ??
+    allParts.filter((p) => typeof p.dutyPct === "number" && p.dutyPct >= 20).length;
+  const missingHsCount = allParts.filter(
+    (p) => (p.hsCode ?? "").replace(/\D/g, "").length < 4
+  ).length;
+  const dutyDest = summary?.dutyDestination ?? "US";
   const expiredCertCount = certs.filter((c) => isCertExpired(c.expiryDate)).length;
   const fileAlertCount = files.filter((f) => f.status === "error").length;
 
@@ -1388,18 +1410,46 @@ export function UploadsView({
               </p>
             </div>
             {onAskRule && (
-              <button
-                type="button"
-                onClick={() =>
-                  onAskRule(
-                    `Summarize all flagged risks, sanctions hits, expired certificates, and missing items from my uploaded package (${lastIngestResult.projectTitle}).`
-                  )
-                }
-                className="px-3 py-1.5 rounded-lg bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles size={13} />
-                <span>Summarize Flagged Risks in Chat</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const q = pageQuestion.trim();
+                    if (!q) return;
+                    onAskRule(q);
+                    setPageQuestion("");
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={pageQuestion}
+                    onChange={(e) => setPageQuestion(e.target.value)}
+                    placeholder="Ask Chat about any page or clause…"
+                    aria-label="Ask Chat about any uploaded page or clause"
+                    className="h-8 w-56 sm:w-64 px-2.5 rounded-lg border border-border bg-secondary/70 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!pageQuestion.trim()}
+                    className="h-8 px-2.5 rounded-lg border border-border bg-card hover:border-[var(--accent)] text-[11px] font-semibold text-foreground cursor-pointer disabled:opacity-45"
+                  >
+                    Ask
+                  </button>
+                </form>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskRule(
+                      `Summarize all flagged risks, confirmed sanctions hits, expired certificates, high-duty parts, and missing items from my uploaded package (${lastIngestResult.projectTitle}).`
+                    )
+                  }
+                  className="h-8 px-3 rounded-lg bg-[#15368A] hover:bg-[#0F296B] text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles size={13} />
+                  <span>Summarize Risks</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -1414,15 +1464,27 @@ export function UploadsView({
                 {totalPages > 0 ? `${totalPages} PDF pages` : "0 PDF pages"}
                 {totalSheets > 0 ? ` · ${totalSheets} sheets` : ""}
               </div>
+              {lastIngestResult.indexedPageCount ? (
+                <div className="text-[10px] text-[var(--accent)] font-medium mt-0.5">
+                  {lastIngestResult.indexedPageCount} pages/tabs indexed for Chat Q&amp;A
+                </div>
+              ) : null}
             </div>
             <div className="rounded-xl border border-border bg-secondary/60 p-3">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Parts Extracted
               </div>
-              <div className="text-xl font-bold text-foreground mt-1">{allParts.length}</div>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <span className="text-xl font-bold text-foreground">{allParts.length}</span>
+                {summary?.maxDutyPct !== null && summary?.maxDutyPct !== undefined && (
+                  <Badge className="border-border bg-card text-foreground">
+                    Max {summary.maxDutyPct}%
+                  </Badge>
+                )}
+              </div>
               <div className="text-[11px] text-muted-foreground mt-0.5">
                 {summary
-                  ? `${summary.uniqueSuppliers} suppliers · ${summary.uniqueHsCodes} HS6 codes`
+                  ? `${summary.uniqueSuppliers} suppliers · ${summary.dutiesMatchedCount} duties (→ ${dutyDest})`
                   : "Parsed across upload"}
               </div>
             </div>
@@ -1446,17 +1508,24 @@ export function UploadsView({
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Sanctions &amp; File Alerts
               </div>
-              <div className="flex items-center gap-2 mt-1">
+              <div className="flex flex-wrap items-center gap-1.5 mt-1">
                 <span
                   className={`text-xl font-bold ${
-                    sanctionsAlertCount + fileAlertCount > 0 ? "text-[#DC2626]" : "text-foreground"
+                    confirmedSanctionsCount + fileAlertCount > 0
+                      ? "text-[#DC2626]"
+                      : "text-foreground"
                   }`}
                 >
-                  {sanctionsAlertCount + fileAlertCount}
+                  {confirmedSanctionsCount + fileAlertCount}
                 </span>
-                {sanctionsAlertCount > 0 && (
+                {confirmedSanctionsCount > 0 && (
                   <Badge className="border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]">
-                    {sanctionsAlertCount} sanctions
+                    {confirmedSanctionsCount} confirmed
+                  </Badge>
+                )}
+                {reviewSanctionsCount > 0 && (
+                  <Badge className="border-[#D97706]/40 bg-[#FFFBEB] text-[#B45309]">
+                    {reviewSanctionsCount} review
                   </Badge>
                 )}
               </div>
@@ -1583,11 +1652,10 @@ export function UploadsView({
                   {(
                     [
                       { id: "all", label: `All Parts (${allParts.length})` },
-                      { id: "sanctions", label: `Sanctions Alerts (${sanctionsAlertCount})` },
-                      {
-                        id: "missing_hs",
-                        label: `Missing HS (${allParts.filter((p) => (p.hsCode ?? "").replace(/\D/g, "").length < 4).length})`,
-                      },
+                      { id: "confirmed", label: `Confirmed Sanctions (${confirmedSanctionsCount})` },
+                      { id: "review", label: `Needs Review (${reviewSanctionsCount})` },
+                      { id: "high_duty", label: `High Duty ≥20% (${highDutyCount})` },
+                      { id: "missing_hs", label: `Missing HS (${missingHsCount})` },
                     ] as const
                   ).map((btn) => (
                     <button
@@ -1631,6 +1699,9 @@ export function UploadsView({
                       <th className="py-2 px-3 font-semibold">Origin</th>
                       <th className="py-2 px-3 font-semibold">Supplier</th>
                       <th className="py-2 px-3 font-semibold">HS Code</th>
+                      <th className="py-2 px-3 font-semibold text-right">
+                        Est. Duty (→ {dutyDest})
+                      </th>
                       <th className="py-2 px-3 font-semibold text-right">Qty</th>
                     </tr>
                   </thead>
@@ -1638,7 +1709,7 @@ export function UploadsView({
                     {visibleParts.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="py-6 px-3 text-center text-xs text-muted-foreground bg-card"
                         >
                           No parts match your current search or filter.
@@ -1646,14 +1717,19 @@ export function UploadsView({
                       </tr>
                     ) : (
                       visibleParts.map((p, idx) => {
-                        const isHit =
-                          p.sanctionsVerdict === "confirmed_match" ||
-                          p.sanctionsVerdict === "potential_match";
+                        const isConfirmed = p.sanctionsVerdict === "confirmed_match";
+                        const isReview = p.sanctionsVerdict === "potential_match";
+                        const hasDuty = typeof p.dutyPct === "number";
+                        const isHighDuty = hasDuty && (p.dutyPct as number) >= 20;
                         return (
                           <tr
                             key={`${p.rowNumber ?? idx}-${p.partNumber ?? ""}-${p.name}`}
                             className={`border-b last:border-b-0 border-border ${
-                              isHit ? "bg-[#FEF2F2]/60" : "bg-card"
+                              isConfirmed
+                                ? "bg-[#FEF2F2]/75"
+                                : isReview
+                                ? "bg-[#FFFBEB]/65"
+                                : "bg-card"
                             }`}
                           >
                             <td className="py-2 px-3 whitespace-nowrap text-muted-foreground">
@@ -1680,15 +1756,28 @@ export function UploadsView({
                             </td>
                             <td className="py-2 px-3">
                               <div className="text-foreground">{p.supplier ?? "—"}</div>
-                              {isHit && (
+                              {isConfirmed && (
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1">
                                   <Badge className="border-[#DC2626]/40 bg-[#FEF2F2] text-[#B91C1C]">
                                     <ShieldAlert size={10} className="mr-1" />
-                                    Sanctions Hit
+                                    Confirmed Hit
                                   </Badge>
                                   {p.sanctionsProgram && (
-                                    <span className="text-[10px] text-[#B91C1C] font-medium">
+                                    <span className="text-[10px] text-[#B91C1C] font-semibold">
                                       {p.sanctionsProgram}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {isReview && (
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                  <Badge className="border-[#D97706]/40 bg-[#FFFBEB] text-[#B45309]">
+                                    <AlertTriangle size={10} className="mr-1" />
+                                    Needs Review
+                                  </Badge>
+                                  {p.matchedEntityName && (
+                                    <span className="text-[10px] text-[#B45309] font-medium truncate max-w-[200px]">
+                                      Possible: {p.matchedEntityName}
                                     </span>
                                   )}
                                 </div>
@@ -1696,6 +1785,28 @@ export function UploadsView({
                             </td>
                             <td className="py-2 px-3 font-mono-code text-foreground whitespace-nowrap">
                               {p.hsCode ?? "—"}
+                            </td>
+                            <td className="py-2 px-3 font-mono-code text-right whitespace-nowrap">
+                              {hasDuty ? (
+                                <div className="grid justify-items-end gap-0.5">
+                                  <span
+                                    className={
+                                      isHighDuty
+                                        ? "font-bold text-[#DC2626]"
+                                        : "font-medium text-foreground"
+                                    }
+                                  >
+                                    {p.dutyPct}%
+                                  </span>
+                                  {typeof p.dutyFtaPct === "number" && (
+                                    <span className="text-[10px] text-[#047857] font-medium">
+                                      FTA {p.dutyFtaPct}%
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
                             </td>
                             <td className="py-2 px-3 font-mono-code text-foreground text-right whitespace-nowrap">
                               {p.quantity ?? "—"}

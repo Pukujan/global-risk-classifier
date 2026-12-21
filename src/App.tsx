@@ -1731,6 +1731,8 @@ export default function App() {
       const formData = new FormData();
       formData.append("sessionId", sid);
       if (note) formData.append("note", note);
+      const activeSellDest = routeStops.find((s) => s.role === "sell")?.id;
+      if (activeSellDest) formData.append("destinationCountry", activeSellDest);
       formData.append("facts", JSON.stringify(facts));
       for (const f of files) {
         formData.append("files", f, f.name);
