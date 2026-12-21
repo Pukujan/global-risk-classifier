@@ -291,6 +291,93 @@ export function scoreEntityMatch(params: {
   };
 }
 
+export interface EntitySearchIndex {
+  pool: SilverSanctionedEntity[];
+  byId: Map<string, SilverSanctionedEntity>;
+  idfWeights: Map<string, number>;
+  leiIndex: Map<string, number[]>;
+  exactTokenIndex: Map<string, number[]>;
+  fuzzyKeyIndex: Map<string, number[]>;
+}
+
+function addIndexPosting(map: Map<string, number[]>, key: string, idx: number): void {
+  const arr = map.get(key);
+  if (arr) arr.push(idx);
+  else map.set(key, [idx]);
+}
+
+function expandEntityLabels(ent: Pick<SilverSanctionedEntity, "canonicalName" | "aliases">): Set<string> {
+  const expandedLabels = new Set<string>();
+  for (const label of [ent.canonicalName, ...ent.aliases]) {
+    if (!label) continue;
+    expandedLabels.add(label);
+    for (const m of label.matchAll(/\(([^()]{3,60})\)/g)) {
+      const inner = (m[1] ?? "").trim();
+      if (!inner || /^[a-z]{2}$/i.test(inner) || /^(?:fka|aka|formerly|alias|dba)\b/i.test(inner)) continue;
+      expandedLabels.add(inner);
+    }
+  }
+  return expandedLabels;
+}
+
+function fuzzyKeysForToken(tok: string): string[] {
+  if (tok.length < 5) return [];
+  const keys = [`p3:${tok.slice(0, 3)}`, `s3:${tok.slice(-3)}`];
+  if (tok.length === 5) {
+    keys.push(`o4:${tok.slice(0, 2)}${tok.slice(-2)}`);
+  }
+  return keys;
+}
+
+/**
+ * Builds a single-pass inverted token, fuzzy-key, and LEI index over the sanctions entity pool
+ * so multi-dozen-supplier BOM screening finishes in milliseconds instead of linear 40k scans.
+ */
+export function buildEntitySearchIndex(pool: SilverSanctionedEntity[]): EntitySearchIndex {
+  const n = Math.max(1, pool.length);
+  const byId = new Map<string, SilverSanctionedEntity>();
+  const df = new Map<string, number>();
+  const leiIndex = new Map<string, number[]>();
+  const exactTokenIndex = new Map<string, number[]>();
+  const fuzzyKeyIndex = new Map<string, number[]>();
+
+  for (let i = 0; i < pool.length; i += 1) {
+    const ent = pool[i];
+    byId.set(ent.entityId, ent);
+    if (ent.lei) {
+      addIndexPosting(leiIndex, ent.lei.toUpperCase(), i);
+    }
+
+    const seenTokens = new Set<string>();
+    const seenFuzzy = new Set<string>();
+    const expanded = expandEntityLabels(ent);
+    for (const label of expanded) {
+      const tokens = tokenizeNormalized(normalizeEntityTokens(label));
+      for (const tok of tokens) {
+        seenTokens.add(tok);
+        for (const fk of fuzzyKeysForToken(tok)) {
+          seenFuzzy.add(fk);
+        }
+      }
+    }
+
+    for (const tok of seenTokens) {
+      df.set(tok, (df.get(tok) ?? 0) + 1);
+      addIndexPosting(exactTokenIndex, tok, i);
+    }
+    for (const fk of seenFuzzy) {
+      addIndexPosting(fuzzyKeyIndex, fk, i);
+    }
+  }
+
+  const idfWeights = new Map<string, number>();
+  for (const [tok, count] of df.entries()) {
+    idfWeights.set(tok, Math.log((n + 1) / (count + 1)) + 1);
+  }
+
+  return { pool, byId, idfWeights, leiIndex, exactTokenIndex, fuzzyKeyIndex };
+}
+
 export function screenEntityPool(params: {
   name: string;
   country?: string;
@@ -300,15 +387,59 @@ export function screenEntityPool(params: {
   includeNonCommercial?: boolean;
   pool: SilverSanctionedEntity[];
   idfWeights?: Map<string, number>;
+  searchIndex?: EntitySearchIndex;
 }): Array<EntityScreeningHit & { verdict: EntityMatchVerdict }> {
   if (!params.name.trim() && !params.lei?.trim()) return [];
   const minScore = params.minScore ?? ENTITY_MATCH_THRESHOLDS.POTENTIAL_MATCH_REVIEW;
-  const visiblePool = filterByLicensePolicy(params.pool, params.includeNonCommercial);
-  const weights = params.idfWeights ?? computeIdfWeights(visiblePool);
-  const byId = new Map(visiblePool.map((e) => [e.entityId, e]));
+  const idx = params.searchIndex;
+  const useIndex = Boolean(idx && minScore >= 0.4);
+
+  let candidates: SilverSanctionedEntity[];
+  let weights: Map<string, number>;
+  let byId: Map<string, SilverSanctionedEntity>;
+
+  if (useIndex && idx) {
+    const candidateIdx = new Set<number>();
+    const qRawTrim = params.name.trim();
+    const queryLei = (
+      params.lei ?? (/^[A-Z0-9]{20}$/i.test(qRawTrim) ? qRawTrim : "")
+    ).toUpperCase();
+    if (queryLei) {
+      const leiHits = idx.leiIndex.get(queryLei);
+      if (leiHits) {
+        for (const i of leiHits) candidateIdx.add(i);
+      }
+    }
+    const qTokens = tokenizeNormalized(normalizeEntityTokens(qRawTrim));
+    for (const qTok of qTokens) {
+      const exactHits = idx.exactTokenIndex.get(qTok);
+      if (exactHits) {
+        for (const i of exactHits) candidateIdx.add(i);
+      }
+      for (const fk of fuzzyKeysForToken(qTok)) {
+        const fuzzyHits = idx.fuzzyKeyIndex.get(fk);
+        if (fuzzyHits) {
+          for (const i of fuzzyHits) candidateIdx.add(i);
+        }
+      }
+    }
+    candidates = [];
+    for (const i of candidateIdx) {
+      const ent = idx.pool[i];
+      if (!ent) continue;
+      if (filterByLicensePolicy([ent], params.includeNonCommercial).length === 0) continue;
+      candidates.push(ent);
+    }
+    weights = params.idfWeights ?? idx.idfWeights;
+    byId = idx.byId;
+  } else {
+    candidates = filterByLicensePolicy(params.pool, params.includeNonCommercial);
+    weights = params.idfWeights ?? computeIdfWeights(candidates);
+    byId = new Map(candidates.map((e) => [e.entityId, e]));
+  }
 
   const hits: Array<EntityScreeningHit & { verdict: EntityMatchVerdict }> = [];
-  for (const ent of visiblePool) {
+  for (const ent of candidates) {
     if (params.entityKind && ent.entityKind !== params.entityKind) continue;
     const detail = scoreEntityMatch({
       queryName: params.name,

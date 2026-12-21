@@ -8,6 +8,11 @@ import {
 import { extractStructuredPdfFields, ingestUploadedFiles } from "../server/projectIngest.js";
 import { buildXlsxBuffer, parseXlsxBuffer } from "../server/xlsxParser.js";
 import {
+  buildEntitySearchIndex,
+  screenEntityPool,
+} from "../server/feeds/entityResolution.js";
+import type { SilverSanctionedEntity } from "../server/dataModel.js";
+import {
   fetchIndiaCbicTariffSchedule,
   parseEuTaricHeading,
 } from "../server/feeds/tariffFeeds.js";
@@ -345,5 +350,95 @@ describe("Golden Multi-File BOM, Point-in-Time Expiry & Sealed Hidden Holdout Su
     expect(res.documentContext).toContain("HiSilicon");
     expect(res.documentContext).toContain("FCC PART 15");
     expect(res.summaryMarkdown).toContain("and **73** more parts");
+  });
+
+  it("matches linear sanctions screening exactly via buildEntitySearchIndex and screens 63 suppliers fast", () => {
+    const nowIso = "2026-12-20T00:00:00Z";
+    const syntheticPool: SilverSanctionedEntity[] = [
+      {
+        entityId: "ent-huawei",
+        canonicalName: "Huawei Technologies Co., Ltd. (Huawei)",
+        normalizedTokens: "huawei technologies huawei",
+        aliases: ["Huawei Device Co."],
+        entityKind: "company",
+        countryCode: "CN",
+        lei: "549300HUAWEI00000001",
+        listProgram: "BIS_ENTITY_LIST",
+        restrictionEffect: "license_presumption_denial",
+        parentEntityId: null,
+        ownershipStakePct: null,
+        sourceUrl: "https://www.trade.gov/consolidated-screening-list",
+        licenseTier: "public_domain",
+        attributionText: "Trade.gov CSL",
+        validFrom: "2019-05-16",
+        validTo: null,
+        ingestedAt: nowIso,
+      },
+      {
+        entityId: "ent-hisilicon",
+        canonicalName: "HiSilicon Technologies Co., Ltd. (HiSilicon)",
+        normalizedTokens: "hisilicon technologies hisilicon",
+        aliases: ["HiSilicon"],
+        entityKind: "company",
+        countryCode: "CN",
+        listProgram: "BIS_ENTITY_LIST",
+        restrictionEffect: "license_presumption_denial",
+        parentEntityId: "ent-huawei",
+        ownershipStakePct: 100,
+        sourceUrl: "https://www.trade.gov/consolidated-screening-list",
+        licenseTier: "public_domain",
+        attributionText: "Trade.gov CSL",
+        validFrom: "2019-05-16",
+        validTo: null,
+        ingestedAt: nowIso,
+      },
+    ];
+    for (let i = 0; i < 4998; i += 1) {
+      syntheticPool.push({
+        entityId: `ent-noise-${i}`,
+        canonicalName: `Generic Vendor Alpha${i} Industrial Corp`,
+        normalizedTokens: `generic vendor alpha${i} industrial`,
+        aliases: [],
+        entityKind: "company",
+        countryCode: i % 2 === 0 ? "DE" : "JP",
+        listProgram: "EU_FSF",
+        restrictionEffect: "prohibited",
+        parentEntityId: null,
+        ownershipStakePct: null,
+        sourceUrl: "https://example.invalid/entity",
+        licenseTier: "public_domain",
+        attributionText: "Test",
+        validFrom: "2020-01-01",
+        validTo: null,
+        ingestedAt: nowIso,
+      });
+    }
+
+    const index = buildEntitySearchIndex(syntheticPool);
+    const probes = [
+      { name: "Huawei Technologies Co., Ltd.", country: "CN" },
+      { name: "HiSilicon", country: "CN" },
+      { name: "Huawey", country: "CN" },
+      { name: "HiSillicon", country: "CN" },
+      { name: "549300HUAWEI00000001", lei: "549300HUAWEI00000001" },
+      { name: "Bosch GmbH", country: "DE" },
+    ];
+
+    for (const q of probes) {
+      const linear = screenEntityPool({ ...q, pool: syntheticPool, idfWeights: index.idfWeights });
+      const indexed = screenEntityPool({ ...q, pool: syntheticPool, idfWeights: index.idfWeights, searchIndex: index });
+      expect(indexed).toEqual(linear);
+    }
+
+    const t0 = Date.now();
+    for (let i = 0; i < 63; i += 1) {
+      screenEntityPool({
+        name: i === 12 ? "Huawei Technologies Co., Ltd." : i === 44 ? "HiSilicon" : `Clean Supplier Beta${i} GmbH`,
+        country: i === 12 || i === 44 ? "CN" : "DE",
+        pool: syntheticPool,
+        searchIndex: index,
+      });
+    }
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });
