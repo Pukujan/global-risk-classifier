@@ -56,6 +56,7 @@ export function GraphWorkspace({
   onDropHubOnRoute,
   externalPanelOpen = false,
   externalPanelSide = "left",
+  externalPanelIsCorner = false,
   preferredViewMode = null,
   onLocateOrigin,
   productPicker,
@@ -79,6 +80,7 @@ export function GraphWorkspace({
   onDropHubOnRoute?: (hubId: string, role: RouteStopRole) => void;
   externalPanelOpen?: boolean;
   externalPanelSide?: "left" | "right";
+  externalPanelIsCorner?: boolean;
   preferredViewMode?: { mode: "3d" | "2d"; seq: number } | null;
   onLocateOrigin: (jurisdictionId: string) => void;
   loading?: boolean;
@@ -904,10 +906,21 @@ export function GraphWorkspace({
     !isCompact &&
     ((inspectorOpen && inspectorSide === "left") ||
       (externalPanelOpen && externalPanelSide === "left"));
-  const pushRight =
+  const pushRightDock =
     !isCompact &&
     ((inspectorOpen && inspectorSide === "right") ||
-      (externalPanelOpen && externalPanelSide === "right"));
+      (externalPanelOpen && externalPanelSide === "right" && !externalPanelIsCorner));
+  const pushRightCorner =
+    !isCompact &&
+    !pushRightDock &&
+    externalPanelOpen &&
+    externalPanelSide === "right" &&
+    externalPanelIsCorner;
+  const rightMarginClass = pushRightDock
+    ? "mr-[456px] xl:mr-[496px]"
+    : pushRightCorner
+    ? "mr-[424px]"
+    : "";
   const pushCompactBottom = isCompact && inspectorOpen && mobileEdge === "bottom";
   const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
@@ -939,7 +952,7 @@ export function GraphWorkspace({
         }}
         className={`relative h-full bg-[radial-gradient(ellipse_at_50%_42%,#122A42_0%,#071525_48%,#030812_90%)] overflow-hidden transition-all duration-300 ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
-        } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
+        } ${rightMarginClass} ${
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
