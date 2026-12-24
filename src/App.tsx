@@ -2317,7 +2317,8 @@ export default function App() {
               hubOverrides={hubOverrides}
               onOverridePartHub={handleOverridePartHub}
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
-              externalPanelSide={panelSide}
+              externalPanelSide={isCornerChat ? "right" : panelSide}
+              externalPanelIsCorner={isCornerChat}
               onInspectorOpenChange={setSubInspectorOpen}
               onLocateOrigin={(id) => locateOnGlobe(id)}
               onPreviewAlternateOrigin={(altOriginId) => {
@@ -2355,7 +2356,8 @@ export default function App() {
               onOverridePartHub={handleOverridePartHub}
               onDropHubOnRoute={handleDropHubOnRoute}
               externalPanelOpen={activePanel !== "none" && !chatFullscreen}
-              externalPanelSide={panelSide}
+              externalPanelSide={isCornerChat ? "right" : panelSide}
+              externalPanelIsCorner={isCornerChat}
               preferredViewMode={graphViewRequest}
               onInspectorOpenChange={setSubInspectorOpen}
               onLocateOrigin={(id) => locateOnGlobe(id)}
@@ -3906,7 +3908,7 @@ export default function App() {
       {workspace === "globe" && !overviewOpen && previewStops && previewStops.length > 0 && !chatFullscreen && (
         <div
           className={`fixed top-[84px] md:top-[90px] ${
-            activePanel !== "none" && panelSide === "left"
+            activePanel !== "none" && !isCornerChat && panelSide === "left"
               ? "left-1/2 -translate-x-1/2 md:left-[calc(50%+246px)]"
               : "left-1/2 -translate-x-1/2"
           } z-30 max-w-[calc(100vw-24px)] rounded-[9px] border border-[#F59E0B]/55 bg-[#081118]/92 backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] fade-slide-in`}

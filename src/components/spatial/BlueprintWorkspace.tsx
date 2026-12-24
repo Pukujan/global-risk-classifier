@@ -102,6 +102,7 @@ export function BlueprintWorkspace({
   onOverridePartHub,
   externalPanelOpen = false,
   externalPanelSide = "left",
+  externalPanelIsCorner = false,
   onLocateOrigin,
   onPreviewAlternateOrigin,
   onAskAboutPart,
@@ -121,6 +122,7 @@ export function BlueprintWorkspace({
   onOverridePartHub?: (partId: string, hubId: string) => void;
   externalPanelOpen?: boolean;
   externalPanelSide?: "left" | "right";
+  externalPanelIsCorner?: boolean;
   onLocateOrigin: (jurisdictionId: string) => void;
   onPreviewAlternateOrigin?: (jurisdictionId: string) => void;
   onAskAboutPart: (question: string) => void;
@@ -710,10 +712,21 @@ export function BlueprintWorkspace({
     !isCompact &&
     ((inspectorOpen && inspectorSide === "left") ||
       (externalPanelOpen && externalPanelSide === "left"));
-  const pushRight =
+  const pushRightDock =
     !isCompact &&
     ((inspectorOpen && inspectorSide === "right") ||
-      (externalPanelOpen && externalPanelSide === "right"));
+      (externalPanelOpen && externalPanelSide === "right" && !externalPanelIsCorner));
+  const pushRightCorner =
+    !isCompact &&
+    !pushRightDock &&
+    externalPanelOpen &&
+    externalPanelSide === "right" &&
+    externalPanelIsCorner;
+  const rightMarginClass = pushRightDock
+    ? "mr-[456px] xl:mr-[496px]"
+    : pushRightCorner
+    ? "mr-[424px]"
+    : "";
   const pushCompactBottom = isCompact && inspectorOpen && mobileEdge === "bottom";
   const pushCompactTop = isCompact && inspectorOpen && mobileEdge === "top";
 
@@ -763,7 +776,7 @@ export function BlueprintWorkspace({
         }
         className={`relative h-full overflow-hidden transition-all duration-300 motion-reduce:transition-none ease-out ${
           pushLeft ? "ml-[456px] xl:ml-[496px]" : ""
-        } ${pushRight ? "mr-[456px] xl:mr-[496px]" : ""} ${
+        } ${rightMarginClass} ${
           pushCompactBottom ? "pb-[min(54vh,456px)]" : ""
         } ${pushCompactTop ? "pt-[min(54vh,456px)]" : ""}`}
       >
